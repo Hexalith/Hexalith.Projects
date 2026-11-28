@@ -80,6 +80,12 @@ public static class LegacyProjectFolderClaimReconstructor
                 {
                     duplicateConflictingProjects.Add(projectKey);
                     quarantinedProjectKeys.Add(projectKey);
+                    foreach (string inventoriedFolderId in new[] { existing.IncompleteFolderId, snapshot.IncompleteFolderId }
+                        .OfType<string>())
+                    {
+                        closedFolderKeys.Add(FolderKey(snapshot.TenantId, inventoriedFolderId));
+                    }
+
                     foreach (string folderId in ExtractReferencedFolderIds(existing.Events))
                     {
                         closedFolderKeys.Add(FolderKey(existing.TenantId, folderId));
@@ -111,6 +117,11 @@ public static class LegacyProjectFolderClaimReconstructor
             if (snapshot.IsIncompleteHistory || snapshot.Events is null)
             {
                 quarantinedProjectKeys.Add(projectKey);
+                if (snapshot.IncompleteFolderId is { } knownFolderId)
+                {
+                    closedFolderKeys.Add(FolderKey(snapshot.TenantId, knownFolderId));
+                }
+
                 if (snapshot.Events is not null)
                 {
                     foreach (string incompleteFolderId in ExtractReferencedFolderIds(snapshot.Events))
@@ -334,7 +345,8 @@ public static class LegacyProjectFolderClaimReconstructor
 
     private static bool AreEquivalentSnapshots(LegacyProjectHistorySnapshot left, LegacyProjectHistorySnapshot right)
     {
-        if (left.IsIncompleteHistory != right.IsIncompleteHistory)
+        if (left.IsIncompleteHistory != right.IsIncompleteHistory
+            || !string.Equals(left.IncompleteFolderId, right.IncompleteFolderId, StringComparison.Ordinal))
         {
             return false;
         }
@@ -360,7 +372,10 @@ public static class LegacyProjectFolderClaimReconstructor
         return true;
     }
 
-    private static IEnumerable<string> ExtractReferencedFolderIds(IEnumerable<IProjectEvent>? events)
+    /// <summary>Returns the Folder identities referenced by a legacy history, including partial histories.</summary>
+    /// <param name="events">The available Project events.</param>
+    /// <returns>The referenced Folder identities.</returns>
+    internal static IEnumerable<string> ExtractReferencedFolderIds(IEnumerable<IProjectEvent>? events)
     {
         if (events is null)
         {

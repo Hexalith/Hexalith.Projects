@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Fail-closed scheduling, 6.1-P1R acceptance, and 7.1-P2 qualification guard."""
+"""Fail-closed scheduling and prerequisite acceptance guard."""
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -37,6 +38,7 @@ SCHEDULED_STORY_STATUSES = {"backlog", "blocked", "ready-for-dev", "in-progress"
 STORY_6_7_KEY = "6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback"
 # Approved 2026-11-16 unpin: 6.7 may progress like 6.8. Grants no readiness, P1R, Epic 7/8
 # or release acceptance.
+STORY_7_1_KEY = "7-1-activate-a-project-with-exactly-one-authorized-folder"
 STORY_8_1_KEY = "8-1-inspect-task-audit-and-reconciliation-truth"
 # Story 8.1 may start before the Epic 7 workflows and Epic 8 evidence are accepted.
 # Its parent can open at story creation or at the first BMAD implementation sync.
@@ -106,6 +108,54 @@ P2_APPROVAL_ROLES = (
 P2_PERSISTED_CASES = (
     "admission", "recovery", "provisioning", "compensation",
 )
+STORY_7_1_ENTRY_SCHEMA = "hexalith.projects.7-1-entry-acceptance.v1"
+STORY_7_1_ENTRY_SCOPE = "isolated-sdk-writer-entry"
+STORY_7_1_ENTRY_PATH = "evidence/epic7/7.1-entry-acceptance.json"
+STORY_7_1_ENTRY_ROLES = ("Projects Owner", "Solution Architect", "Test Architect")
+STORY_7_1_ENTRY_APPROVER = "Jérôme Piquot"
+STORY_7_1_EVIDENCE_COMPLETED_UTC = "2026-11-28T15:55:27Z"
+STORY_7_1_PREREQUISITE_RECEIPTS = {
+    "7.1-P1": {
+        "path": "evidence/epic7/7.1-P1-creation-contract-pin.json",
+        "sha256": "af4aeb35d0f628163ab36a9b09bed0521258ede61eaac9fc56b07064aed50f1a",
+    },
+    P2_ACTION_ID: {
+        "path": P2_PIN_PATH,
+        "sha256": "c33c4b121a69f2d11f3e0eaf51d58a33dbbe1fd654989c36aabbd03602d1b243",
+    },
+    "isolated_writer": {
+        "path": "evidence/epic7/7.1-folder-first-writer-capability.json",
+        "sha256": "d8912fd8d02952fb976437c84cadf2246b62acd0ed4bdd15c9cc0ea9ab8852ee",
+    },
+    "DW-63": {
+        "path": "evidence/epic7/dw-63-acceptance-2026-11-27.md",
+        "sha256": "73d9da14f12ede7706e2891b3c2fde96768dff3ac92c1fcd61261a9f14df97ef",
+    },
+}
+STORY_7_1_ENTRY_CANDIDATE = {
+    "projects_revision": "a3f6f5add1dab72da3140b0d43b00c69b84d03be",
+    "isolated_writer_revision": "540f3f65ecbd43b561e429fbb48ec6aac5d35833",
+    "overlay_sha256": "de9829ea40938cb3310d66c86ba3d98ca0bb7666fe5decfb732c64fad082cdf5",
+    "prerequisite_receipts": STORY_7_1_PREREQUISITE_RECEIPTS,
+    "supplemental_receipts": {
+        "overlay": {
+            "path": "evidence/epic7/7.1-AD35/candidate.patch.gz",
+            "sha256": "1f28286eae3d930a811b7cd5a38ba3ccc1c27f3b01b097164bf4f17638caa4ed",
+        },
+        "inputs": {
+            "path": "evidence/epic7/7.1-AD35/inputs.txt",
+            "sha256": "12dbc2c24e1579110968b8e534c6ad6955dce2c9a074d5e3e78f4256435e968b",
+        },
+        "integration": {
+            "path": "evidence/epic7/7.1-AD35/integration.xml",
+            "sha256": "14131291ec3a9635adf5a4a1fb35c5ae5415d6ae98c2ae21f98b296e056af437",
+        },
+        "unit": {
+            "path": "evidence/epic7/7.1-AD35/unit.xml",
+            "sha256": "1a407a07b5041a568c1d3377d737a00aa9fd3817646abcda09229fc064bc00c1",
+        },
+    },
+}
 
 EPIC6_RETRO_KEY = "epic-6-retrospective"
 EPIC6_RETRO_ACTION_IDS = (
@@ -123,7 +173,7 @@ EPIC6_DEVELOPMENT_STATUSES = {
 }
 TRANSITIVE_EPIC_STATUSES = {
     "epic-7": "backlog",
-    "7-1-activate-a-project-with-exactly-one-authorized-folder": "blocked",
+    STORY_7_1_KEY: "blocked",
     "7-2-update-project-setup-idempotently": "backlog",
     "7-3-link-an-unassigned-conversation": "backlog",
     "7-4-move-a-conversation-between-projects": "backlog",
@@ -288,7 +338,10 @@ def parse_development_status(sprint: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _validate_scheduling(
-    sprint: dict[str, Any], deferred_work: str | None = None
+    sprint: dict[str, Any],
+    deferred_work: str | None = None,
+    *,
+    workspace_root: Path = PROJECT_ROOT,
 ) -> list[tuple[str, str]]:
     if sprint.get("production_authority_epics") != list(EXPECTED_PRODUCTION_EPICS):
         raise GuardViolation("production_authority_epics must remain exactly [6, 7, 8]")
@@ -330,6 +383,9 @@ def _validate_scheduling(
         if status not in SCHEDULED_STORY_STATUSES:
             raise GuardViolation(f"Story {story} scheduled status is missing or invalid")
         expected[key] = status
+    if "story_7_1_entry" in sprint:
+        _validate_story_7_1_entry(sprint, production, deferred_work, workspace_root)
+        expected[STORY_7_1_KEY] = "ready-for-dev"
     audit_status = production.get(STORY_8_1_KEY)
     if audit_status not in STORY_8_1_EPIC_STATUSES:
         raise GuardViolation("Story 8.1 exceeds its early development scheduling boundary")
@@ -734,7 +790,7 @@ def _p0_fields(markdown: str, source: str) -> dict[str, Any]:
     }
 
 
-def _deferred_status(markdown: str, entry_id: int) -> str:
+def _deferred_status(markdown: str, entry_id: int, *, closure_date: str | None = None) -> str:
     """Read a DW status as Markdown fields without treating Markdown as YAML."""
 
     lines = markdown.splitlines()
@@ -753,10 +809,83 @@ def _deferred_status(markdown: str, entry_id: int) -> str:
     ]
     if len(fields) != 1:
         raise GuardViolation(f"DW-{entry_id} must contain exactly one status field")
+    if closure_date is not None and fields[0] == f"status: done {closure_date}":
+        return "done"
     match = re.fullmatch(r"status:\s*([A-Za-z][A-Za-z-]*)\s*", fields[0])
     if match is None:
         raise GuardViolation(f"DW-{entry_id} status field must have one canonical value")
     return match.group(1)
+
+
+def _validate_story_7_1_entry(
+    sprint: dict[str, Any],
+    production: dict[str, str],
+    deferred_work: str | None,
+    workspace_root: Path,
+) -> None:
+    """Accept the owner-approved Story 7.1 entry transition at its qualified inputs."""
+
+    context = "Story 7.1 entry"
+    metadata = _mapping(sprint["story_7_1_entry"], context)
+    if metadata != {"result": "READY", "record": (P2_ARTIFACTS_DIR / STORY_7_1_ENTRY_PATH).as_posix()}:
+        raise GuardViolation(f"{context} requires READY and the fixed acceptance record link")
+    artifacts_root = workspace_root.resolve() / P2_ARTIFACTS_DIR
+    path = _p2_artifact_path(artifacts_root, STORY_7_1_ENTRY_PATH, context)
+    record = _load_acceptance_record(path, label=context)
+    if record is None:
+        raise GuardViolation(f"{context} acceptance record is missing")
+    _exact_keys(
+        record,
+        ("schema", "story", "scope", "result", "timestamp_utc", "candidate", "decisions"),
+        context,
+    )
+    if (record["schema"], record["story"], record["scope"], record["result"]) != (
+        STORY_7_1_ENTRY_SCHEMA, "7.1", STORY_7_1_ENTRY_SCOPE, "READY"
+    ):
+        raise GuardViolation(f"{context} record must explicitly accept isolated SDK writer entry")
+    if record["candidate"] != STORY_7_1_ENTRY_CANDIDATE:
+        raise GuardViolation(f"{context} qualified candidate differs from the approved inputs")
+    _validate_utc_timestamp(record["timestamp_utc"], f"{context} timestamp_utc")
+    if record["timestamp_utc"] < STORY_7_1_EVIDENCE_COMPLETED_UTC:
+        raise GuardViolation(f"{context} decision predates the qualified evidence")
+
+    decisions = _mapping(record["decisions"], f"{context} decisions")
+    _exact_keys(decisions, STORY_7_1_ENTRY_ROLES, f"{context} decisions")
+    for role in STORY_7_1_ENTRY_ROLES:
+        decision_context = f"{context} decision for {role}"
+        decision = _mapping(decisions[role], decision_context)
+        _exact_keys(decision, ("decision", "approver", "candidate"), decision_context)
+        if decision["decision"] != "accept" or decision["candidate"] != "#/candidate":
+            raise GuardViolation(f"{decision_context} must accept the exact candidate")
+        if decision["approver"] != STORY_7_1_ENTRY_APPROVER:
+            raise GuardViolation(f"{decision_context} requires the authorized approver")
+
+    actions = _action_map(sprint)
+    if production.get(STORY_6_7_KEY) != "done":
+        raise GuardViolation(f"{context} requires Story 6.7 done")
+    for package in ("7.1-P1", P2_ACTION_ID):
+        if actions[package].get("status") != "done":
+            raise GuardViolation(f"{context} requires {package} done")
+        if actions[package].get("projects_evidence_pin") != STORY_7_1_PREREQUISITE_RECEIPTS[package]["path"]:
+            raise GuardViolation(f"{context} requires the accepted {package} evidence pin")
+    if deferred_work is None:
+        raise GuardViolation(f"{context} requires the deferred-work ledger")
+    for entry_id in (63, 100):
+        if _deferred_status(deferred_work, entry_id, closure_date="2026-11-28") != "done":
+            raise GuardViolation(f"{context} requires DW-{entry_id} done")
+
+    candidate = record["candidate"]
+    for name, receipt in candidate["prerequisite_receipts"].items():
+        _read_p2_artifact(receipt, artifacts_root, f"{context} {name} receipt")
+    for name, receipt in candidate["supplemental_receipts"].items():
+        data = _read_p2_artifact(receipt, artifacts_root, f"{context} {name} receipt")
+        if name == "overlay":
+            try:
+                overlay = gzip.decompress(data)
+            except (OSError, EOFError) as error:
+                raise GuardViolation(f"{context} overlay archive cannot be read") from error
+            if hashlib.sha256(overlay).hexdigest() != candidate["overlay_sha256"]:
+                raise GuardViolation(f"{context} overlay archive differs from the approved overlay")
 
 
 def _validate_read_dependencies(sprint: dict[str, Any], deferred_work: str) -> None:
@@ -922,7 +1051,7 @@ def _validated_index_entries(
     p0_text = _read_text(p0_artifact_path, "P0 artifact")
     p0_frontmatter = _p0_fields(p0_text, str(p0_artifact_path))
 
-    entries = _validate_scheduling(sprint, deferred)
+    entries = _validate_scheduling(sprint, deferred, workspace_root=workspace_root)
     _validate_gate_coordinates(sprint)
     record_path = workspace_root / ACCEPTANCE_RECORD_RELATIVE_PATH
     record = _load_acceptance_record(record_path)

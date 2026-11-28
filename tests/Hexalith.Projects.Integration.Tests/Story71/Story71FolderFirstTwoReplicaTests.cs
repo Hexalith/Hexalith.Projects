@@ -30,6 +30,7 @@ using Hexalith.Projects.Projections.ProjectReferenceIndex;
 using Hexalith.Projects.SdkWriter.Admission;
 using Hexalith.Projects.SdkWriter.Aggregates;
 using Hexalith.Projects.SdkWriter.Claims;
+using Hexalith.Projects.SdkWriter.Commands;
 using Hexalith.Projects.SdkWriter.Composition;
 using Hexalith.Projects.SdkWriter.Storage;
 using Hexalith.Projects.SdkWriter.Workflow;
@@ -50,7 +51,7 @@ using WireRestoreProject = Hexalith.Projects.SdkWriter.Commands.RestoreProject;
 /// + projection lag + retained/audit verification, abandonment fence-before-release + Safe Metadata audit
 /// + supported read invisibility on Redis, and AD-17 <c>ProcessAsync</c> equivalence in isolated test composition.
 /// </summary>
-public sealed class Story71FolderFirstTwoReplicaTests(DockerDaprRedisTwoReplicaFixture fixture)
+public sealed partial class Story71FolderFirstTwoReplicaTests(DockerDaprRedisTwoReplicaFixture fixture)
     : IClassFixture<DockerDaprRedisTwoReplicaFixture>
 {
     private static readonly DateTimeOffset BaseTime = new(2026, 11, 27, 15, 0, 0, TimeSpan.Zero);
@@ -102,6 +103,7 @@ public sealed class Story71FolderFirstTwoReplicaTests(DockerDaprRedisTwoReplicaF
         Task<ProjectCreationWorkflowResult> taskA = Task.Run(() => replicaA.CreateProjectAsync(reqA, ct), ct);
         Task<ProjectCreationWorkflowResult> taskB = Task.Run(() => replicaB.CreateProjectAsync(reqB, ct), ct);
         ProjectCreationWorkflowResult[] outcomes = await Task.WhenAll(taskA, taskB);
+        arrived.ShouldBe(2);
 
         // Exactly ONE replica won the AD-35 claim and lost its reply (WaitingForDependency);
         // the competing replica got a nondisclosing refusal (Rejected)!
@@ -109,6 +111,20 @@ public sealed class Story71FolderFirstTwoReplicaTests(DockerDaprRedisTwoReplicaF
         ProjectCreationWorkflowResult loser = outcomes.Single(r => r.Status == ProjectCreationWorkflowStatus.Rejected);
         winner.TaskId.ShouldNotBeNullOrWhiteSpace();
         loser.TaskId.ShouldNotBeNullOrWhiteSpace();
+        loser.HttpStatusCode.ShouldBe(404);
+        loser.ProjectId.ShouldBeNull();
+        loser.FolderClaimGeneration.ShouldBeNull();
+        loser.ReasonCode.ShouldBe("task_rejected");
+
+        string winningStep = $"{winner.TaskId}/step/2";
+        (ProjectFolderClaimState beforeFailover, StoredEventStream originalClaimStream) =
+            await replicaA.RehydrateClaimStateAsync(tenant, folderId, ct);
+        beforeFailover.TryLookupByTaskStep(winner.TaskId!, winningStep, out ProjectFolderClaimReceipt? originalReceipt).ShouldBeTrue();
+        originalReceipt.ShouldNotBeNull();
+        originalReceipt.ShouldBe(beforeFailover.ActiveClaim);
+        beforeFailover.TryLookupByTaskStep(loser.TaskId!, $"{loser.TaskId}/step/2", out _).ShouldBeFalse();
+        originalClaimStream.Events.ShouldHaveSingleItem();
+        (await replicaA.GetTrustedProgressAsync(winner.TaskId!, ct)).ShouldNotBeNull().Receipts.ShouldHaveSingleItem();
 
         // Failover: resume the winner on the OTHER replica after lease expiry!
         clock.Advance(TimeSpan.FromSeconds(35));
@@ -130,9 +146,27 @@ public sealed class Story71FolderFirstTwoReplicaTests(DockerDaprRedisTwoReplicaF
 
         (ProjectFolderClaimState finalClaim, StoredEventStream claimStream) = await failoverReplica.RehydrateClaimStateAsync(tenant, folderId, ct);
         finalClaim.IsActive.ShouldBeTrue();
-        finalClaim.ActiveClaim!.ProjectId.ShouldBe(recovered.ProjectId);
-        finalClaim.ActiveClaim.Generation.ShouldBe(1);
-        claimStream.Events.Count.ShouldBe(1);
+        finalClaim.ActiveClaim.ShouldBe(originalReceipt);
+        finalClaim.TryLookupByTaskStep(winner.TaskId!, winningStep, out ProjectFolderClaimReceipt? recoveredReceipt).ShouldBeTrue();
+        recoveredReceipt.ShouldBe(originalReceipt);
+        claimStream.Version.ShouldBe(originalClaimStream.Version);
+        ClaimStepReceiptPayload? durableReceipt = JsonSerializer.Deserialize<ClaimStepReceiptPayload>(
+            (await failoverReplica.GetTrustedProgressAsync(winner.TaskId!, ct)).ShouldNotBeNull().Receipts[1], JsonOptions);
+        durableReceipt.ShouldBe(new ClaimStepReceiptPayload(folderId, recovered.ProjectId!, originalReceipt.Generation, originalReceipt.ReceiptId));
+
+        string losingProjectId = (await failoverReplica.GetTrustedReservedProjectIdAsync(loser.TaskId!, ct)).ShouldNotBeNull();
+        losingProjectId.ShouldNotBe(recovered.ProjectId);
+        (ProjectSdkState winnerState, StoredEventStream winnerHistory) =
+            await replicaA.RehydrateProjectStateAsync(tenant, recovered.ProjectId!, ct);
+        ProjectCreated winnerCreated = ReadModelBackedEventStore.DeserializeEvent(winnerHistory.Events.ShouldHaveSingleItem())
+            .ShouldBeOfType<ProjectCreated>();
+        winnerCreated.FolderId.ShouldBe(folderId);
+        winnerCreated.FolderClaimGeneration.ShouldBe(originalReceipt.Generation);
+        winnerState.DomainState.Lifecycle.ShouldBe(ProjectLifecycle.Active);
+        (ProjectSdkState loserState, StoredEventStream loserHistory) =
+            await replicaB.RehydrateProjectStateAsync(tenant, losingProjectId, ct);
+        loserState.DomainState.IsCreated.ShouldBeFalse();
+        loserHistory.Events.ShouldBeEmpty();
 
         // Supported read model in Redis contains strictly the winner with the supplied Folder's own display name!
         ReadModelEntry<ProjectReadIndex> indexEntry = await fixture.ReplicaAStore.GetAsync<ProjectReadIndex>(
@@ -249,7 +283,7 @@ public sealed class Story71FolderFirstTwoReplicaTests(DockerDaprRedisTwoReplicaF
         paused.FolderClaimGeneration.ShouldBe(1);
 
         // Identify the reserved ProjectId from the active claim on Redis.
-        (ProjectFolderClaimState claimBefore, _) = await replicaA.RehydrateClaimStateAsync(tenant, folderId, ct);
+        (ProjectFolderClaimState claimBefore, StoredEventStream firstClaimStream) = await replicaA.RehydrateClaimStateAsync(tenant, folderId, ct);
         string abandonedProjectId = claimBefore.ActiveClaim!.ProjectId;
 
         // Replica B abandons the reservation after lease expiry!
@@ -295,6 +329,53 @@ public sealed class Story71FolderFirstTwoReplicaTests(DockerDaprRedisTwoReplicaF
             tenant, actor, ProjectCreationCallerClass.ProjectUser, "ui", "idem-abn-2", "Second Holder Project", SuppliedFolderId: folderId, SelectionEvidence: ev2), ct);
         second.Status.ShouldBe(ProjectCreationWorkflowStatus.Succeeded);
         second.FolderClaimGeneration.ShouldBe(3);
+
+        // Deliver the previous generation's release and creation after the new Project owns the Folder.
+        string oldTaskId = paused.TaskId!;
+        (ProjectFolderClaimState laterClaim, StoredEventStream laterClaimStream) = await replicaA.RehydrateClaimStateAsync(tenant, folderId, ct);
+        ReleaseProjectFolderClaim staleRelease = new(abandonedProjectId, 1, oldTaskId, $"{oldTaskId}/late-release", "stale_release");
+        IDomainProcessor claimProcessor = new ProjectFolderClaimAggregate(clock);
+        DomainResult releaseResult = await claimProcessor.ProcessAsync(
+            LateEnvelope(ProjectFolderClaimAggregate.DomainName, folderId, staleRelease, "late-release"), laterClaim);
+        releaseResult.IsRejection.ShouldBeTrue();
+        releaseResult.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectFolderClaimRejected>()
+            .ReasonCode.ShouldBe("stale_claim_generation");
+
+        CreateBoundProject staleCreate = new("Abandoned Project", null, null, folderId, "Reusable Folder",
+            null, 1, $"{oldTaskId}/step/3");
+        IDomainProcessor projectProcessor = new ProjectSdkAggregate(clock);
+        CommandEnvelope lateCreateEnvelope = LateEnvelope(ProjectSdkAggregate.DomainName, abandonedProjectId, staleCreate, "late-create");
+        (ProjectSdkState latestAbandoned, _) = await replicaA.RehydrateProjectStateAsync(tenant, abandonedProjectId, ct);
+        DomainResult createResult = await projectProcessor.ProcessAsync(lateCreateEnvelope, latestAbandoned);
+        createResult.IsRejection.ShouldBeTrue();
+        createResult.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>().Reason.ShouldBe(ReferenceState.Conflict);
+
+        // The actual store also rejects an append carrying the expected version from before abandonment.
+        DomainResult earlierCreate = await projectProcessor.ProcessAsync(lateCreateEnvelope, new ProjectSdkState());
+        earlierCreate.IsSuccess.ShouldBeTrue();
+        ReadModelBackedEventStore staleStore = new(fixture.ReplicaAStore, DockerDaprRedisTwoReplicaFixture.StoreName, clock);
+        DomainResult earlierRelease = await claimProcessor.ProcessAsync(
+            LateEnvelope(ProjectFolderClaimAggregate.DomainName, folderId, staleRelease, "late-release"), claimBefore);
+        earlierRelease.IsSuccess.ShouldBeTrue();
+        StoredEventStreamAppendResult lateReleaseAppend = await staleStore.TryAppendAsync(tenant, ProjectFolderClaimAggregate.DomainName,
+            folderId, firstClaimStream.Version, earlierRelease.Events, actor, "late-release", "late-release", ct);
+        lateReleaseAppend.ConcurrencyConflict.ShouldBeTrue();
+        lateReleaseAppend.Stream.Version.ShouldBe(3);
+
+        StoredEventStreamAppendResult lateAppend = await staleStore.TryAppendAsync(tenant, ProjectSdkAggregate.DomainName,
+            abandonedProjectId, 0, earlierCreate.Events, actor, "late-create", "late-create", ct);
+        lateAppend.Succeeded.ShouldBeFalse();
+        lateAppend.ConcurrencyConflict.ShouldBeTrue();
+        ReadModelBackedEventStore.DeserializeEvent(lateAppend.Stream.Events.ShouldHaveSingleItem())
+            .ShouldBeOfType<ProjectCreationAbandoned>();
+        (ProjectFolderClaimState preservedClaim, StoredEventStream preservedStream) = await replicaB.RehydrateClaimStateAsync(tenant, folderId, ct);
+        preservedClaim.ActiveClaim.ShouldBe(laterClaim.ActiveClaim);
+        preservedClaim.ActiveClaim!.ProjectId.ShouldBe(second.ProjectId);
+        preservedStream.Version.ShouldBe(laterClaimStream.Version);
+
+        CommandEnvelope LateEnvelope<T>(string domain, string aggregateId, T command, string message)
+            => new(message, tenant, domain, aggregateId, typeof(T).Name, JsonSerializer.SerializeToUtf8Bytes(command, JsonOptions),
+                message, null, actor, new Dictionary<string, string>(StringComparer.Ordinal) { ["taskId"] = oldTaskId });
     }
 
     [Fact]
@@ -348,7 +429,8 @@ public sealed class Story71FolderFirstTwoReplicaTests(DockerDaprRedisTwoReplicaF
         IProjectFolderProvisioningClient folders,
         IProjectCreationAuthorityChecker authority,
         TimeProvider clock,
-        ProjectCreationFaultOptions faults)
+        ProjectCreationFaultOptions faults,
+        bool requiresLegacyReconstruction = false)
     {
         ReadModelBackedEventStore eventStore = new(store, DockerDaprRedisTwoReplicaFixture.StoreName, clock);
         return new FolderFirstProjectCreationWorkflow(
@@ -363,7 +445,8 @@ public sealed class Story71FolderFirstTwoReplicaTests(DockerDaprRedisTwoReplicaF
             clock,
             leaseDuration: TimeSpan.FromSeconds(30),
             dependencyFailureBudget: 3,
-            faultOptions: faults);
+            faultOptions: faults,
+            requiresLegacyReconstruction: requiresLegacyReconstruction);
     }
 
     private sealed class SharedClock(DateTimeOffset startUtc) : TimeProvider

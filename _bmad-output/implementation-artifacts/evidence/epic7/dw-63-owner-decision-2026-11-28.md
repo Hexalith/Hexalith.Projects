@@ -33,7 +33,7 @@ The archived v4 packet SHA-256 `898affd756a2e5bf9dea730448494d81718bb95271692b69
 
 ## Dated sign-offs requested
 
-The four role-specific sign-offs on the refreshed packet are **pending**. Once the evidence is available, record an explicit `accept` or `withhold` for each role with the signer’s name, UTC decision timestamp, and evidence or outstanding condition. For acceptance, bind each statement to the same Projects SHA, SDK source SHA, Release package and Builds coordinates, source-manifest SHA-256, v4 packet SHA-256, separate rollback SHA-256, and distributed receipt references. A signer holding multiple roles can record each role’s decision together. The November 28 technical acceptance and the dated writer-capability decision cover their recorded scopes. [Acceptance record and remaining decisions](dw-63-acceptance-2026-11-27.md#remaining-decisions)
+At this checkpoint, the four role-specific sign-offs were pending. The refreshed candidate requires an explicit `accept` or `withhold` for each role with the signer’s name, UTC decision timestamp, and evidence or outstanding condition. For acceptance, bind each statement to the same Projects SHA, SDK source SHA, Release package and Builds coordinates, source-manifest SHA-256, v4 packet SHA-256, separate rollback SHA-256, and distributed receipt references. A signer holding multiple roles can record each role’s decision together. The November 28 technical acceptance and the dated writer-capability decision cover their recorded scopes. [Recorded sign-offs for the refreshed candidate](dw-63-acceptance-2026-11-27.md#recorded-sign-offs)
 
 **Projects maintainer**
 

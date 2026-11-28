@@ -1,7 +1,9 @@
-"""Focused tests for production authority, P1R acceptance, and the 7.1-P2 pin."""
+"""Focused tests for production authority and prerequisite acceptance."""
 
 from __future__ import annotations
 
+import copy
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -76,6 +78,12 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
             return "".join(lines)
 
         sprint = GUARD.DEFAULT_SPRINT_STATUS.read_text(encoding="utf-8")
+        before, marker, after = sprint.partition("\nstory_7_1_entry:\n")
+        if marker:
+            _, separator, remaining = after.partition("\n\n")
+            if not separator:
+                raise AssertionError("expected a boundary after the Story 7.1 entry fixture")
+            sprint = before + "\n\n" + remaining
         sprint = seed_open_field(
             sprint,
             '    id: "6.1-P1R"',
@@ -104,6 +112,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
             GUARD.STORY_6_6_KEY: "backlog",
             GUARD.STORY_6_8_KEY: "backlog",
             GUARD.STORY_6_7_KEY: "backlog",
+            GUARD.STORY_7_1_KEY: "blocked",
             GUARD.STORY_8_1_KEY: "backlog",
             "epic-8": "backlog",
         }
@@ -1094,6 +1103,139 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                         p2_artifacts=artifacts,
                     )
 
+    def story_7_1_entry_fixture(self) -> tuple[dict[str, Any], dict[str, Any], dict[str, bytes]]:
+        sprint = GUARD._load_yaml_text(self.p2_sprint(), "Story 7.1 entry fixture")
+        sprint["development_status"][GUARD.STORY_6_7_KEY] = "done"
+        sprint["development_status"][GUARD.STORY_7_1_KEY] = "ready-for-dev"
+        sprint["story_7_1_entry"] = {
+            "result": "READY",
+            "record": (GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_ENTRY_PATH).as_posix(),
+        }
+        p2_pin, artifacts = self.p2_fixture()
+        candidate = copy.deepcopy(GUARD.STORY_7_1_ENTRY_CANDIDATE)
+        for name, receipt in candidate["prerequisite_receipts"].items():
+            data = json.dumps(p2_pin).encode() if name == GUARD.P2_ACTION_ID else f"Accepted {name}\n".encode()
+            artifacts[receipt["path"]] = data
+            receipt["sha256"] = hashlib.sha256(data).hexdigest()
+        overlay = b"Qualified fixture overlay\n"
+        candidate["overlay_sha256"] = hashlib.sha256(overlay).hexdigest()
+        for name, receipt in candidate["supplemental_receipts"].items():
+            data = gzip.compress(overlay, mtime=0) if name == "overlay" else f"Qualified {name}\n".encode()
+            artifacts[receipt["path"]] = data
+            receipt["sha256"] = hashlib.sha256(data).hexdigest()
+        entry = {
+            "schema": GUARD.STORY_7_1_ENTRY_SCHEMA,
+            "story": "7.1",
+            "scope": GUARD.STORY_7_1_ENTRY_SCOPE,
+            "result": "READY",
+            "timestamp_utc": "2026-11-28T16:00:00Z",
+            "candidate": candidate,
+            "decisions": {
+                role: {"decision": "accept", "approver": GUARD.STORY_7_1_ENTRY_APPROVER, "candidate": "#/candidate"}
+                for role in GUARD.STORY_7_1_ENTRY_ROLES
+            },
+        }
+        return sprint, entry, artifacts
+
+    def story_7_1_entry_deferred(self, *, open_entry: int | None = None) -> str:
+        result = self.deferred
+        for entry_id in (63, 100):
+            before, _, after = result.partition(f"### DW-{entry_id}:")
+            _, boundary, rest = after.partition("\n### DW-")
+            status = "open" if entry_id == open_entry else "done 2026-11-28"
+            result = before + f"\n### DW-{entry_id}: Entry fixture\nstatus: {status}\n" + boundary + rest
+        return result
+
+    def validate_story_7_1_entry_fixture(
+        self, sprint: dict[str, Any], entry: dict[str, Any] | None, artifacts: dict[str, bytes], *,
+        deferred: str | None = None,
+    ) -> tuple[int, ...]:
+        selected = dict(artifacts)
+        if entry is not None:
+            selected[GUARD.STORY_7_1_ENTRY_PATH] = json.dumps(entry).encode()
+        _, approved, _ = self.story_7_1_entry_fixture()
+        with mock.patch.object(GUARD, "STORY_7_1_ENTRY_CANDIDATE", approved["candidate"]):
+            return self.validate_boundary(
+                sprint=GUARD.yaml.safe_dump(sprint, sort_keys=False),
+                deferred=self.story_7_1_entry_deferred() if deferred is None else deferred,
+                p2_artifacts=selected,
+            )
+
+    def test_approved_story_7_1_entry_opens_only_ready_for_dev(self) -> None:
+        sprint, entry, artifacts = self.story_7_1_entry_fixture()
+        self.assertEqual((6, 7, 8), self.validate_story_7_1_entry_fixture(sprint, entry, artifacts))
+        cutover = "7-17-cut-over-project-writes-to-the-sdk-writer"
+        for key, status in (
+            (GUARD.STORY_7_1_KEY, "in-progress"),
+            (GUARD.STORY_7_1_KEY, "done"),
+            ("epic-7", "in-progress"),
+            (cutover, "ready-for-dev"),
+        ):
+            with self.subTest(key=key, status=status):
+                changed = copy.deepcopy(sprint)
+                changed["development_status"][key] = status
+                with self.assertRaisesRegex(GUARD.GuardViolation, "development statuses exceed"):
+                    self.validate_story_7_1_entry_fixture(changed, entry, artifacts)
+        sprint["readiness_provenance"]["current_result"] = "READY"
+        with self.assertRaisesRegex(GUARD.GuardViolation, "implementation readiness must remain NOT_READY"):
+            self.validate_story_7_1_entry_fixture(sprint, entry, artifacts)
+
+    def test_story_7_1_entry_requires_each_owner_and_exact_evidence(self) -> None:
+        sprint, entry, artifacts = self.story_7_1_entry_fixture()
+        with self.assertRaisesRegex(GUARD.GuardViolation, "Story 7.1 entry.*cannot be resolved"):
+            self.validate_story_7_1_entry_fixture(sprint, None, artifacts)
+        for role in GUARD.STORY_7_1_ENTRY_ROLES:
+            with self.subTest(role=role):
+                changed = copy.deepcopy(entry)
+                del changed["decisions"][role]
+                with self.assertRaisesRegex(GUARD.GuardViolation, "Story 7.1 entry decisions"):
+                    self.validate_story_7_1_entry_fixture(sprint, changed, artifacts)
+                changed["decisions"][role] = {**entry["decisions"][role], "decision": "withhold"}
+                with self.assertRaisesRegex(GUARD.GuardViolation, role):
+                    self.validate_story_7_1_entry_fixture(sprint, changed, artifacts)
+                changed["decisions"][role] = {**entry["decisions"][role], "approver": "Someone Else"}
+                with self.assertRaisesRegex(GUARD.GuardViolation, "authorized approver"):
+                    self.validate_story_7_1_entry_fixture(sprint, changed, artifacts)
+        changed = copy.deepcopy(entry)
+        changed["candidate"]["overlay_sha256"] = "0" * 64
+        with self.assertRaisesRegex(GUARD.GuardViolation, "qualified candidate differs"):
+            self.validate_story_7_1_entry_fixture(sprint, changed, artifacts)
+        changed = {**entry, "timestamp_utc": "2026-11-28T15:55:26Z"}
+        with self.assertRaisesRegex(GUARD.GuardViolation, "predates the qualified evidence"):
+            self.validate_story_7_1_entry_fixture(sprint, changed, artifacts)
+        dw63 = GUARD.STORY_7_1_PREREQUISITE_RECEIPTS["DW-63"]["path"]
+        wrong_receipts = {**artifacts, dw63: b"Edited evidence"}
+        with self.assertRaisesRegex(GUARD.GuardViolation, "DW-63 receipt.*SHA-256 differs"):
+            self.validate_story_7_1_entry_fixture(sprint, entry, wrong_receipts)
+        changed = copy.deepcopy(entry)
+        changed["candidate"]["prerequisite_receipts"]["DW-63"]["sha256"] = hashlib.sha256(wrong_receipts[dw63]).hexdigest()
+        with self.assertRaisesRegex(GUARD.GuardViolation, "qualified candidate differs"):
+            self.validate_story_7_1_entry_fixture(sprint, changed, wrong_receipts)
+        for name, receipt in entry["candidate"]["supplemental_receipts"].items():
+            with self.subTest(receipt=name):
+                missing = dict(artifacts)
+                del missing[receipt["path"]]
+                with self.assertRaisesRegex(GUARD.GuardViolation, f"{name} receipt.*cannot be resolved"):
+                    self.validate_story_7_1_entry_fixture(sprint, entry, missing)
+
+    def test_story_7_1_entry_requires_closed_prerequisites(self) -> None:
+        sprint, entry, artifacts = self.story_7_1_entry_fixture()
+        changed = copy.deepcopy(sprint)
+        changed["development_status"][GUARD.STORY_6_7_KEY] = "backlog"
+        with self.assertRaisesRegex(GUARD.GuardViolation, "requires Story 6.7 done"):
+            self.validate_story_7_1_entry_fixture(changed, entry, artifacts)
+        for package in ("7.1-P1", GUARD.P2_ACTION_ID):
+            with self.subTest(package=package):
+                changed = copy.deepcopy(sprint)
+                GUARD._action_map(changed)[package]["status"] = "open"
+                with self.assertRaisesRegex(GUARD.GuardViolation, f"requires {package} done"):
+                    self.validate_story_7_1_entry_fixture(changed, entry, artifacts)
+        for entry_id in (63, 100):
+            with self.subTest(entry_id=entry_id):
+                deferred = self.story_7_1_entry_deferred(open_entry=entry_id)
+                with self.assertRaisesRegex(GUARD.GuardViolation, f"requires DW-{entry_id} done"):
+                    self.validate_story_7_1_entry_fixture(sprint, entry, artifacts, deferred=deferred)
+
     def test_incomplete_p2_qualification_fails_closed(self) -> None:
         sprint = self.p2_sprint()
         for fields, error in (
@@ -1337,6 +1479,8 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
         sprint["action_items"] = [
             item for item in sprint["action_items"] if item.get("id") not in GUARD.EPIC6_RETRO_ACTION_IDS
         ]
+        sprint.pop("story_7_1_entry", None)
+        development[GUARD.STORY_7_1_KEY] = "blocked"
         GUARD._validate_scheduling(sprint)
         self.assertEqual(tuple(GUARD.ACTION_STATUSES), tuple(GUARD._action_map(sprint)))
 

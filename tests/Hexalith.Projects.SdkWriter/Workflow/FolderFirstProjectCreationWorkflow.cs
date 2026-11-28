@@ -43,7 +43,7 @@ using Hexalith.Projects.SdkWriter.Storage;
 /// <see cref="ProjectFolderClaimAggregate"/>, <see cref="IProjectFolderProvisioningClient"/>,
 /// <see cref="ReadModelBackedEventStore"/>, and supported <see cref="ProjectReadModelFolder"/> projection confirmation.
 /// </summary>
-public sealed class FolderFirstProjectCreationWorkflow
+public sealed partial class FolderFirstProjectCreationWorkflow
 {
     /// <summary>The versioned EventStore Durable Task admission operation identifier.</summary>
     public const string AdmissionOperation = "projects.create.v1";
@@ -65,6 +65,7 @@ public sealed class FolderFirstProjectCreationWorkflow
     private readonly WorkflowAdmissionAuthorizer _admissionAuthorizer;
     private readonly DurableTaskAdmission _admission;
     private readonly DurableTaskExecution _execution;
+    private readonly bool _requiresLegacyReconstruction;
 
     /// <summary>Initializes a new instance of the <see cref="FolderFirstProjectCreationWorkflow"/> class.</summary>
     /// <param name="store">The conditional state store.</param>
@@ -79,6 +80,7 @@ public sealed class FolderFirstProjectCreationWorkflow
     /// <param name="leaseDuration">Optional worker lease duration (defaults to 30 seconds).</param>
     /// <param name="dependencyFailureBudget">Optional dependency failure budget per step (defaults to 3).</param>
     /// <param name="faultOptions">Optional fault/pause hooks for testing.</param>
+    /// <param name="requiresLegacyReconstruction">Whether admission must stay fenced until legacy reconstruction completes.</param>
     public FolderFirstProjectCreationWorkflow(
         IReadModelStore store,
         IReadModelBatchStore batches,
@@ -91,7 +93,8 @@ public sealed class FolderFirstProjectCreationWorkflow
         TimeProvider timeProvider,
         TimeSpan? leaseDuration = null,
         int dependencyFailureBudget = 3,
-        ProjectCreationFaultOptions? faultOptions = null)
+        ProjectCreationFaultOptions? faultOptions = null,
+        bool requiresLegacyReconstruction = false)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _batches = batches ?? throw new ArgumentNullException(nameof(batches));
@@ -102,6 +105,7 @@ public sealed class FolderFirstProjectCreationWorkflow
         _folders = folders ?? throw new ArgumentNullException(nameof(folders));
         _authorityChecker = authorityChecker ?? throw new ArgumentNullException(nameof(authorityChecker));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _requiresLegacyReconstruction = requiresLegacyReconstruction;
         FaultOptions = faultOptions ?? new ProjectCreationFaultOptions();
 
         _admissionAuthorizer = new WorkflowAdmissionAuthorizer(_authorityChecker);
@@ -141,6 +145,11 @@ public sealed class FolderFirstProjectCreationWorkflow
         if (preCheck.Outcome != ProjectCreationAdmissionOutcome.Admitted)
         {
             return FromAdmissionDecision(preCheck);
+        }
+
+        if (!await IsLegacyAdmissionOpenAsync(request.TenantId, cancellationToken).ConfigureAwait(false))
+        {
+            return new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.Unavailable, 503, ReasonCode: "legacy_claims_unavailable");
         }
 
         DurableTaskScope scope = new(request.TenantId, request.ActorPrincipalId, AdmissionOperation, request.IdempotencyKey);
@@ -305,6 +314,11 @@ public sealed class FolderFirstProjectCreationWorkflow
                 ProjectCreationWorkflowStatus.Denied,
                 404,
                 ReasonCode: "task_not_found");
+        }
+
+        if (!await IsLegacyAdmissionOpenAsync(persisted.Task.Scope.TenantId, cancellationToken).ConfigureAwait(false))
+        {
+            return new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.Unavailable, 503, ReasonCode: "legacy_claims_unavailable");
         }
 
         ProjectCreationTaskMetadata? meta = await ReadTaskMetadataAsync(taskId, cancellationToken).ConfigureAwait(false);
@@ -600,8 +614,8 @@ public sealed class FolderFirstProjectCreationWorkflow
             .ReadStreamAsync(tenantId, ProjectSdkAggregate.DomainName, projectId, cancellationToken)
             .ConfigureAwait(false);
 
-        // Guard empty streams so we never write a GlobalPosition == 0 / LastVerifiedAt == default ProjectReadIndex!
-        if (stream.Events.Count == 0)
+        bool quarantined = await IsLegacyQuarantinedAsync(tenantId, projectId, cancellationToken).ConfigureAwait(false);
+        if (stream.Events.Count == 0 && !quarantined)
         {
             return false;
         }
@@ -620,6 +634,7 @@ public sealed class FolderFirstProjectCreationWorkflow
         ProjectionRequest request = new(tenantId, ProjectSdkAggregate.DomainName, projectId, dtos);
         string detailKey = ProjectReadModelKeys.Detail(tenantId, projectId);
         string indexKey = ProjectReadModelKeys.Index(tenantId);
+        StoredStreamEvent? head = stream.Events.LastOrDefault();
 
         for (int attempt = 0; attempt < ReadModelWritePolicy.DefaultMaxAttempts; attempt++)
         {
@@ -651,7 +666,10 @@ public sealed class FolderFirstProjectCreationWorkflow
                 .GetAsync<ProjectReadIndex>(_storeName, indexKey, cancellationToken)
                 .ConfigureAwait(false);
 
-            ProjectReadModel next = ProjectReadModelFolder.Fold(request, detailEntry.Value);
+            ProjectReadModel next = quarantined
+                ? new ProjectReadModel(tenantId, projectId, null, head?.SequenceNumber ?? 0, head?.GlobalPosition ?? 0,
+                    head?.Timestamp ?? default, EvidenceFreshnessState.Unavailable)
+                : ProjectReadModelFolder.Fold(request, detailEntry.Value);
 
             if (next == detailEntry.Value)
             {
@@ -1853,11 +1871,6 @@ public sealed class FolderFirstProjectCreationWorkflow
             DurableTaskEffectStep step,
             CancellationToken cancellationToken)
         {
-            if (workflow.FaultOptions.BeforeClaimAppendBarrier is not null)
-            {
-                await workflow.FaultOptions.BeforeClaimAppendBarrier(cancellationToken).ConfigureAwait(false);
-            }
-
             for (int attempt = 0; attempt < 8; attempt++)
             {
                 (ProjectFolderClaimState claimState, StoredEventStream stream) = await workflow
@@ -1900,6 +1913,11 @@ public sealed class FolderFirstProjectCreationWorkflow
                     return folderReceipt.IsSupplied
                         ? (DurableTaskEffectLookup.Rejected, null)
                         : (DurableTaskEffectLookup.Unresolved, null);
+                }
+
+                if (attempt == 0 && workflow.FaultOptions.BeforeClaimAppendBarrier is { } beforeAppend)
+                {
+                    await beforeAppend(cancellationToken).ConfigureAwait(false);
                 }
 
                 StoredEventStreamAppendResult append = await workflow._eventStore.TryAppendAsync(

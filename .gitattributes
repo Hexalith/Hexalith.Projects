@@ -49,3 +49,10 @@ _bmad-output/implementation-artifacts/qualification-evidence/6-1-p1r-397-2026082
 
 # Preserve 7.1-P2 receipts and decision records byte for byte.
 _bmad-output/implementation-artifacts/evidence/epic7/7.1-P2/** -text -whitespace
+
+# Keep the byte digests in the Story 7.1 entry acceptance valid across checkouts.
+_bmad-output/implementation-artifacts/evidence/epic7/7.1-P1-creation-contract-pin.json -text
+_bmad-output/implementation-artifacts/evidence/epic7/7.1-P2-capability-pin.json -text
+_bmad-output/implementation-artifacts/evidence/epic7/7.1-folder-first-writer-capability.json -text
+_bmad-output/implementation-artifacts/evidence/epic7/dw-63-acceptance-2026-11-27.md -text
+_bmad-output/implementation-artifacts/evidence/epic7/7.1-AD35/** -text

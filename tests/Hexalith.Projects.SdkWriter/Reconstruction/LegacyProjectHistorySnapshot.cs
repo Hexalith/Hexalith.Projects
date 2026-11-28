@@ -18,4 +18,8 @@ public sealed record LegacyProjectHistorySnapshot(
     string TenantId,
     string ProjectId,
     IReadOnlyList<IProjectEvent> Events,
-    bool IsIncompleteHistory = false);
+    bool IsIncompleteHistory = false)
+{
+    /// <summary>Gets the independently inventoried bound Folder when the history is incomplete.</summary>
+    public string? IncompleteFolderId { get; init; }
+}

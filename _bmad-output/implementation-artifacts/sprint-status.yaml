@@ -214,6 +214,10 @@ readiness_provenance:
   current_result: NOT_READY
   approved_correction: _bmad-output/planning-artifacts/sprint-change-proposal-2026-08-02-implementation-readiness-rerun-4.md
   correction_scope: internal-planning-artifacts-only
+story_7_1_entry:
+  result: READY
+  record: _bmad-output/implementation-artifacts/evidence/epic7/7.1-entry-acceptance.json
+
 story_6_1_prerequisite_chain: "usable supported SDK reads + authenticated actor/Folder authority -> focused story readiness -> finish/review 6.1 and accept recorded feature evidence -> 6.5 readiness against accepted 6.1-6.4 contracts and FrontComposer auth seam"
 entry_gate_correction: "Jerome approved E1-E7 on 2026-11-02; sprint-change-proposal-2026-11-01.md. Bounded 6.1/6.5 development exception only; historical NOT_READY, false P1R usability and all release obligations remain. P4 superseded, not accepted."
 
@@ -294,11 +298,11 @@ development_status:
   epic-6-retrospective: done
 
   # Epic 7: Users Complete Durable Project Decisions and Recover Them
-  # DW-63 stays open; SDK-host integration now gates 7.1 writer cutover, not 6.7 (sprint-change-proposal-2026-11-16-story-6-7-cutover-decisions.md).
-  # Story 7.1 also requires Projects-owned AD-35 cross-replica claim and legacy fencing proof at the first writer gate.
+  # DW-63 SDK-host integration was accepted on 2026-11-28. Story 7.1 isolated entry was accepted separately.
+  # The Story 7.1 entry record binds the accepted AD-35 cross-replica claim and legacy fencing proof.
   epic-7: backlog
-  7-1-activate-a-project-with-exactly-one-authorized-folder: blocked
-  # 7.1-P2 is accepted below. Story 7.1 still requires its independent entry gates.
+  7-1-activate-a-project-with-exactly-one-authorized-folder: ready-for-dev
+  # Governed G-4 qualification and Story 7.16 supplied-Folder proof remain closure gates for Story 7.1.
   7-2-update-project-setup-idempotently: backlog
   7-3-link-an-unassigned-conversation: backlog
   7-4-move-a-conversation-between-projects: backlog

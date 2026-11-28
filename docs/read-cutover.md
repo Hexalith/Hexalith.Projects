@@ -213,7 +213,8 @@ Supported is accepted, a regressed comparison is refused without changing an exi
 selection, explicit LegacyRollback executes seven retained reads, and incomplete legacy
 security proof selects Unavailable. Prior blocked packets and XML remain unchanged.
 
-DW-63 remains open under Projects/EventStore and gates Story 7.1 writer integration.
+DW-63 was open at this checkpoint. Projects/EventStore later accepted the SDK host integration.
+[Recorded sign-offs](../_bmad-output/implementation-artifacts/evidence/epic7/dw-63-acceptance-2026-11-27.md#recorded-sign-offs)
 The source generator additions require the corresponding EventStore package
 release before package-mode adoption; this local source implementation does not
 publish packages, change version pins, accept production authority, or retire
