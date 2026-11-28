@@ -29,6 +29,8 @@ public static class SupportedProjectReadFixtureProfile
     public const string ConfigurationFileKey = "Projects:SupportedReads:ConfigurationFile";
     /// <summary>The recovery scenario's bounded tenant-access freshness policy, with cold-seed headroom.</summary>
     public const string TenantAccessRecoveryFreshnessBudget = "00:01:30";
+    /// <summary>The Folder owner freshness budget for the isolated qualification scenarios.</summary>
+    internal const string OrdinaryTenantAccessFreshnessBudget = "01:00:00";
     private const string Prefix = "Projects:SupportedReads:";
 
     /// <summary>Returns whether the profile was explicitly selected.</summary>
@@ -247,10 +249,12 @@ public static class SupportedProjectReadFixtureProfile
         _ = folders.WithEnvironment("Folders__Authentication__Authority", Required(configuration, Prefix + "UserIssuer"))
             .WithEnvironment("Folders__Authentication__ValidIssuer", Required(configuration, Prefix + "UserIssuer"))
             .WithEnvironment("Folders__Authentication__Audience", "supported-read-users")
-            .WithEnvironment("Folders__Authentication__RequireHttpsMetadata", "true");
+            .WithEnvironment("Folders__Authentication__RequireHttpsMetadata", "true")
+            .WithEnvironment("Folders__TenantAccess__MutationFreshnessBudget", OrdinaryTenantAccessFreshnessBudget)
+            .WithEnvironment("Folders__TenantAccess__DiagnosticStalenessBudget", OrdinaryTenantAccessFreshnessBudget);
         _ = eventStore.WithEnvironment("Authentication__HumanAuthorityReceipt__SigningKey", receipt);
         _ = projects.WithEnvironment("Authentication__BoundStreamRead__PrivateKey", ownerKey)
-            .WithEnvironment("EventStore__OwnerQueries__OperationTimeout", "00:00:03");
+            .WithEnvironment("EventStore__OwnerQueries__OperationTimeout", "00:00:04");
         if (configuration[Prefix + "Scenario"] == "tenant-access-recovery")
         {
             _ = projects.WithEnvironment("Projects__TenantAccess__MutationFreshnessBudget", TenantAccessRecoveryFreshnessBudget)
@@ -390,7 +394,7 @@ public static class SupportedProjectReadFixtureProfile
         _ = state.Remove("circuitBreaker");
         if (appId == "eventstore")
         {
-            policies["timeouts"]!["supportedReadsOwnerTimeout"] = "2s";
+            policies["timeouts"]!["supportedReadsOwnerTimeout"] = "3s";
             projects["retry"] = "supportedReadsOwnerNoRetry";
             _ = projects.Remove("circuitBreaker");
             apps["folders"] = new JsonObject { ["timeout"] = "supportedReadsOwnerTimeout", ["retry"] = "supportedReadsOwnerNoRetry" };

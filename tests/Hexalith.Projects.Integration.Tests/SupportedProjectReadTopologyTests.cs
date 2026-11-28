@@ -110,12 +110,33 @@ public sealed class SupportedProjectReadTopologyTests : IDisposable
         Should.Throw<InvalidOperationException>(() => SupportedProjectReadFixtureProfile.Validate(new ConfigurationBuilder().AddInMemoryCollection(inputs).Build()));
     }
 
-    /// <summary>Only the recovery scenario narrows freshness; ordinary supported-read scenarios retain their existing budgets.</summary>
+    /// <summary>Rejects an invalid baseline resiliency policy before adding private owner resources.</summary>
+    [Fact]
+    public void InvalidBaselineResiliencyFailsBeforeComposition()
+    {
+        IDistributedApplicationBuilder builder = DistributedApplication.CreateBuilder();
+        Dictionary<string, string?> inputs = ValidInputs();
+        builder.Configuration.AddInMemoryCollection(inputs);
+        string components = Path.Combine(Path.GetDirectoryName(inputs["Projects:SupportedReads:CertificatePath"])!, "invalid-components");
+        _ = Directory.CreateDirectory(components);
+        File.WriteAllText(Path.Combine(components, "resiliency.yaml"), "apiVersion: dapr.io/v1alpha1\nkind: Component\n");
+        string fixture = Path.Combine(TestRepositoryRoot.Find(), "tests", "Hexalith.Projects.E2E.Fixtures", "Hexalith.Projects.E2E.Fixtures.csproj");
+        var eventstore = builder.AddDotnetProject("eventstore", fixture);
+        var tenants = builder.AddDotnetProject("tenants", fixture);
+        var projects = builder.AddDotnetProject("projects", fixture);
+        var workers = builder.AddDotnetProject("projects-workers", fixture);
+        Should.Throw<InvalidOperationException>(() =>
+            SupportedProjectReadFixtureProfile.AddResources(builder, eventstore, tenants, projects, workers, components));
+        builder.Resources.Any(resource => resource.Name == "folders").ShouldBeFalse();
+    }
+
+    /// <summary>Recovery narrows only Projects freshness while the Folder owner keeps its fixture budget.</summary>
     [Theory]
-    [InlineData("main", false)]
-    [InlineData("full-replay", false)]
-    [InlineData("tenant-access-recovery", true)]
-    public async Task RecoveryFreshnessIsScopedToItsExistingPrivateProfile(string scenario, bool recovery)
+    [InlineData("main", "7.00:00:00")]
+    [InlineData("duplicate", "7.00:00:00")]
+    [InlineData("full-replay", "7.00:00:00")]
+    [InlineData("tenant-access-recovery", "00:01:30")]
+    public async Task RecoveryFreshnessIsScopedToItsExistingPrivateProfile(string scenario, string projectFreshnessBudget)
     {
         IDistributedApplicationBuilder builder = DistributedApplication.CreateBuilder();
         Dictionary<string, string?> inputs = ValidInputs();
@@ -128,10 +149,12 @@ public sealed class SupportedProjectReadTopologyTests : IDisposable
         SupportedProjectReadFixtureProfile.AddResources(builder, builder.AddDotnetProject("eventstore", fixture), builder.AddDotnetProject("tenants", fixture),
             projects, builder.AddDotnetProject("projects-workers", fixture), Path.Combine(TestRepositoryRoot.Find(), "src", "Hexalith.Projects.AppHost", "DaprComponents"));
         IReadOnlyDictionary<string, object> environment = await EnvironmentAsync(projects.Resource, builder.ExecutionContext);
-        environment["Projects__TenantAccess__MutationFreshnessBudget"].ShouldBe(recovery
-            ? SupportedProjectReadFixtureProfile.TenantAccessRecoveryFreshnessBudget : "7.00:00:00");
-        environment["Projects__TenantAccess__DiagnosticStalenessBudget"].ShouldBe(recovery
-            ? SupportedProjectReadFixtureProfile.TenantAccessRecoveryFreshnessBudget : "7.00:00:00");
+        environment["Projects__TenantAccess__MutationFreshnessBudget"].ShouldBe(projectFreshnessBudget);
+        environment["Projects__TenantAccess__DiagnosticStalenessBudget"].ShouldBe(projectFreshnessBudget);
+        var folders = builder.Resources.OfType<DotnetProjectResource>().Single(resource => resource.Name == "folders");
+        var folderEnvironment = await EnvironmentAsync(folders, builder.ExecutionContext);
+        folderEnvironment["Folders__TenantAccess__MutationFreshnessBudget"].ShouldBe("01:00:00");
+        folderEnvironment["Folders__TenantAccess__DiagnosticStalenessBudget"].ShouldBe("01:00:00");
     }
 
     /// <summary>Uses real Folder projects and preserves bound trust, command/project grants and secret parameters.</summary>
@@ -196,6 +219,8 @@ public sealed class SupportedProjectReadTopologyTests : IDisposable
         environment.Keys.Count(key => key.StartsWith("Authentication__WorkloadAuthority__Grants__5__Operations__", StringComparison.Ordinal)).ShouldBe(1);
         environment.Keys.Count(key => key.StartsWith("Authentication__WorkloadAuthority__Grants__5__Bindings__", StringComparison.Ordinal)).ShouldBe(2);
         var folderEnvironment = await EnvironmentAsync(folders, builder.ExecutionContext);
+        folderEnvironment["Folders__TenantAccess__MutationFreshnessBudget"].ShouldBe("01:00:00");
+        folderEnvironment["Folders__TenantAccess__DiagnosticStalenessBudget"].ShouldBe("01:00:00");
         folderEnvironment["Folders__EventStore__OwnerMetadataReads__Enabled"].ShouldBe("true");
         folderEnvironment["Folders__EventStore__OwnerMetadataReads__DiagnosticsEnabled"].ShouldBe("true");
         folderEnvironment["Authentication__BoundStreamRead__PrivateKey"].ShouldBeOfType<ParameterResource>().Secret.ShouldBeTrue();
@@ -275,7 +300,9 @@ public sealed class SupportedProjectReadTopologyTests : IDisposable
         string timeout = target.GetProperty("timeout").GetString()!;
         var deadlines = specification.GetProperty("policies").GetProperty("timeouts");
         deadlines.EnumerateObject().Count().ShouldBe(4);
-        double ownerSeconds = double.Parse(deadlines.GetProperty(timeout).GetString()!.TrimEnd('s'), System.Globalization.CultureInfo.InvariantCulture);
+        string ownerTimeout = deadlines.GetProperty(timeout).GetString()!;
+        ownerTimeout.ShouldBe("3s");
+        double ownerSeconds = double.Parse(ownerTimeout.TrimEnd('s'), System.Globalization.CultureInfo.InvariantCulture);
         string retry = target.GetProperty("retry").GetString()!;
         specification.GetProperty("policies").GetProperty("retries").GetProperty(retry).GetProperty("maxRetries").GetInt32().ShouldBe(0);
         foreach (var app in targets.EnumerateObject().Where(app => app.Name is "projects" or "folders"))
@@ -284,7 +311,9 @@ public sealed class SupportedProjectReadTopologyTests : IDisposable
             app.Value.GetProperty("retry").GetString().ShouldBe(retry);
         }
         IReadOnlyDictionary<string, object> projectEnvironment = await EnvironmentAsync(projects.Resource, builder.ExecutionContext);
-        double wholeOwnerSeconds = TimeSpan.Parse(projectEnvironment["EventStore__OwnerQueries__OperationTimeout"].ToString()!, System.Globalization.CultureInfo.InvariantCulture).TotalSeconds;
+        string operationTimeout = projectEnvironment["EventStore__OwnerQueries__OperationTimeout"].ToString()!;
+        operationTimeout.ShouldBe("00:00:04");
+        double wholeOwnerSeconds = TimeSpan.Parse(operationTimeout, System.Globalization.CultureInfo.InvariantCulture).TotalSeconds;
         string defaults = File.ReadAllText(Path.Combine(components, "resiliency.yaml"));
         object sourcePolicy = new DeserializerBuilder().WithAttemptingUnquotedStringTypeDeserialization().Build().Deserialize<object>(defaults);
         JsonNode original = JsonNode.Parse(new SerializerBuilder().JsonCompatible().Build().Serialize(sourcePolicy))!;
@@ -314,6 +343,7 @@ public sealed class SupportedProjectReadTopologyTests : IDisposable
         System.Text.RegularExpressions.Regex.IsMatch(defaults,
             @"(?m)^      projects:\r?\n(?:        [^\n]*\r?\n)*?        timeout: projectsServiceInvocationTimeout").ShouldBeTrue();
         string enclosing = System.Text.RegularExpressions.Regex.Match(defaults, @"projectsServiceInvocationTimeout:\s*(\d+)s").Groups[1].Value;
+        enclosing.ShouldBe("10");
         deadlines.GetProperty(targets.GetProperty("projects").GetProperty("timeout").GetString()!).GetString().ShouldBe(enclosing + "s");
         ownerSeconds.ShouldBeGreaterThan(0);
         ownerSeconds.ShouldBeLessThan(wholeOwnerSeconds);
