@@ -7,7 +7,6 @@ namespace Hexalith.Projects.Aspire;
 
 using global::Aspire.Hosting;
 using global::Aspire.Hosting.ApplicationModel;
-using global::Aspire.Hosting.Dotnet;
 
 using Hexalith.EventStore.Aspire;
 
@@ -15,12 +14,14 @@ using Hexalith.EventStore.Aspire;
 public static class ProjectsCallbackCatalogReceiver
 {
     /// <summary>Grants the selected EventStore resource the Projects callback paths declared in the module manifest.</summary>
+    /// <typeparam name="TProject">The .NET application resource type.</typeparam>
     /// <param name="projects">The Projects domain receiver.</param>
     /// <param name="gateway">The EventStore callback caller.</param>
     /// <returns>The Projects receiver with its exact incoming invocation grants.</returns>
-    public static DevelopmentRouteCatalogReceiver<DotnetProjectResource> Create(
-        IResourceBuilder<DotnetProjectResource> projects,
-        IResourceBuilder<DotnetProjectResource> gateway)
+    public static DevelopmentRouteCatalogReceiver<TProject> Create<TProject>(
+        IResourceBuilder<TProject> projects,
+        IResourceBuilder<TProject> gateway)
+        where TProject : class, IDotnetProgramResource, IResourceWithEnvironment
     {
         ArgumentNullException.ThrowIfNull(projects);
         ArgumentNullException.ThrowIfNull(gateway);
