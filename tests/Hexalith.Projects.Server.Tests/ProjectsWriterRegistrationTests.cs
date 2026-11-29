@@ -64,6 +64,21 @@ public sealed class ProjectsWriterRegistrationTests
         await AssertStartupRefusedAsync(builder, "Expected exactly one keyed IDomainProcessor for domain 'projects', found 2.");
     }
 
+    /// <summary>Refuses both explicit and wildcard async writers that would take precedence over the Projects writer.</summary>
+    /// <param name="useWildcard">Whether to register the competing writer as a wildcard fallback.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProjectsHostRefusesCompetingAsyncWriter(bool useWildcard)
+    {
+        WebApplicationBuilder builder = CreateProductionBuilder();
+        builder.AddProjectsDomainService();
+        object key = useWildcard ? KeyedService.AnyKey : Domain;
+        builder.Services.AddKeyedSingleton<IAsyncDomainProcessor>(key, new CompetingProjectsAsyncWriter());
+
+        await AssertStartupRefusedAsync(builder, "A competing keyed IAsyncDomainProcessor is registered for domain 'projects'.");
+    }
+
     /// <summary>Refuses a second replay even when the writer is unique.</summary>
     [Fact]
     public async Task ProjectsHostRefusesTwoKeyedReplayHandlers()
@@ -85,6 +100,8 @@ public sealed class ProjectsWriterRegistrationTests
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["urls"] = "http://127.0.0.1:0",
+            ["APP_API_TOKEN"] = "isolated-writer-fixture-channel",
+            ["Authentication:JwtBearer:AllowedAlgorithms:0"] = "RS256",
             ["Authentication:JwtBearer:Authority"] = "https://writer-fixture.example.test",
             ["Authentication:JwtBearer:Issuer"] = "https://writer-fixture.example.test",
             ["Authentication:JwtBearer:Audience"] = "projects",

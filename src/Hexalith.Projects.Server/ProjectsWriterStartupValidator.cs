@@ -33,7 +33,11 @@ internal sealed class ProjectsWriterStartupValidator(IServiceScopeFactory scopeF
 
             Type writerType = processors[0].GetType();
             IAsyncDomainProcessor[] asyncProcessors = services.GetKeyedServices<IAsyncDomainProcessor>(domain).ToArray();
-            if (asyncProcessors.Length > 1 || asyncProcessors.Any(processor => processor.GetType() != writerType))
+            // Singular lookup also resolves a wildcard fallback when there is no exact registration.
+            IAsyncDomainProcessor? asyncProcessor = asyncProcessors.Length == 0
+                ? services.GetKeyedService<IAsyncDomainProcessor>(domain)
+                : asyncProcessors[0];
+            if (asyncProcessors.Length > 1 || (asyncProcessor is not null && asyncProcessor.GetType() != writerType))
             {
                 throw new InvalidOperationException($"A competing keyed IAsyncDomainProcessor is registered for domain '{domain}'.");
             }
