@@ -754,6 +754,39 @@ public sealed class ProposeNewProjectEndpointTests
         submitter.Created.ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData("\"metadataClass\": \"synthetic-classification-marker\", \"metadataClass\": \"tenant_sensitive\"")]
+    [InlineData("\"metadataClass\": \"tenant_sensitive\", \"metadataClass\": \"tenant_sensitive\"")]
+    [InlineData("\"metadataClass\": \"synthetic-classification-marker\", \"MetadataClass\": \"tenant_sensitive\"")]
+    [InlineData("\"metadataClass\": 42")]
+    [InlineData("\"metadataClass\": true")]
+    [InlineData("\"metadataClass\": [\"synthetic-classification-marker\"]")]
+    [InlineData("\"metadataClass\": { \"value\": \"synthetic-classification-marker\" }")]
+    public async Task Confirm_DuplicateOrNonStringMetadataClass_RejectsClassificationBeforeWrites(string metadataClassProperties)
+    {
+        CapturingProjectCommandSubmitter submitter = new();
+        CapturingAssignmentDirectory assignment = new(ProjectConversationAssignmentResult.Accepted("assignment-corr"));
+        CapturingProposalConfirmationIdempotencyLedger ledger = new();
+        using ServiceProvider provider = await BuildProviderAsync(
+            submitter: submitter,
+            assignmentDirectory: assignment,
+            idempotencyLedger: ledger).ConfigureAwait(true);
+        string body = ConfirmBody().Replace("\"metadataClass\": \"tenant_sensitive\"", metadataClassProperties, StringComparison.Ordinal);
+
+        EndpointResponse response = await SendConfirmAsync(provider, body).ConfigureAwait(true);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using JsonDocument document = JsonDocument.Parse(response.Body);
+        document.RootElement.GetProperty("category").GetString().ShouldBe("validation_error");
+        document.RootElement.GetProperty("details").GetProperty("rejectedField").GetString().ShouldBe("projectMetadata");
+        response.Body.ShouldNotContain("synthetic-classification-marker");
+        submitter.Created.ShouldBeEmpty();
+        submitter.Folders.ShouldBeEmpty();
+        submitter.Files.ShouldBeEmpty();
+        assignment.Confirmed.ShouldBeEmpty();
+        ledger.Entries.ShouldBeEmpty();
+    }
+
     public static TheoryData<string, string> CreationContractDecisionTableRows()
     {
         TheoryData<string, string> rows = new();

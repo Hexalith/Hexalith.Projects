@@ -64,8 +64,7 @@ public static partial class ProjectsDomainServiceEndpoints
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
 
-    // Create-only copy: the canonical create contract rejects duplicate properties (PRD addendum section 4.1)
-    // without changing the shared request options used by the other mutation endpoints.
+    // Direct creation and proposal confirmation reject duplicate properties under the canonical creation contract.
     private static readonly JsonSerializerOptions CreateRequestJsonOptions = new(RequestJsonOptions)
     {
         AllowDuplicateProperties = false,

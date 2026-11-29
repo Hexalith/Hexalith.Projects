@@ -198,12 +198,19 @@ public static partial class ProjectsDomainServiceEndpoints
         try
         {
             body = await httpContext.Request
-                .ReadFromJsonAsync<ConfirmNewProjectProposalHttpRequest>(RequestJsonOptions, cancellationToken)
+                .ReadFromJsonAsync<ConfirmNewProjectProposalHttpRequest>(CreateRequestJsonOptions, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            return ValidationProblem(correlationId, taskId, "body");
+            // Match direct creation's classification parsing, with the retained confirmation error field.
+            return ValidationProblem(
+                correlationId,
+                taskId,
+                string.Equals(ex.Path, "$.projectMetadata.metadataClass", StringComparison.OrdinalIgnoreCase)
+                    && ex.InnerException is not JsonException
+                    ? "projectMetadata"
+                    : "body");
         }
 
         if (!TryValidateConfirmRequest(body, out string? rejectedField, out IReadOnlyList<ConfirmProposalFileReferenceHttpRequest> fileReferences))
