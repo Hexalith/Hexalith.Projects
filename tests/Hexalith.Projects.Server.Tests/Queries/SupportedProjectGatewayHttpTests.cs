@@ -182,7 +182,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         WebApplication conversations = await StartConversationsAsync(http!, grpc!, transport, denialObserver).ConfigureAwait(true);
         await using var conversationsLifetime = conversations.ConfigureAwait(true);
         transport.Add("conversations", conversations);
-        WebApplication projects = await StartProjectsAsync(http!, grpc!, transport, ownerKey, now, tenant, catalogTenant: tenant, denialObserver).ConfigureAwait(true);
+        WebApplication projects = await StartProjectsAsync(http!, grpc!, transport, ownerKey, now, [tenant], catalogTenant: tenant, denialObserver).ConfigureAwait(true);
         await using var projectsLifetime = projects.ConfigureAwait(true);
         transport.Add("projects", projects);
         WebApplication gateway = await StartGatewayAsync(http!, grpc!, transport, ownerKey, tenant, denialObserver).ConfigureAwait(true);
@@ -469,7 +469,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         return builder;
     }
 
-    private static async Task<WebApplication> StartProjectsAsync(string http, string grpc, GatewayFixtureLocalRoutes routes, RSA key, DateTimeOffset now, string tenant,
+    private static async Task<WebApplication> StartProjectsAsync(string http, string grpc, GatewayFixtureLocalRoutes routes, RSA key, DateTimeOffset now, string[] authorizedTenants,
         string catalogTenant, ProjectReadDenialObserver? observer = null)
     {
         var builder = Builder("projects", http, grpc, routes, observer);
@@ -482,7 +482,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         builder.Configuration["Authentication:WorkloadJwtBearer:AllowedAlgorithms:0"] = "HS256";
         builder.Configuration["Authentication:WorkloadJwtBearer:RequireHttpsMetadata"] = "false";
         builder.AddProjectsDomainService();
-        ProjectHostAuthorizationFixture.Add(builder.Services, [tenant], ProjectAuthorizationGate.ReadProjectAction,
+        ProjectHostAuthorizationFixture.Add(builder.Services, authorizedTenants, ProjectAuthorizationGate.ReadProjectAction,
             ProjectAuthorizationGate.ListProjectsAction);
         builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
         {

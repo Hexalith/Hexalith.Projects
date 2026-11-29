@@ -39,7 +39,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
 {
     private static async Task ObserveCutoverMatrixAsync(WebApplication gateway, WebApplication projects,
         WebApplication folders, WebApplication conversations, GatewayFixtureLocalRoutes routes,
-        GatewayFixtureOwnerHeads heads, string tenant, DateTimeOffset now, ProjectionRequest firstHistory, string daprEndpoint)
+        GatewayFixtureOwnerHeads heads, string tenant, string replayTenant, DateTimeOffset now, ProjectionRequest firstHistory, string daprEndpoint)
     {
         var store = projects.Services.GetRequiredService<IReadModelStore>();
         var journal = projects.Services.GetRequiredService<IProjectProjectionStore>();
@@ -59,7 +59,6 @@ public sealed partial class SupportedProjectGatewayHttpTests
         await SeedCutoverFoldersAsync(folders, heads, tenant, now, ["project-a", "project-b", "project-c"]).ConfigureAwait(false);
         // Each replay identity has ordinary Project read authority. The replay Tenant is separate
         // from the denied foreign-Tenant scenario, so an unpaged control can prove actual admission.
-        string replayTenant = tenant + "-cursor-authority";
         var tenantStore = projects.Services.GetRequiredService<IProjectTenantAccessProjectionStore>();
         var replayAccess = (await tenantStore.GetAsync(tenant, TestContext.Current.CancellationToken).ConfigureAwait(false))!;
         replayAccess.Principals["cursor-actor"] = new("cursor-actor", "TenantOwner");

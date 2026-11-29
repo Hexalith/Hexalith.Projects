@@ -56,6 +56,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
         string grpc = Environment.GetEnvironmentVariable("STORY61_DAPR_GRPC_ENDPOINT")!;
         Assert.SkipUnless(http is not null && grpc is not null, "Requires owned isolated Dapr.");
         string tenant = "cutover-native-" + Guid.NewGuid().ToString("N");
+        string replayTenant = tenant + "-cursor-authority";
         DateTimeOffset now = DateTimeOffset.UtcNow;
         using RSA key = RSA.Create(2048);
         using ProjectReadDenialObserver denialObserver = new();
@@ -64,7 +65,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
         await using var foldersLifetime = folders.ConfigureAwait(true); routes.Add("folders", folders);
         WebApplication conversations = await StartConversationsAsync(http!, grpc!, routes, denialObserver);
         await using var conversationsLifetime = conversations.ConfigureAwait(true); routes.Add("conversations", conversations);
-        WebApplication projects = await StartProjectsAsync(http!, grpc!, routes, key, now, tenant, catalogTenant: "*", denialObserver);
+        WebApplication projects = await StartProjectsAsync(http!, grpc!, routes, key, now, [tenant, replayTenant], catalogTenant: "*", denialObserver);
         await using var projectsLifetime = projects.ConfigureAwait(true); routes.Add("projects", projects);
         Exception? gatewayFailure = null;
         WebApplication gateway = await StartGatewayAsync(http!, grpc!, routes, key, "*", denialObserver, exception => gatewayFailure = exception);
@@ -119,7 +120,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
 
         routes.OwnerQueries.ShouldBeGreaterThanOrEqualTo(3);
         routes.HumanBearerForwarded.ShouldBeFalse();
-        await ObserveCutoverMatrixAsync(gateway, projects, folders, conversations, routes, heads, tenant, now, history, http!);
+        await ObserveCutoverMatrixAsync(gateway, projects, folders, conversations, routes, heads, tenant, replayTenant, now, history, http!);
         await gateway.StopAsync(TestContext.Current.CancellationToken); await projects.StopAsync(TestContext.Current.CancellationToken);
         await conversations.StopAsync(TestContext.Current.CancellationToken); await folders.StopAsync(TestContext.Current.CancellationToken);
     }
