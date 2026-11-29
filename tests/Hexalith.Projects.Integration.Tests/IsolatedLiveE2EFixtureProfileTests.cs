@@ -5,8 +5,9 @@
 
 namespace Hexalith.Projects.Integration.Tests;
 
-using System.Text.Json;
+using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 using Hexalith.Projects.AppHost;
 
@@ -117,7 +118,10 @@ public sealed class IsolatedLiveE2EFixtureProfileTests : IDisposable
             string output = Directory.CreateDirectory(Path.Combine(artifacts, "bin", owner, "debug")).FullName;
             foreach (string assembly in assemblies)
             {
-                File.Copy(Path.Combine(ownerOutput, assembly), Path.Combine(output, assembly));
+                string selected = Path.Combine(ownerOutput, assembly);
+                // This AppHost loads into the default context. Keep its shared assembly location alive for the other models.
+                _ = Assembly.LoadFrom(selected);
+                File.Copy(selected, Path.Combine(output, assembly));
             }
         }
         _values[IsolatedLiveE2EFixtureProfile.EnabledConfigurationKey] = "true";
