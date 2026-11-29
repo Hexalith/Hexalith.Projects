@@ -102,16 +102,22 @@ public sealed class IsolatedLiveE2EFixtureProfileTests : IDisposable
         _values[Prefix + "ConfigurationFile"] = OrdinaryRunModeCompositionTests.CreateFixtureConfiguration(discoveryPath);
 
         string artifacts = Path.Combine(_directory, "artifacts");
-        foreach ((string owner, string[] assemblies) in new (string, string[])[]
+        var testOutput = new DirectoryInfo(AppContext.BaseDirectory);
+        DirectoryInfo? artifactsBin = testOutput.Parent is { Name: "Hexalith.Projects.Integration.Tests", Parent: { } bin } ? bin : null;
+        foreach ((string projectPath, string[] assemblies) in new (string, string[])[]
         {
-            ("Hexalith.Projects.Server", ["Hexalith.Projects.Contracts.dll", "Hexalith.Projects.EventStoreExtensions.dll"]),
-            ("Hexalith.Tenants", ["Hexalith.Tenants.Contracts.dll", "Hexalith.Tenants.Server.dll"]),
+            (new global::Projects.Hexalith_Projects_Server().ProjectPath, ["Hexalith.Projects.Contracts.dll", "Hexalith.Projects.EventStoreExtensions.dll"]),
+            (new global::Projects.Hexalith_Tenants().ProjectPath, ["Hexalith.Tenants.Contracts.dll", "Hexalith.Tenants.Server.dll"]),
         })
         {
+            string owner = Path.GetFileNameWithoutExtension(projectPath);
+            string ownerOutput = artifactsBin is not null
+                ? Path.Combine(artifactsBin.FullName, owner, testOutput.Name)
+                : Path.Combine(Path.GetDirectoryName(projectPath)!, "bin", "Debug", "net11.0");
             string output = Directory.CreateDirectory(Path.Combine(artifacts, "bin", owner, "debug")).FullName;
             foreach (string assembly in assemblies)
             {
-                File.Copy(Path.Combine(AppContext.BaseDirectory, assembly), Path.Combine(output, assembly));
+                File.Copy(Path.Combine(ownerOutput, assembly), Path.Combine(output, assembly));
             }
         }
         _values[IsolatedLiveE2EFixtureProfile.EnabledConfigurationKey] = "true";

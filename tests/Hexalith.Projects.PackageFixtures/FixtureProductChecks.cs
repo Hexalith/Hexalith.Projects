@@ -96,7 +96,7 @@ internal sealed class FixtureProductChecks(FixtureInputs inputs, FixtureScratch 
             .Single(item => item.GetProperty("name").GetString() == "projects-domain")
             .GetProperty("invocationRules").EnumerateArray()
             .SelectMany(rule => rule.GetProperty("verbs").EnumerateArray().Select(verb =>
-                (rule.GetProperty("caller").GetString(), rule.GetProperty("path").GetString(), verb.GetString())));
+                (rule.GetProperty("caller").GetString(), rule.GetProperty("path").GetString()!, verb.GetString())));
         var configured = projectsAcl.GetProperty("spec").GetProperty("accessControl").GetProperty("policies").EnumerateArray()
             .SelectMany(policy => policy.GetProperty("operations").EnumerateArray()
                 .Where(operation => operation.GetProperty("action").GetString() == "allow")
