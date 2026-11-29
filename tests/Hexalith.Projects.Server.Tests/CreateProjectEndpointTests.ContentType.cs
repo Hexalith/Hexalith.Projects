@@ -28,6 +28,7 @@ public sealed partial class CreateProjectEndpointTests
     [InlineData(null)]
     [InlineData("text/plain")]
     [InlineData("application/json; charset=unsupported-charset")]
+    [InlineData("application/json; charset=utf-7")]
     public async Task PostProject_InvalidContentType_ReturnsBodyValidationWithoutSubmitting(string? contentType)
     {
         RequestBodyReadCounter counter = new();

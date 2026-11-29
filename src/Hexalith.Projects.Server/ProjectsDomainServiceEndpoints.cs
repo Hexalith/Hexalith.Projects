@@ -573,8 +573,19 @@ public static partial class ProjectsDomainServiceEndpoints
             return SafeDenial(correlationId, taskId, authorization);
         }
 
-        if (!httpContext.Request.HasJsonContentType()
-            || httpContext.Request.GetTypedHeaders().ContentType is { Charset.HasValue: true, Encoding: null })
+        bool hasSupportedContentType;
+        try
+        {
+            hasSupportedContentType = httpContext.Request.HasJsonContentType()
+                && httpContext.Request.GetTypedHeaders().ContentType is not { Charset.HasValue: true, Encoding: null };
+        }
+        catch (NotSupportedException)
+        {
+            // Encoding lookup can throw for a disabled charset such as UTF-7.
+            hasSupportedContentType = false;
+        }
+
+        if (!hasSupportedContentType)
         {
             return ValidationProblem(correlationId, taskId, "body");
         }
