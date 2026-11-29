@@ -182,7 +182,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         WebApplication conversations = await StartConversationsAsync(http!, grpc!, transport, denialObserver).ConfigureAwait(true);
         await using var conversationsLifetime = conversations.ConfigureAwait(true);
         transport.Add("conversations", conversations);
-        WebApplication projects = await StartProjectsAsync(http!, grpc!, transport, ownerKey, now, tenant, denialObserver).ConfigureAwait(true);
+        WebApplication projects = await StartProjectsAsync(http!, grpc!, transport, ownerKey, now, tenant, catalogTenant: tenant, denialObserver).ConfigureAwait(true);
         await using var projectsLifetime = projects.ConfigureAwait(true);
         transport.Add("projects", projects);
         WebApplication gateway = await StartGatewayAsync(http!, grpc!, transport, ownerKey, tenant, denialObserver).ConfigureAwait(true);
@@ -470,7 +470,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
     }
 
     private static async Task<WebApplication> StartProjectsAsync(string http, string grpc, GatewayFixtureLocalRoutes routes, RSA key, DateTimeOffset now, string tenant,
-        ProjectReadDenialObserver? observer = null)
+        string catalogTenant, ProjectReadDenialObserver? observer = null)
     {
         var builder = Builder("projects", http, grpc, routes, observer);
         builder.Configuration["Authentication:BoundStreamRead:PrivateKey"] = Convert.ToBase64String(key.ExportPkcs8PrivateKey());
@@ -490,7 +490,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
             configuration.SigningKeys.Add(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)));
             options.ConfigurationManager = new Microsoft.IdentityModel.Protocols.StaticConfigurationManager<Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration>(configuration);
         });
-        GatewayFixtureCatalogComposition.AddProjectsReceiver(builder, tenant, includeAdvisoryQueries: true,
+        GatewayFixtureCatalogComposition.AddProjectsReceiver(builder, catalogTenant, includeAdvisoryQueries: true,
             () => new GatewayFixtureLoopbackHandler(routes));
         // Owner fault injection is scoped to individual comparison cells.
         builder.Services.AddHttpClient(nameof(Hexalith.Conversations.Client.IConversationClient))
