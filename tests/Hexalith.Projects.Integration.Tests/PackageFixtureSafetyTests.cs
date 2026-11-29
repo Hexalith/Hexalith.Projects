@@ -25,6 +25,44 @@ using Xunit;
 /// <summary>Checks fixture refusal, bounded readiness and owned cleanup without a live backend.</summary>
 public sealed class PackageFixtureSafetyTests
 {
+    /// <summary>Detects missing paths, changed verbs and changed callers in the generated package receiver ACL.</summary>
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("verb")]
+    [InlineData("caller")]
+    public void PackageAclRefusesCallbackGrantDrift(string drift)
+    {
+        using var manifest = JsonDocument.Parse(File.ReadAllBytes(
+            Path.Combine(TestRepositoryRoot.Find(), "module", "hexalith.module-manifest.v2.json")));
+        JsonArray operations = new([.. manifest.RootElement.GetProperty("modules").EnumerateArray().Single()
+            .GetProperty("surfaces").GetProperty("interfaces").EnumerateArray()
+            .Single(item => item.GetProperty("name").GetString() == "projects-domain")
+            .GetProperty("invocationRules").EnumerateArray().Select(rule => (JsonNode)new JsonObject
+            {
+                ["name"] = rule.GetProperty("path").GetString()!.TrimStart('/'),
+                ["httpVerb"] = JsonNode.Parse(rule.GetProperty("verbs").GetRawText()),
+                ["action"] = "allow",
+            })]);
+        var policy = new JsonObject { ["appId"] = "eventstore", ["operations"] = operations };
+        var acl = new JsonObject
+        {
+            ["spec"] = new JsonObject { ["accessControl"] = new JsonObject { ["policies"] = new JsonArray(policy) } },
+        };
+        using JsonDocument expected = JsonDocument.Parse(acl.ToJsonString());
+        FixtureProductChecks.VerifyProjectsCallbackGrants(manifest.RootElement, expected.RootElement);
+
+        JsonNode replay = operations.Single(operation => operation?["name"]?.GetValue<string>() == "replay-state")!;
+        switch (drift)
+        {
+            case "missing": operations.Remove(replay); break;
+            case "verb": replay["httpVerb"] = new JsonArray(JsonValue.Create("GET")); break;
+            case "caller": policy["appId"] = "projects"; break;
+        }
+        using JsonDocument changed = JsonDocument.Parse(acl.ToJsonString());
+        Should.Throw<InvalidOperationException>(() => FixtureProductChecks.VerifyProjectsCallbackGrants(manifest.RootElement, changed.RootElement))
+            .Message.ShouldBe("Projects package fixture callback grants differ from the module manifest.");
+    }
+
     /// <summary>Receipts use the same Linux start identity as the external process supervisor.</summary>
     [Fact]
     public async Task ProcessReceiptMatchesTheKernelStartTicks()

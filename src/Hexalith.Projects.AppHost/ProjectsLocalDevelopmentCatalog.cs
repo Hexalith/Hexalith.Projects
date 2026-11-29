@@ -10,6 +10,7 @@ using global::Aspire.Hosting.Dotnet;
 using CommunityToolkit.Aspire.Hosting.Dapr;
 using Hexalith.EventStore.Aspire;
 using Hexalith.EventStore.ServiceDefaults.Routing;
+using Hexalith.Projects.Aspire;
 using Microsoft.Extensions.Configuration;
 
 /// <summary>Enrolls the ordinary local topology using the owner's retained catalog custody.</summary>
@@ -67,7 +68,7 @@ internal static class ProjectsLocalDevelopmentCatalog
         [
             new(gateway, gatewayCalls) { TechnicalHttp = true },
             new(tenants, Calls("process", "replay-state", "query", "project", "admin/operational-index-metadata")),
-            new(projects, Calls("process", "replay-state", "query", "project", "project/v2", "project/v2/reconcile", "project/rebuild/v1", "project/rebuild/part/v1", "admin/operational-index-metadata")),
+            ProjectsCallbackCatalogReceiver.Create(projects, gateway),
         ];
 
         DirectoryInfo componentDirectory = Directory.CreateTempSubdirectory("projects-catalog-component-");

@@ -2,12 +2,16 @@ namespace Hexalith.Projects.Integration.Tests;
 
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using global::Aspire.Hosting;
 using global::Aspire.Hosting.ApplicationModel;
+using global::Aspire.Hosting.Dotnet;
 using global::Aspire.Hosting.Testing;
 
 using CommunityToolkit.Aspire.Hosting.Dapr;
+
+using Hexalith.Projects.Aspire;
 
 using Microsoft.Extensions.Configuration;
 
@@ -24,6 +28,26 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
 {
     private const string Prefix = "Projects:DevelopmentRouteCatalog:";
     private readonly string _directory = Directory.CreateTempSubdirectory("projects-ordinary-run-").FullName;
+
+    /// <summary>Pins the Projects receiver consumed by all local and fixture catalogs to the deployed manifest.</summary>
+    [Fact]
+    public void SharedProjectsReceiverMatchesManifest()
+    {
+        IDistributedApplicationBuilder builder = DistributedApplication.CreateBuilder();
+        string fixture = Path.Combine(TestRepositoryRoot.Find(), "tests", "Hexalith.Projects.E2E.Fixtures", "Hexalith.Projects.E2E.Fixtures.csproj");
+        var gateway = builder.AddDotnetProject("eventstore", fixture);
+        var projects = builder.AddDotnetProject("projects", fixture);
+
+        var receiver = ProjectsCallbackCatalogReceiver.Create(projects, gateway);
+
+        receiver.Project.Resource.ShouldBeSameAs(projects.Resource);
+        receiver.Invocations.ShouldAllBe(grant => ReferenceEquals(grant.Caller.Resource, gateway.Resource));
+        receiver.Invocations.Select(grant =>
+        {
+            grant.HttpMethods.ShouldBe(["POST"]);
+            return grant.Caller.Resource.Name + " " + grant.Method;
+        }).Order(StringComparer.Ordinal).ShouldBe(ManifestCallbacks());
+    }
 
 #if SUPPORTED_PROJECT_READ_SOURCE
     /// <summary>Pins the receiver grants, workload binding, owner proof trust, credential skip and secret persistence.</summary>
@@ -43,18 +67,7 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
         var projectsEnvironment = await EnvironmentAsync(projects, builder.ExecutionContext).ConfigureAwait(true);
         var tenantsEnvironment = await EnvironmentAsync(tenants, builder.ExecutionContext).ConfigureAwait(true);
 
-        using JsonDocument manifest = JsonDocument.Parse(File.ReadAllBytes(
-            Path.Combine(TestRepositoryRoot.Find(), "module", "hexalith.module-manifest.v2.json")));
-        string[] manifestCallbacks = manifest.RootElement.GetProperty("modules").EnumerateArray().Single()
-            .GetProperty("surfaces").GetProperty("interfaces").EnumerateArray().Single()
-            .GetProperty("invocationRules").EnumerateArray()
-            .Select(rule =>
-            {
-                rule.GetProperty("verbs").EnumerateArray().Select(verb => verb.GetString()).ShouldBe(["POST"]);
-                return rule.GetProperty("caller").GetString() + " " + rule.GetProperty("path").GetString()!.TrimStart('/');
-            })
-            .Order(StringComparer.Ordinal).ToArray();
-        Grants(projectsEnvironment).ShouldBe(manifestCallbacks);
+        Grants(projectsEnvironment).ShouldBe(ManifestCallbacks());
         Grants(tenantsEnvironment).ShouldBe(new[] { "process", "replay-state", "query", "project", "admin/operational-index-metadata" }
             .Select(method => "eventstore " + method).Order(StringComparer.Ordinal));
         Grants(gatewayEnvironment).ShouldBe(
@@ -236,7 +249,8 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
     /// <inheritdoc />
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
-    private static Task<IDistributedApplicationTestingBuilder> CreateAsync(Dictionary<string, string?> inputs)
+    /// <summary>Builds the Projects AppHost model with only test-owned configuration.</summary>
+    internal static Task<IDistributedApplicationTestingBuilder> CreateAsync(Dictionary<string, string?> inputs)
         => DistributedApplicationTestingBuilder.CreateAsync<global::Projects.Hexalith_Projects_AppHost>(
             [],
             (_, settings) =>
@@ -247,6 +261,36 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
                 settings.Configuration.AddInMemoryCollection(inputs);
             },
             TestContext.Current.CancellationToken);
+
+    /// <summary>Checks the resolved Projects invocation grants for a built AppHost model.</summary>
+    internal static async Task VerifyProjectsCallbackGrantsAsync(IDistributedApplicationTestingBuilder builder)
+    {
+        var environment = await EnvironmentAsync(Resource(builder, "projects"), builder.ExecutionContext).ConfigureAwait(true);
+        Grants(environment).ShouldBe(ManifestCallbacks());
+    }
+
+    /// <summary>Completes the private model's Dapr discovery configuration for catalog composition.</summary>
+    internal static string CreateFixtureConfiguration(string discoveryPath)
+    {
+        JsonNode discovery = JsonNode.Parse(File.ReadAllBytes(discoveryPath))!;
+        discovery["spec"]!["accessControl"] = JsonSerializer.SerializeToNode(new { trustDomain = "localhost" });
+        File.WriteAllText(discoveryPath, discovery.ToJsonString());
+        string configuration = Path.Combine(Path.GetDirectoryName(discoveryPath)!, "apphost-model.json");
+        File.WriteAllText(configuration, "{}");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(configuration, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        return configuration;
+    }
+
+    /// <summary>Removes the private Dapr workspace allocated by a successfully composed fixture model.</summary>
+    internal static void DeleteFixtureDaprWorkspace(string fixtureDirectory)
+    {
+        string receiptPath = Path.Combine(fixtureDirectory, "mtls-plane.json");
+        if (!File.Exists(receiptPath)) return;
+
+        using JsonDocument receipt = JsonDocument.Parse(File.ReadAllBytes(receiptPath));
+        string runDirectory = receipt.RootElement.GetProperty("runDirectory").GetString()!;
+        if (Directory.Exists(runDirectory)) Directory.Delete(runDirectory, recursive: true);
+    }
 
     private Dictionary<string, string?> Inputs(bool persistent) => new(StringComparer.OrdinalIgnoreCase)
     {
@@ -273,6 +317,20 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
 
     private static IResource Resource(IDistributedApplicationTestingBuilder builder, string name)
         => builder.Resources.Single(resource => resource.Name == name);
+
+    private static string[] ManifestCallbacks()
+    {
+        using JsonDocument manifest = JsonDocument.Parse(File.ReadAllBytes(
+            Path.Combine(TestRepositoryRoot.Find(), "module", "hexalith.module-manifest.v2.json")));
+        return manifest.RootElement.GetProperty("modules").EnumerateArray().Single()
+            .GetProperty("surfaces").GetProperty("interfaces").EnumerateArray()
+            .Single(item => item.GetProperty("name").GetString() == "projects-domain")
+            .GetProperty("invocationRules").EnumerateArray().Select(rule =>
+            {
+                rule.GetProperty("verbs").EnumerateArray().Select(verb => verb.GetString()).ShouldBe(["POST"]);
+                return rule.GetProperty("caller").GetString() + " " + rule.GetProperty("path").GetString()!.TrimStart('/');
+            }).Order(StringComparer.Ordinal).ToArray();
+    }
 
     private static string[] Grants(IReadOnlyDictionary<string, object> environment)
     {

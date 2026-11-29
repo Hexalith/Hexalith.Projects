@@ -6,6 +6,7 @@
 namespace Hexalith.Projects.Integration.Tests;
 
 using System.Text.Json;
+using System.Security.Cryptography;
 
 using Hexalith.Projects.AppHost;
 
@@ -92,8 +93,48 @@ public sealed class IsolatedLiveE2EFixtureProfileTests : IDisposable
         Should.Throw<InvalidOperationException>(() => IsolatedLiveE2EFixtureProfile.Validate(Configuration()));
     }
 
+#if SUPPORTED_PROJECT_READ_SOURCE
+    /// <summary>Checks the grants emitted by the actual isolated compatibility AppHost profile.</summary>
+    [Fact]
+    public async Task IsolatedAppHostComposesManifestCallbackGrantsAsync()
+    {
+        string discoveryPath = _values[Prefix + "DiscoveryConfiguration"]!;
+        _values[Prefix + "ConfigurationFile"] = OrdinaryRunModeCompositionTests.CreateFixtureConfiguration(discoveryPath);
+
+        string artifacts = Path.Combine(_directory, "artifacts");
+        foreach ((string owner, string[] assemblies) in new (string, string[])[]
+        {
+            ("Hexalith.Projects.Server", ["Hexalith.Projects.Contracts.dll", "Hexalith.Projects.EventStoreExtensions.dll"]),
+            ("Hexalith.Tenants", ["Hexalith.Tenants.Contracts.dll", "Hexalith.Tenants.Server.dll"]),
+        })
+        {
+            string output = Directory.CreateDirectory(Path.Combine(artifacts, "bin", owner, "debug")).FullName;
+            foreach (string assembly in assemblies)
+            {
+                File.Copy(Path.Combine(AppContext.BaseDirectory, assembly), Path.Combine(output, assembly));
+            }
+        }
+        _values[IsolatedLiveE2EFixtureProfile.EnabledConfigurationKey] = "true";
+        _values[Prefix + "CatalogDigestKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        _values[Prefix + "Artifacts"] = artifacts;
+        _values[Prefix + "Browser:TokenEndpoint"] = "https://127.0.0.1:12345/realms/fixture/protocol/openid-connect/token";
+        _values[Prefix + "OwnerSourceReadDirectory"] = Directory.CreateDirectory(Path.Combine(_directory, "owner-source-reads")).FullName;
+        _values["Dapr:PlacementHostAddress"] = "127.0.0.1:12347";
+        _values["Dapr:SchedulerHostAddress"] = "127.0.0.1:12348";
+
+        var builder = await OrdinaryRunModeCompositionTests.CreateAsync(_values).ConfigureAwait(true);
+        await using var lifetime = builder.ConfigureAwait(true);
+
+        await OrdinaryRunModeCompositionTests.VerifyProjectsCallbackGrantsAsync(builder).ConfigureAwait(true);
+    }
+#endif
+
     /// <inheritdoc />
-    public void Dispose() => Directory.Delete(_directory, recursive: true);
+    public void Dispose()
+    {
+        OrdinaryRunModeCompositionTests.DeleteFixtureDaprWorkspace(_directory);
+        Directory.Delete(_directory, recursive: true);
+    }
 
     private IConfiguration Configuration() => new ConfigurationBuilder().AddInMemoryCollection(_values).Build();
 }

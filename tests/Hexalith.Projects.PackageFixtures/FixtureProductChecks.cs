@@ -28,7 +28,8 @@ internal sealed class FixtureProductChecks(FixtureInputs inputs, FixtureScratch 
         return cjson.encode(result);
         """;
 
-    internal async Task VerifyBootstrapAsync(CancellationToken cancellationToken)
+    /// <summary>Checks the owned catalog grants and the durable Tenant administration bootstrap.</summary>
+    internal async Task VerifyBootstrapAsync(string root, CancellationToken cancellationToken)
     {
         string planePath = scratch.File("catalog-plane.json");
         using JsonDocument plane = JsonDocument.Parse(await File.ReadAllBytesAsync(planePath, cancellationToken).ConfigureAwait(false));
@@ -43,6 +44,12 @@ internal sealed class FixtureProductChecks(FixtureInputs inputs, FixtureScratch 
             || (File.GetUnixFileMode(directory) & (UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
                 | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0)
             throw new InvalidOperationException("Bootstrap receipt is outside the private fixture.");
+        using JsonDocument manifest = JsonDocument.Parse(await File.ReadAllBytesAsync(
+            Path.Combine(root, "module", "hexalith.module-manifest.v2.json"), cancellationToken).ConfigureAwait(false));
+        using JsonDocument projectsAcl = JsonDocument.Parse(await File.ReadAllBytesAsync(
+            Path.Combine(directory, "projects.configuration.json"), cancellationToken).ConfigureAwait(false));
+        VerifyProjectsCallbackGrants(manifest.RootElement, projectsAcl.RootElement);
+
         string receiptPath = Path.Combine(directory, "tenants.bootstrap.json");
         await FixtureReadiness.AwaitAsync(_ => Task.FromResult(File.Exists(receiptPath)), "original hosted bootstrap receipt",
             TimeSpan.FromMinutes(2), cancellationToken).ConfigureAwait(false);
@@ -79,6 +86,24 @@ internal sealed class FixtureProductChecks(FixtureInputs inputs, FixtureScratch 
         foreach (string key in new[] { "AttemptId", "RootDigest", "MessageId", "CorrelationId", "PrincipalId" })
             if (binding.GetProperty(key).GetString() != final.RootElement.GetProperty(key).GetString())
                 throw new InvalidOperationException("Hosted bootstrap receipt changed during completion.");
+    }
+
+    /// <summary>Compares the manifest grants with the actual package fixture's generated Projects sidecar ACL.</summary>
+    internal static void VerifyProjectsCallbackGrants(JsonElement manifest, JsonElement projectsAcl)
+    {
+        var declared = manifest.GetProperty("modules").EnumerateArray().Single()
+            .GetProperty("surfaces").GetProperty("interfaces").EnumerateArray()
+            .Single(item => item.GetProperty("name").GetString() == "projects-domain")
+            .GetProperty("invocationRules").EnumerateArray()
+            .SelectMany(rule => rule.GetProperty("verbs").EnumerateArray().Select(verb =>
+                (rule.GetProperty("caller").GetString(), rule.GetProperty("path").GetString(), verb.GetString())));
+        var configured = projectsAcl.GetProperty("spec").GetProperty("accessControl").GetProperty("policies").EnumerateArray()
+            .SelectMany(policy => policy.GetProperty("operations").EnumerateArray()
+                .Where(operation => operation.GetProperty("action").GetString() == "allow")
+                .SelectMany(operation => operation.GetProperty("httpVerb").EnumerateArray().Select(verb =>
+                    (policy.GetProperty("appId").GetString(), "/" + operation.GetProperty("name").GetString(), verb.GetString()))));
+        if (!configured.Order().SequenceEqual(declared.Order()))
+            throw new InvalidOperationException("Projects package fixture callback grants differ from the module manifest.");
     }
 
     internal static bool HasBootstrapProjection(string serialized, string actor)

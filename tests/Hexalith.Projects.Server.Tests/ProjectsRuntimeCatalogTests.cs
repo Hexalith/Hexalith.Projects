@@ -219,6 +219,27 @@ public sealed class ProjectsRuntimeCatalogTests
             {
                 app.UseEventStoreDomainService();
                 app.MapProjectsHumanEndpoints();
+                // The SDK maps generic projection protocols even for hosts that do not grant them.
+                // Pin the denied inventory separately so adding or dropping a grant cannot change both sides.
+                string[] ungrantedSdkCallbacks =
+                [
+                    "/project/rebuild/abort/v1",
+                    "/project/rebuild/commit/v1",
+                    "/project/rebuild/reclaim-guarded/v1",
+                    "/project/rebuild/reclaim-recovery/v1",
+                    "/project/rebuild/shared/v1",
+                    "/project/rebuild/stage/v1",
+                    "/project/rebuild/verify/v1",
+                    "/project/source-guard/applied-receipt/v1",
+                    "/project/source-guard/owner-proof/v1",
+                    "/project/source-guard/reconcile-applied-receipt/v1",
+                ];
+                var declared = grants.SelectMany(grant => grant.HttpMethods.Select(method => ("/" + grant.Method, method))).ToArray();
+                var mapped = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
+                    .Where(endpoint => EventStoreDomainServiceRoutes.TryGet(endpoint.RoutePattern.RawText, out _))
+                    .SelectMany(endpoint => endpoint.Metadata.GetRequiredMetadata<IHttpMethodMetadata>().HttpMethods
+                        .Select(method => (endpoint.RoutePattern.RawText!, method)));
+                mapped.Order().ShouldBe(declared.Concat(ungrantedSdkCallbacks.Select(path => (path, "POST"))).Order());
                 await app.StartAsync(token);
                 app.Services.GetRequiredService<IProjectEventStoreAuthorizationValidator>()
                     .ShouldBeOfType<AllowingProjectEventStoreAuthorizationValidator>();
@@ -227,7 +248,7 @@ public sealed class ProjectsRuntimeCatalogTests
                 var restricted = app.Services.GetRequiredService<FiniteRouteCatalogReceiver>().Observe();
                 restricted.Endpoints.Where(endpoint => endpoint.Admitted)
                     .SelectMany(endpoint => endpoint.Methods.Select(method => (endpoint.Pattern, method))).Order()
-                    .ShouldBe(grants.SelectMany(grant => grant.HttpMethods.Select(method => ("/" + grant.Method, method))).Order());
+                    .ShouldBe(declared.Order());
             }
         }
         finally

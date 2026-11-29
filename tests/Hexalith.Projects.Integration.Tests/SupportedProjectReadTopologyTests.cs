@@ -19,6 +19,23 @@ using Xunit;
 public sealed class SupportedProjectReadTopologyTests : IDisposable
 {
     private readonly List<string> _directories = [];
+#if SUPPORTED_PROJECT_READ_SOURCE
+    /// <summary>Checks the grants emitted by the actual supported-read AppHost profile.</summary>
+    [Fact]
+    public async Task SupportedReadAppHostComposesManifestCallbackGrantsAsync()
+    {
+        Dictionary<string, string?> inputs = ValidInputs();
+        string discoveryPath = inputs["Projects:SupportedReads:DiscoveryConfiguration"]!;
+        inputs[SupportedProjectReadFixtureProfile.EnabledConfigurationKey] = "true";
+        inputs[SupportedProjectReadFixtureProfile.ConfigurationFileKey] = OrdinaryRunModeCompositionTests.CreateFixtureConfiguration(discoveryPath);
+
+        var builder = await OrdinaryRunModeCompositionTests.CreateAsync(inputs).ConfigureAwait(true);
+        await using var lifetime = builder.ConfigureAwait(true);
+
+        await OrdinaryRunModeCompositionTests.VerifyProjectsCallbackGrantsAsync(builder).ConfigureAwait(true);
+    }
+#endif
+
     /// <summary>Keeps the existing topology unchanged unless the new lane is explicitly selected.</summary>
     [Theory]
     [InlineData(null)]
@@ -527,7 +544,11 @@ public sealed class SupportedProjectReadTopologyTests : IDisposable
     /// <summary>Removes each test-owned structural configuration directory.</summary>
     public void Dispose()
     {
-        foreach (string directory in _directories) Directory.Delete(directory, recursive: true);
+        foreach (string directory in _directories)
+        {
+            OrdinaryRunModeCompositionTests.DeleteFixtureDaprWorkspace(directory);
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     private static async Task<IReadOnlyDictionary<string, object>> EnvironmentAsync(IResource resource, DistributedApplicationExecutionContext execution)

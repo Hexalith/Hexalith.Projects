@@ -83,7 +83,7 @@ internal static class PackageFixtureRun
                     await application.ResourceNotifications.WaitForResourceHealthyAsync(resource, startup.Token).ConfigureAwait(false);
                 await VerifyTelemetryAsync(factory, application, scratch, startup.Token).ConfigureAwait(false);            }
             FixtureProductChecks checks = new(inputs, scratch, factory);
-            await checks.VerifyBootstrapAsync(timeout.Token).ConfigureAwait(false);
+            await checks.VerifyBootstrapAsync(root, timeout.Token).ConfigureAwait(false);
             if (actualOwners && scenario != "browser")
             {
                 try

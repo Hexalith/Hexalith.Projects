@@ -9,6 +9,7 @@ using global::Aspire.Hosting.ApplicationModel;
 using global::Aspire.Hosting.Dotnet;
 
 using Hexalith.EventStore.Aspire;
+using Hexalith.Projects.Aspire;
 
 /// <summary>Enrolls the disposable read lane through canonical SDK catalogs and Platform peer identity.</summary>
 internal static class SupportedProjectReadDevelopmentInfrastructure
@@ -80,7 +81,7 @@ internal static class SupportedProjectReadDevelopmentInfrastructure
                 new(foldersWorkers, "api/v1/streams/scan/workload", ["POST"]),
             ]) { TechnicalHttp = true },
             new(tenants, DomainCalls("process", "replay-state", "query", "project", "admin/operational-index-metadata")),
-            new(projects, DomainCalls("process", "replay-state", "query", "project", "project/v2", "project/v2/reconcile", "project/rebuild/v1", "project/rebuild/part/v1", "admin/operational-index-metadata")),
+            ProjectsCallbackCatalogReceiver.Create(projects, gateway),
             new(folders, DomainCalls("process", "query", "project", "project/v2", "admin/operational-index-metadata")),
             new(projectsWorkers, []), new(foldersWorkers, []),
         ];
