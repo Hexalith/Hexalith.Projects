@@ -184,6 +184,16 @@ public static partial class ProjectsDomainServiceEndpoints
             return envelopeRejection!;
         }
 
+        ProjectAuthorizationResult authorization = await authorizationGate
+            .AuthorizeCreateAsync(tenantContext, httpContext, correlationId, taskId, cancellationToken)
+            .ConfigureAwait(false);
+        if (!authorization.IsAllowed)
+        {
+            return authorization.Retryable && authorization.Reason == ReferenceState.Unavailable
+                ? ReadModelUnavailable(correlationId, taskId)
+                : SafeDenial(correlationId, taskId, authorization);
+        }
+
         ConfirmNewProjectProposalHttpRequest? body;
         try
         {
@@ -199,16 +209,6 @@ public static partial class ProjectsDomainServiceEndpoints
         if (!TryValidateConfirmRequest(body, out string? rejectedField, out IReadOnlyList<ConfirmProposalFileReferenceHttpRequest> fileReferences))
         {
             return ValidationProblem(correlationId, taskId, rejectedField ?? "confirmation");
-        }
-
-        ProjectAuthorizationResult authorization = await authorizationGate
-            .AuthorizeCreateAsync(tenantContext, httpContext, correlationId, taskId, cancellationToken)
-            .ConfigureAwait(false);
-        if (!authorization.IsAllowed)
-        {
-            return authorization.Retryable && authorization.Reason == ReferenceState.Unavailable
-                ? ReadModelUnavailable(correlationId, taskId)
-                : SafeDenial(correlationId, taskId, authorization);
         }
 
         string authoritativeTenantId = tenantContext.AuthoritativeTenantId!;

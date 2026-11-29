@@ -648,18 +648,52 @@ public sealed class ProposeNewProjectEndpointTests
     }
 
     [Fact]
-    public async Task Confirm_UnauthorizedCaller_ReturnsSafeDenialBeforeWrites()
+    public async Task Confirm_UnauthorizedCaller_ReturnsIdenticalSafeDenialsWithoutReadingTheBody()
     {
         CapturingProjectCommandSubmitter submitter = new();
-        using ServiceProvider provider = await BuildProviderAsync(submitter: submitter, tenantId: null, principalId: null).ConfigureAwait(true);
+        CapturingAssignmentDirectory assignment = new(ProjectConversationAssignmentResult.Accepted("assignment-corr"));
+        CapturingProposalConfirmationIdempotencyLedger ledger = new();
+        using ServiceProvider provider = await BuildProviderAsync(
+            submitter: submitter,
+            assignmentDirectory: assignment,
+            idempotencyLedger: ledger,
+            tenantId: null,
+            principalId: null).ConfigureAwait(true);
 
-        EndpointResponse response = await SendConfirmAsync(provider, ConfirmBody()).ConfigureAwait(true);
+        (string Body, HttpStatusCode AuthorizedStatus)[] controls =
+        [
+            (ConfirmBody(), HttpStatusCode.Accepted),
+            ("{", HttpStatusCode.BadRequest),
+            (ConfirmBody(metadataClass: null), HttpStatusCode.BadRequest),
+        ];
 
-        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
-        response.Body.ShouldNotContain(ConversationIdValue);
-        response.Body.ShouldNotContain(ProjectIdValue);
+        List<string> denials = [];
+        using ServiceProvider authorizedProvider = await BuildProviderAsync().ConfigureAwait(true);
+        foreach ((string body, HttpStatusCode authorizedStatus) in controls)
+        {
+            EndpointResponse response = await SendConfirmAsync(provider, body).ConfigureAwait(true);
+            response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+            response.RequestBodyBytesRead.ShouldBe(0L);
+            using JsonDocument document = JsonDocument.Parse(response.Body);
+            document.RootElement.GetProperty("category").GetString().ShouldBe("tenant_access_denied");
+            document.RootElement.GetProperty("code").GetString().ShouldBe("resource_unavailable");
+            document.RootElement.GetProperty("details").TryGetProperty("rejectedField", out _).ShouldBeFalse();
+            response.Body.ShouldNotContain(ConversationIdValue);
+            response.Body.ShouldNotContain(ProjectIdValue);
+            Should.NotThrow(() => NoPayloadLeakageAssertions.AssertNoLeakageInText(response.Body));
+            denials.Add(response.Body);
+
+            EndpointResponse authorized = await SendConfirmAsync(authorizedProvider, body).ConfigureAwait(true);
+            authorized.StatusCode.ShouldBe(authorizedStatus);
+            authorized.RequestBodyBytesRead.ShouldBeGreaterThan(0L);
+        }
+
+        denials.Distinct(StringComparer.Ordinal).Count().ShouldBe(1);
         submitter.Created.ShouldBeEmpty();
-        Should.NotThrow(() => NoPayloadLeakageAssertions.AssertNoLeakageInText(response.Body));
+        submitter.Folders.ShouldBeEmpty();
+        submitter.Files.ShouldBeEmpty();
+        assignment.Confirmed.ShouldBeEmpty();
+        ledger.Entries.ShouldBeEmpty();
     }
 
     [Theory]
@@ -745,8 +779,7 @@ public sealed class ProposeNewProjectEndpointTests
         ArgumentNullException.ThrowIfNull(outcome);
         ArgumentNullException.ThrowIfNull(row);
 
-        // Validator parity only: confirmation reuses SensitiveMetadataTierValidator and reports
-        // projectMetadata; its own parse order and request options are unchanged.
+        // Validator parity only: confirmation reuses SensitiveMetadataTierValidator and reports projectMetadata.
         bool accepted = string.Equals(outcome, "accepted", StringComparison.Ordinal);
         string? metadataClassJson = accepted
             ? JsonSerializer.Serialize(row)
@@ -1015,7 +1048,8 @@ public sealed class ProposeNewProjectEndpointTests
         httpContext.Response.Body = new MemoryStream();
         httpContext.Request.Method = HttpMethods.Post;
         httpContext.Request.ContentType = "application/json";
-        httpContext.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
+        using MemoryStream requestBody = new(Encoding.UTF8.GetBytes(body));
+        httpContext.Request.Body = requestBody;
         httpContext.Request.Headers["X-Correlation-Id"] = CorrelationIdValue;
         httpContext.Request.Headers["X-Hexalith-Task-Id"] = TaskIdValue;
         if (headers is not null)
@@ -1038,7 +1072,8 @@ public sealed class ProposeNewProjectEndpointTests
         return new EndpointResponse(
             (HttpStatusCode)httpContext.Response.StatusCode,
             await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false),
-            httpContext.Response.Headers.ToDictionary(static header => header.Key, static header => header.Value.ToString(), StringComparer.OrdinalIgnoreCase));
+            httpContext.Response.Headers.ToDictionary(static header => header.Key, static header => header.Value.ToString(), StringComparer.OrdinalIgnoreCase),
+            requestBody.Position);
     }
 
     private static string PreviewBody()
@@ -1259,7 +1294,8 @@ public sealed class ProposeNewProjectEndpointTests
     private sealed record EndpointResponse(
         HttpStatusCode StatusCode,
         string Body,
-        IReadOnlyDictionary<string, string> Headers)
+        IReadOnlyDictionary<string, string> Headers,
+        long RequestBodyBytesRead)
     {
         public string? Header(string name)
             => Headers.TryGetValue(name, out string? value) ? value : null;
