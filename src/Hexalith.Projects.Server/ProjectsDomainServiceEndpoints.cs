@@ -574,6 +574,12 @@ public static partial class ProjectsDomainServiceEndpoints
             return SafeDenial(correlationId, taskId, authorization);
         }
 
+        if (!httpContext.Request.HasJsonContentType()
+            || httpContext.Request.GetTypedHeaders().ContentType is { Charset.HasValue: true, Encoding: null })
+        {
+            return ValidationProblem(correlationId, taskId, "body");
+        }
+
         CreateProjectHttpRequest? body;
         try
         {
