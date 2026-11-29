@@ -718,7 +718,7 @@ class ReleasePackageToolTests(unittest.TestCase):
         with mock.patch.object(module, "assert_package_only_assets") as assets, mock.patch.object(module.subprocess, "run") as run:
             module.run_consumer(package, VERSION, self.directory, self.directory, eventstore_host=True)
         host = self.directory / "eventstore-extension-host"
-        self.assertIn('Include="Hexalith.EventStore.Server" Version="[5.7.1]"', (host / "Consumer.csproj").read_text())
+        self.assertIn('Include="Hexalith.EventStore.Server" Version="[5.6.0]"', (host / "Consumer.csproj").read_text())
         assets.assert_called_once_with(host / "obj/project.assets.json", EXTENSION_PACKAGE_ID, VERSION, extension_only=False)
         self.assertEqual(3, run.call_count)
         manifest = f".packages/{EXTENSION_PACKAGE_ID.lower()}/{VERSION}/{PACKAGED_MODULE_MANIFEST}"

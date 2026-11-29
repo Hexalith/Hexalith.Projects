@@ -49,7 +49,7 @@ def render_consumer_project(package: ManifestPackage, version: str, *, eventstor
         {"Include": package.package_id, "Version": f"[{version}]"},
     )
     if eventstore_host:
-        ET.SubElement(dependencies, "PackageReference", {"Include": "Hexalith.EventStore.Server", "Version": "[5.7.1]"})
+        ET.SubElement(dependencies, "PackageReference", {"Include": "Hexalith.EventStore.Server", "Version": "[5.6.0]"})
     ET.indent(project)
     return ET.tostring(project, encoding="unicode") + "\n"
 
