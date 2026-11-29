@@ -6,8 +6,10 @@
 namespace Hexalith.Projects.Server.Tests.Queries;
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Pipelines;
 using System.Linq;
 using System.Net;
 using System.Reflection;
@@ -647,18 +649,33 @@ public sealed class ProposeNewProjectEndpointTests
         submitter.Created.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task Confirm_UnauthorizedCaller_ReturnsIdenticalSafeDenialsWithoutReadingTheBody()
+    [Theory]
+    [InlineData(AuthorizationLayer.JwtValidation)]
+    [InlineData(AuthorizationLayer.EventStoreClaimTransform)]
+    [InlineData(AuthorizationLayer.EventStoreValidator)]
+    [InlineData(AuthorizationLayer.DaprDenyByDefaultPolicy)]
+    public async Task Confirm_UnauthorizedCaller_ReturnsIdenticalSafeDenialsWithoutReadingTheBody(AuthorizationLayer denialLayer)
     {
         CapturingProjectCommandSubmitter submitter = new();
         CapturingAssignmentDirectory assignment = new(ProjectConversationAssignmentResult.Accepted("assignment-corr"));
         CapturingProposalConfirmationIdempotencyLedger ledger = new();
+        RecordingFolderDirectory folders = new(ProjectFolderValidationOutcome.Accepted);
+        RecordingFileReferenceDirectory files = new(ProjectFileReferenceValidationOutcome.Accepted);
         using ServiceProvider provider = await BuildProviderAsync(
             submitter: submitter,
             assignmentDirectory: assignment,
+            folderDirectory: folders,
+            fileReferenceDirectory: files,
             idempotencyLedger: ledger,
-            tenantId: null,
-            principalId: null).ConfigureAwait(true);
+            tenantId: denialLayer == AuthorizationLayer.JwtValidation ? null : TenantA,
+            principalId: denialLayer == AuthorizationLayer.JwtValidation ? null : PrincipalA,
+            denialLayer: denialLayer).ConfigureAwait(true);
+
+        ProjectAuthorizationResult denial = await provider.GetRequiredService<ProjectAuthorizationGate>()
+            .AuthorizeCreateAsync(provider.GetRequiredService<IProjectTenantContextAccessor>(), new DefaultHttpContext(),
+                CorrelationIdValue, TaskIdValue, TestContext.Current.CancellationToken).ConfigureAwait(true);
+        denial.IsAllowed.ShouldBeFalse();
+        denial.TerminalLayer.ShouldBe(denialLayer);
 
         (string Body, HttpStatusCode AuthorizedStatus)[] controls =
         [
@@ -694,6 +711,8 @@ public sealed class ProposeNewProjectEndpointTests
         submitter.Files.ShouldBeEmpty();
         assignment.Confirmed.ShouldBeEmpty();
         ledger.Entries.ShouldBeEmpty();
+        folders.CallCount.ShouldBe(0);
+        files.CallCount.ShouldBe(0);
     }
 
     [Theory]
@@ -949,18 +968,24 @@ public sealed class ProposeNewProjectEndpointTests
         RecordingFileReferenceDirectory? fileReferenceDirectory = null,
         IProjectProposalConfirmationIdempotencyLedger? idempotencyLedger = null,
         string? tenantId = TenantA,
-        string? principalId = PrincipalA)
+        string? principalId = PrincipalA,
+        AuthorizationLayer? denialLayer = null)
     {
         ServiceCollection services = new();
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddLogging();
         services.AddProjectsServer();
         services.RemoveAll<IProjectEventStoreAuthorizationValidator>();
-        services.AddSingleton<IProjectEventStoreAuthorizationValidator, AllowingProjectEventStoreAuthorizationValidator>();
+        services.AddSingleton<IProjectEventStoreAuthorizationValidator>(denialLayer == AuthorizationLayer.EventStoreValidator
+            ? new DenyAllProjectEventStoreAuthorizationValidator()
+            : new AllowingProjectEventStoreAuthorizationValidator());
         services.RemoveAll<IProjectDaprPolicyEvidenceProvider>();
-        services.AddSingleton<IProjectDaprPolicyEvidenceProvider, AllowingProjectDaprPolicyEvidenceProvider>();
+        services.AddSingleton<IProjectDaprPolicyEvidenceProvider>(denialLayer == AuthorizationLayer.DaprDenyByDefaultPolicy
+            ? new DenyAllProjectDaprPolicyEvidenceProvider()
+            : new AllowingProjectDaprPolicyEvidenceProvider());
         services.RemoveAll<IProjectTenantContextAccessor>();
-        services.AddSingleton<IProjectTenantContextAccessor>(new FixedProjectTenantContext(tenantId, principalId));
+        services.AddSingleton<IProjectTenantContextAccessor>(new FixedProjectTenantContext(
+            tenantId, principalId, allowCreate: denialLayer != AuthorizationLayer.EventStoreClaimTransform));
         services.RemoveAll<IProjectConversationResolutionDirectory>();
         services.AddSingleton<IProjectConversationResolutionDirectory>(new StubConversationResolutionDirectory(
             conversation ?? new ConversationResolutionMetadata(ConversationIdValue, null, "Conversation Project", ReferenceState.Included),
@@ -1081,7 +1106,9 @@ public sealed class ProposeNewProjectEndpointTests
         httpContext.Response.Body = new MemoryStream();
         httpContext.Request.Method = HttpMethods.Post;
         httpContext.Request.ContentType = "application/json";
-        using MemoryStream requestBody = new(Encoding.UTF8.GetBytes(body));
+        byte[] requestBytes = Encoding.UTF8.GetBytes(body);
+        PipeReader requestReader = PipeReader.Create(new ReadOnlySequence<byte>(requestBytes));
+        using Stream requestBody = requestReader.AsStream();
         httpContext.Request.Body = requestBody;
         httpContext.Request.Headers["X-Correlation-Id"] = CorrelationIdValue;
         httpContext.Request.Headers["X-Hexalith-Task-Id"] = TaskIdValue;
@@ -1100,13 +1127,17 @@ public sealed class ProposeNewProjectEndpointTests
         IResult result = await ((Task<IResult>)task!).ConfigureAwait(false);
         await result.ExecuteAsync(httpContext).ConfigureAwait(false);
 
+        ReadResult unreadBody = await requestReader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        long requestBodyBytesRead = requestBytes.Length - unreadBody.Buffer.Length;
+        requestReader.AdvanceTo(unreadBody.Buffer.End);
+
         httpContext.Response.Body.Position = 0;
         using StreamReader reader = new(httpContext.Response.Body);
         return new EndpointResponse(
             (HttpStatusCode)httpContext.Response.StatusCode,
             await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false),
             httpContext.Response.Headers.ToDictionary(static header => header.Key, static header => header.Value.ToString(), StringComparer.OrdinalIgnoreCase),
-            requestBody.Position);
+            requestBodyBytesRead);
     }
 
     private static string PreviewBody()
@@ -1355,8 +1386,12 @@ public sealed class ProposeNewProjectEndpointTests
         }
     }
 
-    private sealed class FixedProjectTenantContext(string? tenantId, string? principalId) : IProjectTenantContextAccessor
+    private sealed class FixedProjectTenantContext(string? tenantId, string? principalId, bool allowCreate) : IProjectTenantContextAccessor
     {
+        private readonly string[] _permissions = allowCreate
+            ? [ProjectAuthorizationGate.CreateProjectAction, ProjectAuthorizationGate.ListProjectsAction, ProjectAuthorizationGate.ReadProjectAction]
+            : [ProjectAuthorizationGate.ListProjectsAction, ProjectAuthorizationGate.ReadProjectAction];
+
         public string? AuthoritativeTenantId { get; } = tenantId;
 
         public string? PrincipalId { get; } = principalId;
@@ -1367,11 +1402,7 @@ public sealed class ProposeNewProjectEndpointTests
                 : EventStoreClaimTransformEvidence.Allowed(
                     AuthoritativeTenantId,
                     PrincipalId,
-                    [
-                        ProjectAuthorizationGate.CreateProjectAction,
-                        ProjectAuthorizationGate.ListProjectsAction,
-                        ProjectAuthorizationGate.ReadProjectAction,
-                    ]);
+                    _permissions);
     }
 
     private sealed class StubConversationResolutionDirectory(ConversationResolutionMetadata metadata, bool throws = false) : IProjectConversationResolutionDirectory
