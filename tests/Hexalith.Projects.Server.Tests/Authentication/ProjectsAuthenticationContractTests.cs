@@ -1292,6 +1292,7 @@ public sealed class ProjectsAuthenticationContractTests
         _ = builder.Configuration.AddInMemoryCollection(ValidProductionConfiguration());
         builder.Services.AddProjectsServer();
         builder.Services.AddProjectsServerRuntimeInfrastructure();
+        ProjectHostAuthorizationFixture.Add(builder.Services, ["tenant-a", "tenant-b"], ProjectAuthorizationGate.ReadProjectAction);
         // Authentication fixtures use a controlled durable-audit seam; the cutover lane separately proves Dapr persistence.
         builder.Services.RemoveAll<Hexalith.EventStore.Client.Projections.IReadModelStore>();
         builder.Services.AddSingleton<Hexalith.EventStore.Client.Projections.IReadModelStore, InMemoryProjectReadModelStore>();

@@ -83,9 +83,9 @@ public sealed class ServiceDefaultsEndpointTests
         options.Value.Registrations.ShouldContain(registration => registration.Tags.Contains("ready"));
     }
 
-    /// <summary>Verifies runtime composition replaces fail-closed defaults with local runtime evidence providers.</summary>
+    /// <summary>Verifies runtime composition preserves fail-closed authorization defaults.</summary>
     [Fact]
-    public void AddProjectsServerRuntimeInfrastructureShouldReplaceFailClosedAuthorizationEvidence()
+    public void AddProjectsServerRuntimeInfrastructurePreservesFailClosedAuthorizationEvidence()
     {
         ServiceCollection services = new();
 
@@ -95,9 +95,9 @@ public sealed class ServiceDefaultsEndpointTests
         using ServiceProvider provider = services.BuildServiceProvider();
 
         provider.GetRequiredService<IProjectEventStoreAuthorizationValidator>()
-            .ShouldBeOfType<AllowingProjectEventStoreAuthorizationValidator>();
+            .ShouldBeOfType<DenyAllProjectEventStoreAuthorizationValidator>();
         provider.GetRequiredService<IProjectDaprPolicyEvidenceProvider>()
-            .ShouldBeOfType<AllowingProjectDaprPolicyEvidenceProvider>();
+            .ShouldBeOfType<DenyAllProjectDaprPolicyEvidenceProvider>();
         services.Single(static service => service.ServiceType == typeof(IProjectAuditTimelineReadModel))
             .ImplementationType.ShouldBe(typeof(DaprProjectAuditTimelineReadModel));
     }

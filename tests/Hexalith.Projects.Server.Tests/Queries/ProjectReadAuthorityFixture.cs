@@ -444,6 +444,8 @@ internal sealed class ProjectReadAuthorityFixture : IAsyncDisposable
         var projectsBuilder = Builder("projects");
         projectsBuilder.Configuration["Authentication:BoundStreamRead:PrivateKey"] = Convert.ToBase64String(_ownerKey.ExportPkcs8PrivateKey());
         projectsBuilder.AddProjectsDomainService();
+        ProjectHostAuthorizationFixture.Add(projectsBuilder.Services, [Tenant], ProjectAuthorizationGate.ReadProjectAction,
+            ProjectAuthorizationGate.ListProjectsAction);
         // Faults are injected per request. The SDK's outbound resilience would retry or delay them across requests.
         projectsBuilder.Services.ConfigureHttpClientDefaults(static http => http.ConfigureAdditionalHttpMessageHandlers(static (handlers, _) =>
         {

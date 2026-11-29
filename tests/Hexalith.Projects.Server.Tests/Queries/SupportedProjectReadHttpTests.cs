@@ -459,10 +459,8 @@ public sealed partial class SupportedProjectReadHttpTests
         if (!workload) { builder.Services.AddSingleton<IAsyncDomainProjectionHandler, ProjectReadProjectionHandler>(); }
         builder.Services.RemoveAll<IProjectFolderDirectory>();
         builder.Services.AddSingleton<IProjectFolderDirectory, ProjectReadTestFolders>();
-        builder.Services.RemoveAll<IProjectEventStoreAuthorizationValidator>();
-        builder.Services.AddSingleton<IProjectEventStoreAuthorizationValidator, AllowingProjectEventStoreAuthorizationValidator>();
-        builder.Services.RemoveAll<IProjectDaprPolicyEvidenceProvider>();
-        builder.Services.AddSingleton<IProjectDaprPolicyEvidenceProvider, AllowingProjectDaprPolicyEvidenceProvider>();
+        ProjectHostAuthorizationFixture.Add(builder.Services, ["tenant-a"], ProjectAuthorizationGate.ReadProjectAction,
+            ProjectAuthorizationGate.ListProjectsAction, ProjectAuthorizationGate.CreateProjectAction);
         ProjectReadTestClock clock = new(SupportedProjectReadFixture.EventTime.AddSeconds(5));
         builder.Services.AddSingleton<TimeProvider>(clock);
         builder.Services.AddSingleton<IUtcClock>(clock);

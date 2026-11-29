@@ -16,6 +16,7 @@ using Hexalith.EventStore.Server.Extensions;
 using Hexalith.EventStore.ServiceDefaults.Routing;
 using Hexalith.EventStore.ServiceDefaults.Authentication;
 using Microsoft.IdentityModel.Tokens;
+using Hexalith.Projects.Authorization;
 using Hexalith.Projects.Contracts.Queries;
 using Hexalith.Projects.Contracts.Routing;
 using Hexalith.Projects.EventStoreExtensions;
@@ -219,6 +220,10 @@ public sealed class ProjectsRuntimeCatalogTests
                 app.UseEventStoreDomainService();
                 app.MapProjectsHumanEndpoints();
                 await app.StartAsync(token);
+                app.Services.GetRequiredService<IProjectEventStoreAuthorizationValidator>()
+                    .ShouldBeOfType<AllowingProjectEventStoreAuthorizationValidator>();
+                app.Services.GetRequiredService<IProjectDaprPolicyEvidenceProvider>()
+                    .ShouldBeOfType<AllowingProjectDaprPolicyEvidenceProvider>();
                 var restricted = app.Services.GetRequiredService<FiniteRouteCatalogReceiver>().Observe();
                 restricted.Endpoints.Where(endpoint => endpoint.Admitted)
                     .SelectMany(endpoint => endpoint.Methods.Select(method => (endpoint.Pattern, method))).Order()

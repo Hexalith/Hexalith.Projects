@@ -482,6 +482,8 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         builder.Configuration["Authentication:WorkloadJwtBearer:AllowedAlgorithms:0"] = "HS256";
         builder.Configuration["Authentication:WorkloadJwtBearer:RequireHttpsMetadata"] = "false";
         builder.AddProjectsDomainService();
+        ProjectHostAuthorizationFixture.Add(builder.Services, [tenant], ProjectAuthorizationGate.ReadProjectAction,
+            ProjectAuthorizationGate.ListProjectsAction);
         builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
         {
             var configuration = new Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration { Issuer = Issuer };

@@ -65,7 +65,11 @@ public static class ProjectsServerServiceCollectionExtensions
         builder.Services.AddSingleton<IDomainQueryResponsePolicy, ProjectsQueryResponsePolicy>();
         builder.Services.AddSingleton(new LegacyProjectionCatalogRegistration(ProjectsRuntimeCatalogDeclarations.Routes
             .Where(route => route.Kind == "projection" && route.ProjectionType == ProjectsServerModule.ProjectionType).ToArray()));
-        builder.AddProjectsDevelopmentCatalog();
+        if (builder.AddProjectsDevelopmentCatalog())
+        {
+            builder.Services.AddSingleton<IProjectEventStoreAuthorizationValidator, AllowingProjectEventStoreAuthorizationValidator>();
+            builder.Services.AddSingleton<IProjectDaprPolicyEvidenceProvider, AllowingProjectDaprPolicyEvidenceProvider>();
+        }
         return builder;
     }
 
@@ -241,10 +245,7 @@ public static class ProjectsServerServiceCollectionExtensions
         services.AddSingleton<IAsyncDomainProjectionHandler>(sp => sp.GetRequiredService<ProjectReadProjectionHandler>());
         services.RemoveAll<IProjectTenantAccessProjectionStore>();
         services.AddSingleton<IProjectTenantAccessProjectionStore, DaprProjectTenantAccessProjectionStore>();
-        services.RemoveAll<IProjectEventStoreAuthorizationValidator>();
-        services.AddSingleton<IProjectEventStoreAuthorizationValidator, AllowingProjectEventStoreAuthorizationValidator>();
-        services.RemoveAll<IProjectDaprPolicyEvidenceProvider>();
-        services.AddSingleton<IProjectDaprPolicyEvidenceProvider, AllowingProjectDaprPolicyEvidenceProvider>();
+        services.AddHostedService<ProjectsAuthorizationStartupValidator>();
         services.RemoveAll<IProjectListReadModel>();
         services.RemoveAll<InMemoryProjectListReadModel>();
         services.AddSingleton<IProjectListReadModel, DaprProjectListReadModel>();
