@@ -650,17 +650,16 @@ public static partial class ProjectsDomainServiceEndpoints
             return ValidationProblem(correlationId, taskId, "name");
         }
 
-        ProjectId projectId;
-        try
-        {
-            projectId = string.IsNullOrWhiteSpace(body.ProjectId)
-                ? new ProjectId(Guid.NewGuid().ToString("N"))
-                : new ProjectId(body.ProjectId);
-        }
-        catch (Exception ex) when (ex is ArgumentException or ArgumentNullException)
+        // A caller-supplied ID must be addressable on the retained routes and satisfy the
+        // EventStore aggregate identity rule requiring an alphanumeric final character.
+        string? suppliedProjectId = body.ProjectId;
+        if (suppliedProjectId is not null
+            && (!IsCanonicalIdentifier(suppliedProjectId) || !char.IsAsciiLetterOrDigit(suppliedProjectId[^1])))
         {
             return ValidationProblem(correlationId, taskId, "projectId");
         }
+
+        ProjectId projectId = new(suppliedProjectId ?? Guid.NewGuid().ToString("N"));
 
         string authoritativeTenantId = tenantContext.AuthoritativeTenantId!;
         string principalId = tenantContext.PrincipalId!;
