@@ -59,6 +59,7 @@ public static class ProjectsServerServiceCollectionExtensions
         }
 
         builder.Services.AddProjectsServer();
+        builder.Services.AddHostedService<ProjectsWriterStartupValidator>();
         builder.Services.AddProjectsServerRuntimeInfrastructure();
         builder.Services.AddProjectsAuthentication(builder.Configuration, builder.Environment);
         builder.AddEventStoreDomainService(typeof(ProjectsDomainProcessor).Assembly);
@@ -178,9 +179,9 @@ public static class ProjectsServerServiceCollectionExtensions
         services.TryAddTransient<ProjectsDomainProcessor>();
         services.TryAddTransient<IDomainProcessor>(provider => provider.GetRequiredService<ProjectsDomainProcessor>());
         services.AddKeyedTransient<IDomainProcessor>(ProjectsServerModule.DomainName,
-            (provider, _) => provider.GetRequiredService<IDomainProcessor>());
-        services.AddKeyedTransient<IAsyncAggregateReplay>(ProjectsServerModule.DomainName,
             (provider, _) => provider.GetRequiredService<ProjectsDomainProcessor>());
+        services.AddKeyedTransient<IAsyncAggregateReplay>(ProjectsServerModule.DomainName,
+            (provider, domain) => (IAsyncAggregateReplay)provider.GetRequiredKeyedService<IDomainProcessor>(domain));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDomainProjectionHandler, ProjectProjectionHandler>());
         services.AddOptions<ProjectionDispatchOptions>().BindConfiguration("EventStore:ProjectionDispatch");
         services.AddOptions<DomainProjectionIdentityOptions>().BindConfiguration("EventStore:DomainService")
