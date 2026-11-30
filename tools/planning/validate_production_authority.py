@@ -48,35 +48,41 @@ STORY_8_1_EPIC_STATUSES = {
     "in-progress": {"in-progress"},
     "blocked": {"backlog", "in-progress"},
 }
-ACCEPTANCE_SCHEMA = "hexalith.projects.p1r-acceptance.v1"
+ACCEPTANCE_SCHEMA = "hexalith.projects.p1r-acceptance.v2"
 ACCEPTANCE_RECORD_RELATIVE_PATH = Path(
     "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json"
 )
+P1R_OWNER_PACKET = "6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json"
+P1R_OWNER_PACKET_SHA256 = "d5a1a5d8556c884a0179d981d723960febbe1d7ef69e9fd5fcd3dbb2f0303ff1"
+P1R_V1_ARCHIVE = "evidence/6-1-p1r-acceptance-20261001-3.110.0.json"
+P1R_V1_ARCHIVE_SHA256 = "37e2532154319cc030b9559f3cfee4bfb0853a4e50d47dcc0196f89e448a4eb7"
 SELECTED_TUPLE = {
-    "eventstore_version": "3.110.0",
-    "eventstore_tag": "v3.110.0",
-    "eventstore_revision": "27279fe6431925a6ea046c3f89af61487185c7de",
-    "builds_revision": "21ce044ab465ccb2adab58b3d66e394ffbecf3c2",
-}
-ROLLBACK_TUPLE = {
-    "eventstore_version": "3.70.1",
-    "eventstore_tag": "v3.70.1",
-    "eventstore_revision": "f13f9925fdca53efa2ab8c90d396ab106f91bb9c",
-    "builds_revision": "7af20f8bafbfe561df6f7705913a0800603090b5",
+    "eventstore_version": "5.8.0",
+    "eventstore_tag": "v5.8.0",
+    "eventstore_revision": "b100b81c756c257dd3b58fe21a465890323d1680",
+    "eventstore_tag_builds_revision": "e66d782a769ac98afca6ee347171de2df1137198",
+    "builds_cli_pair_version": "6.12.1",
+    "builds_tag": "v6.12.1",
+    "builds_revision": "dd4b4864bc44cdde05e9273b1654eeaef56befde",
+    "builds_catalog_sha256": "d25b71e2f55c3bf2afd5e78424516831d933b2f3f550c4120597d9b56ca91519",
+    "dapr_runtime_version": "1.19.2",
+    "dapr_runtime_revision": "66efc169ba72dca18ab73394c98381d68cda88f0",
+    "dapr_cli_version": "1.19.1",
+    "dapr_dotnet_packages_version": "1.19.1",
+    "qualification_manifest_sha256": "bfaee39a5751cc5b7033dd12e9c3dfab9c0c82a21f7efda4226a793afd033c97",
 }
 P0_CAPABILITY_STATUS = {
     "manifest_contract": "implemented-unaccepted",
     "evidence_validator": "implemented-unaccepted",
     "persisted_runner": "source-implemented-historically-qualified-unaccepted",
-    "published_tools": "historical-4.29.1-v1-no-current-v2-adoption",
+    "published_tools": "released-6.12.1",
     "supported_composition": "source-implemented-historically-qualified-unaccepted",
-    "published_consumer_pin": "absent",
+    "published_consumer_pin": "cli-pair-6.12.1-pinned-durable-suite-pending",
     "persisted_qualification": "historical-local-only-current-approved-tuple-not-run",
     "acceptance_record": "absent",
     "owner_acceptance": "absent",
 }
 P0_BLOCKED_BY = (
-    "usable-p1r",
     "approved-g6-tuple",
     "selected-p0-tool-runtime-tuple",
     "consumer-adoption",
@@ -259,6 +265,8 @@ def _construct_unique_mapping(
             raise GuardViolation("YAML mapping keys must be scalar") from error
         if duplicate:
             raise GuardViolation(f"duplicate YAML key: {key!r}")
+        if key == "rollback" and value_node.tag == "tag:yaml.org,2002:null" and value_node.value != "null":
+            raise GuardViolation("rollback must use explicit null")
         mapping[key] = loader.construct_object(value_node, deep=deep)
     return mapping
 
@@ -439,11 +447,18 @@ def _validate_gate_coordinates(sprint: dict[str, Any]) -> None:
     if gate["record_path"] != ACCEPTANCE_RECORD_RELATIVE_PATH.as_posix():
         raise GuardViolation("P1R acceptance record path differs from the fixed path")
     selected = _mapping(gate["selected"], "p1r_acceptance_gate.selected")
-    rollback = _mapping(gate["rollback"], "p1r_acceptance_gate.rollback")
     if selected != SELECTED_TUPLE:
         raise GuardViolation("sprint-selected tuple differs from the approved coordinates")
-    if rollback != ROLLBACK_TUPLE:
-        raise GuardViolation("sprint rollback tuple differs from the approved coordinates")
+    if gate["rollback"] is not None:
+        raise GuardViolation("sprint rollback must be null under AD-17 forward recovery")
+
+    governed = _mapping(sprint.get("story_7_1_governed"), "story_7_1_governed")
+    if governed != {
+        "status": "gated",
+        "matching_g6": "pending",
+        "dapr_runtime_version": SELECTED_TUPLE["dapr_runtime_version"],
+    }:
+        raise GuardViolation("governed Story 7.1 requires matching G-6 on Dapr runtime 1.19.2")
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -485,7 +500,7 @@ def _validate_utc_timestamp(timestamp: Any, context: str) -> None:
         raise GuardViolation(f"{context} is not canonical UTC")
 
 
-def _validate_acceptance_record(record: dict[str, Any]) -> None:
+def _validate_acceptance_record(record: dict[str, Any], workspace_root: Path) -> None:
     _exact_keys(
         record,
         ("schema", "selected", "rollback", "timestamp_utc", "decisions"),
@@ -494,15 +509,24 @@ def _validate_acceptance_record(record: dict[str, Any]) -> None:
     if record["schema"] != ACCEPTANCE_SCHEMA:
         raise GuardViolation("acceptance record schema is unsupported")
     selected = _mapping(record["selected"], "acceptance record selected")
-    rollback = _mapping(record["rollback"], "acceptance record rollback")
-    _exact_keys(selected, tuple(SELECTED_TUPLE), "acceptance record selected")
-    _exact_keys(rollback, tuple(ROLLBACK_TUPLE), "acceptance record rollback")
     if selected != SELECTED_TUPLE:
         raise GuardViolation("acceptance record selected coordinate mismatch")
-    if rollback != ROLLBACK_TUPLE:
-        raise GuardViolation("acceptance record rollback coordinate mismatch")
+    if record["rollback"] is not None:
+        raise GuardViolation("acceptance record rollback must be null under AD-17 forward recovery")
 
     _validate_utc_timestamp(record["timestamp_utc"], "acceptance record timestamp_utc")
+
+    artifacts_root = workspace_root.resolve() / ACCEPTANCE_RECORD_RELATIVE_PATH.parent
+    packet = _read_digest_bound_artifact(
+        {"path": P1R_OWNER_PACKET, "sha256": P1R_OWNER_PACKET_SHA256},
+        artifacts_root,
+        "P1R owner decision and qualification evidence",
+    )
+    approved = json.loads(packet, object_pairs_hook=_unique_json_object)["proposed_fixed_record"]
+    if selected != approved["selected"]:
+        raise GuardViolation("acceptance record selected coordinates differ from the owner packet")
+    if record["timestamp_utc"] != approved["timestamp_utc"]:
+        raise GuardViolation("acceptance record timestamp_utc differs from the owner decision")
 
     decisions = _mapping(record["decisions"], "acceptance record decisions")
     _exact_keys(decisions, ACCEPTED_ROLES, "acceptance record decisions")
@@ -510,22 +534,30 @@ def _validate_acceptance_record(record: dict[str, Any]) -> None:
         decision = _mapping(decisions[role], f"decision for {role}")
         _exact_keys(
             decision,
-            ("decision", "approver", "record", "selected"),
+            ("decision", "approver", "decided_at_utc", "decision_reference", "record", "selected"),
             f"decision for {role}",
         )
         if decision["decision"] != "accept":
             raise GuardViolation(f"invalid decision for {role}: expected accept")
-        if not isinstance(decision["approver"], str) or not decision[
-            "approver"
-        ].strip():
+        if decision["approver"] != approved["decisions"][role]["approver"]:
             raise GuardViolation(f"invalid approver for {role}")
+        if decision["decided_at_utc"] != approved["decisions"][role]["decided_at_utc"]:
+            raise GuardViolation(f"invalid decision timestamp for {role}")
+        if decision["decision_reference"] != approved["decisions"][role]["decision_reference"]:
+            raise GuardViolation(f"invalid decision evidence reference for {role}")
         if decision["record"] != ACCEPTANCE_RECORD_RELATIVE_PATH.as_posix():
             raise GuardViolation(f"invalid record path for {role}")
         if decision["selected"] != SELECTED_REFERENCE:
             raise GuardViolation(f"invalid selected tuple reference for {role}")
 
+    _read_digest_bound_artifact(
+        {"path": P1R_V1_ARCHIVE, "sha256": P1R_V1_ARCHIVE_SHA256},
+        artifacts_root,
+        "historical P1R v1 acceptance",
+    )
 
-def _p2_artifact_path(artifacts_root: Path, value: Any, context: str) -> Path:
+
+def _artifact_path(artifacts_root: Path, value: Any, context: str) -> Path:
     if not isinstance(value, str) or not value or "\\" in value:
         raise GuardViolation(f"{context} requires a relative artifact path")
     relative = Path(value)
@@ -541,10 +573,10 @@ def _p2_artifact_path(artifacts_root: Path, value: Any, context: str) -> Path:
     return path
 
 
-def _read_p2_artifact(value: Any, artifacts_root: Path, context: str) -> bytes:
+def _read_digest_bound_artifact(value: Any, artifacts_root: Path, context: str) -> bytes:
     artifact = _mapping(value, context)
     _exact_keys(artifact, ("path", "sha256"), context)
-    path = _p2_artifact_path(artifacts_root, artifact["path"], context)
+    path = _artifact_path(artifacts_root, artifact["path"], context)
     try:
         data = path.read_bytes()
     except OSError as error:
@@ -571,7 +603,7 @@ def _validate_p2_run(run: dict[str, Any], artifacts_root: Path, context: str) ->
     if not isinstance(receipts, list) or not receipts:
         raise GuardViolation(f"{context} requires retained native receipts")
     for receipt in receipts:
-        _read_p2_artifact(receipt, artifacts_root, f"{context} receipt")
+        _read_digest_bound_artifact(receipt, artifacts_root, f"{context} receipt")
 
 
 def _validate_p2_pin(pin: dict[str, Any], artifacts_root: Path) -> None:
@@ -599,7 +631,7 @@ def _validate_p2_pin(pin: dict[str, Any], artifacts_root: Path) -> None:
         source = _mapping(owners[owner], owner_context)
         _exact_keys(source, ("revision", "record"), owner_context)
         _validate_p2_revision(source["revision"], owner_context)
-        data = _read_p2_artifact(source["record"], artifacts_root, f"{owner_context} record")
+        data = _read_digest_bound_artifact(source["record"], artifacts_root, f"{owner_context} record")
         try:
             record = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_json_object)
         except (UnicodeError, json.JSONDecodeError, GuardViolation) as error:
@@ -609,10 +641,10 @@ def _validate_p2_pin(pin: dict[str, Any], artifacts_root: Path) -> None:
             raise GuardViolation(f"{owner_context} record owner or revision differs")
         if owner == "Folders" and record.get("contract") != contracts["folderProvisioning"]:
             raise GuardViolation(f"{owner_context} record contract differs")
-        _read_p2_artifact(record.get("scope"), artifacts_root, f"{owner_context} scope")
+        _read_digest_bound_artifact(record.get("scope"), artifacts_root, f"{owner_context} scope")
         for field, reference in record.items():
             if field != "scope" and isinstance(reference, dict) and set(reference) == {"path", "sha256"}:
-                _read_p2_artifact(reference, artifacts_root, f"{owner_context} {field}")
+                _read_digest_bound_artifact(reference, artifacts_root, f"{owner_context} {field}")
 
     cases = _mapping(qualification["persistedCases"], f"{context} persisted cases")
     _exact_keys(cases, P2_PERSISTED_CASES, f"{context} persisted cases")
@@ -650,7 +682,7 @@ def _validate_p2_pin(pin: dict[str, Any], artifacts_root: Path) -> None:
     _exact_keys(decisions, P2_APPROVAL_ROLES, f"{context} decisions")
     for role in P2_APPROVAL_ROLES:
         decision_context = f"{context} decision for {role}"
-        data = _read_p2_artifact(decisions[role], artifacts_root, decision_context)
+        data = _read_digest_bound_artifact(decisions[role], artifacts_root, decision_context)
         try:
             record = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_json_object)
         except (UnicodeError, json.JSONDecodeError, GuardViolation) as error:
@@ -689,7 +721,7 @@ def _validate_p2_action(
         raise GuardViolation("7.1-P2 done requires the fixed capability pin link")
     artifacts_root = workspace_root.resolve() / P2_ARTIFACTS_DIR
     context = "7.1-P2 capability pin"
-    path = _p2_artifact_path(artifacts_root, P2_PIN_PATH, context)
+    path = _artifact_path(artifacts_root, P2_PIN_PATH, context)
     pin = _load_acceptance_record(path, label=context)
     if pin is None:
         raise GuardViolation(f"{context} is missing")
@@ -786,13 +818,14 @@ def _p0_fields(markdown: str, source: str) -> dict[str, Any]:
                 f"{source} p1r_stage_1",
                 indent=2,
             ),
+            "qualification_manifest_sha256": _named_markdown_field(
+                stage_lines, "qualification_manifest_sha256", f"{source} p1r_stage_1", indent=2
+            ),
         },
     }
 
 
-def _deferred_status(markdown: str, entry_id: int, *, closure_date: str | None = None) -> str:
-    """Read a DW status as Markdown fields without treating Markdown as YAML."""
-
+def _deferred_entry(markdown: str, entry_id: int) -> list[str]:
     lines = markdown.splitlines()
     heading = re.compile(rf"^### DW-{entry_id}:")
     starts = [index for index, line in enumerate(lines) if heading.match(line)]
@@ -803,8 +836,14 @@ def _deferred_status(markdown: str, entry_id: int, *, closure_date: str | None =
         (index for index in range(start + 1, len(lines)) if lines[index].startswith("### DW-")),
         len(lines),
     )
+    return lines[start + 1 : end]
+
+
+def _deferred_status(markdown: str, entry_id: int, *, closure_date: str | None = None) -> str:
+    """Read a DW status as Markdown fields without treating Markdown as YAML."""
+
     fields = [
-        line for line in lines[start + 1 : end]
+        line for line in _deferred_entry(markdown, entry_id)
         if re.match(r"^\s*status\s*:", line)
     ]
     if len(fields) != 1:
@@ -830,7 +869,7 @@ def _validate_story_7_1_entry(
     if metadata != {"result": "READY", "record": (P2_ARTIFACTS_DIR / STORY_7_1_ENTRY_PATH).as_posix()}:
         raise GuardViolation(f"{context} requires READY and the fixed acceptance record link")
     artifacts_root = workspace_root.resolve() / P2_ARTIFACTS_DIR
-    path = _p2_artifact_path(artifacts_root, STORY_7_1_ENTRY_PATH, context)
+    path = _artifact_path(artifacts_root, STORY_7_1_ENTRY_PATH, context)
     record = _load_acceptance_record(path, label=context)
     if record is None:
         raise GuardViolation(f"{context} acceptance record is missing")
@@ -876,9 +915,9 @@ def _validate_story_7_1_entry(
 
     candidate = record["candidate"]
     for name, receipt in candidate["prerequisite_receipts"].items():
-        _read_p2_artifact(receipt, artifacts_root, f"{context} {name} receipt")
+        _read_digest_bound_artifact(receipt, artifacts_root, f"{context} {name} receipt")
     for name, receipt in candidate["supplemental_receipts"].items():
-        data = _read_p2_artifact(receipt, artifacts_root, f"{context} {name} receipt")
+        data = _read_digest_bound_artifact(receipt, artifacts_root, f"{context} {name} receipt")
         if name == "overlay":
             try:
                 overlay = gzip.decompress(data)
@@ -961,18 +1000,28 @@ def _validate_closure_boundary(
         raise GuardViolation("P0 owner execution must remain in-progress")
     if p0_frontmatter.get("capability_status") != P0_CAPABILITY_STATUS:
         raise GuardViolation("P0 capability_status must remain at the current boundary")
-    if p0_frontmatter.get("blocked_by") != P0_BLOCKED_BY:
+    expected_blockers = P0_BLOCKED_BY if accepted else ("usable-p1r", *P0_BLOCKED_BY)
+    if p0_frontmatter.get("blocked_by") != expected_blockers:
         raise GuardViolation("P0 blocked_by must remain at the current boundary")
     p0_stage = _mapping(p0_frontmatter.get("p1r_stage_1"), "P0 p1r_stage_1")
     if p0_stage.get("status") != expected_gate_status:
         raise GuardViolation("P0 artifact Stage 1 must transition atomically with P1R")
     if p0_stage.get("acceptance_record") != ACCEPTANCE_RECORD_RELATIVE_PATH.as_posix():
         raise GuardViolation("P0 artifact must name the fixed P1R acceptance record")
+    manifest_sha256 = SELECTED_TUPLE["qualification_manifest_sha256"]
+    if p0_stage["qualification_manifest_sha256"] != manifest_sha256:
+        raise GuardViolation("P0 Stage 1 must bind the selected P1R qualification manifest")
 
     for entry_id in (35, 68):
         actual = _deferred_status(deferred_work, entry_id)
         if actual != expected_gate_status:
             raise GuardViolation(f"DW-{entry_id} must be {expected_gate_status}; found {actual}")
+        if accepted:
+            digest = _named_markdown_field(
+                _deferred_entry(deferred_work, entry_id), "qualification_manifest_sha256", f"DW-{entry_id}"
+            )
+            if digest != manifest_sha256:
+                raise GuardViolation(f"DW-{entry_id} must bind the selected P1R qualification manifest")
 
 
 def _validate_optional_readiness_metadata(
@@ -980,30 +1029,36 @@ def _validate_optional_readiness_metadata(
 ) -> None:
     """Keep optional planning summaries consistent without accepting future candidates."""
 
-    def require_false(metadata: dict[str, Any], field: str, context: str) -> None:
-        if field in metadata and metadata[field] is not False:
-            raise GuardViolation(f"{context}.{field} must remain false")
+    def require_flag(metadata: dict[str, Any], field: str, expected: bool, context: str) -> None:
+        if field in metadata and metadata[field] is not expected:
+            raise GuardViolation(f"{context}.{field} must be {str(expected).lower()}")
 
     actions = _action_map(sprint)
-    for action_id in ("6.1-P1R", "6.1-P1R-remediation"):
-        require_false(actions[action_id], "current_candidate_usable", action_id)
+    require_flag(actions["6.1-P1R"], "current_candidate_usable", record is not None, "6.1-P1R")
+    require_flag(actions["6.1-P1R-remediation"], "current_candidate_usable", False, "6.1-P1R-remediation")
 
     if "qualification_gates" in sprint:
         gates = _mapping(sprint["qualification_gates"], "qualification_gates")
         if "G-6" in gates:
             g6 = _mapping(gates["G-6"], "qualification_gates.G-6")
-            require_false(g6, "current_candidate_usable", "qualification_gates.G-6")
+            for field in ("status", "current_checkout_status"):
+                if field in g6 and g6[field] != "pending-matching-story-7-1":
+                    raise GuardViolation(f"qualification_gates.G-6.{field} must record matching G-6 pending")
+            for field in ("current_candidate_usable", "current_checkout_usable"):
+                require_flag(g6, field, False, "qualification_gates.G-6")
 
     if "p1r_current_revalidation" not in sprint:
         return
     metadata = _mapping(sprint["p1r_current_revalidation"], "p1r_current_revalidation")
-    require_false(metadata, "usable_as_prerequisite", "p1r_current_revalidation")
     status = metadata.get("status")
     if not isinstance(status, str) or not re.fullmatch(
         r"(?:accepted|pending)(?:-[a-z0-9]+)*", status
     ):
         raise GuardViolation("p1r_current_revalidation.status must explicitly be accepted or pending")
     accepted = status == "accepted" or status.startswith("accepted-")
+    require_flag(
+        metadata, "usable_as_prerequisite", accepted and record is not None, "p1r_current_revalidation"
+    )
     candidate = None
     if "candidate" in metadata:
         candidate = _mapping(metadata["candidate"], "p1r_current_revalidation.candidate")
@@ -1012,8 +1067,7 @@ def _validate_optional_readiness_metadata(
             if not isinstance(value, str) or not value.strip():
                 raise GuardViolation(f"p1r_current_revalidation.candidate.{coordinate} must be a non-empty string")
 
-    # Pending successor coordinates are independent; any acceptance summaries
-    # still describe the historical fixed record and cannot invent approvals.
+    # Pending successor coordinates are independent of fixed-record approvals.
     if record is None:
         if accepted or "accepted_at_utc" in metadata or "role_decisions" in metadata:
             raise GuardViolation("accepted P1R revalidation metadata requires the fixed acceptance record")
@@ -1056,7 +1110,7 @@ def _validated_index_entries(
     record_path = workspace_root / ACCEPTANCE_RECORD_RELATIVE_PATH
     record = _load_acceptance_record(record_path)
     if record is not None:
-        _validate_acceptance_record(record)
+        _validate_acceptance_record(record, workspace_root)
     _validate_closure_boundary(
         sprint, deferred, p0_frontmatter, record is not None, workspace_root
     )

@@ -143,6 +143,13 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
         cls.accepted_summary = "  role_decisions:\n" + role_lines + timestamp_line
         cls.sprint = cls.sprint.replace("  role_decisions:\n" + role_lines, "", 1)
         cls.sprint = cls.sprint.replace(timestamp_line, "", 1)
+        cls.sprint = cls.sprint.replace("  usable_as_prerequisite: true\n", "  usable_as_prerequisite: false\n", 1)
+        cls.sprint = cls.sprint.replace("    current_candidate_usable: true\n", "    current_candidate_usable: false\n", 1)
+
+        cls.p1r_artifacts = {
+            name: (PROJECT_ROOT / GUARD.ACCEPTANCE_RECORD_RELATIVE_PATH.parent / name).read_bytes()
+            for name in (GUARD.P1R_OWNER_PACKET, GUARD.P1R_V1_ARCHIVE)
+        }
 
         deferred = GUARD.DEFAULT_DEFERRED_WORK.read_text(encoding="utf-8")
         deferred_sections = (
@@ -169,6 +176,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
             "capability_status:",
             "  status",
         )
+        cls.p0 = cls.p0.replace("blocked_by: [approved-g6-tuple", "blocked_by: [usable-p1r, approved-g6-tuple", 1)
 
     def replace_once(self, text: str, old: str, new: str) -> str:
         self.assertEqual(1, text.count(old), old)
@@ -192,6 +200,12 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
             "      stage_1_p1r_baseline: open",
             "      stage_1_p1r_baseline: done",
         )
+        result = self.replace_after(
+            result, '    id: "6.1-P1R"', "    current_candidate_usable: false", "    current_candidate_usable: true"
+        )
+        result = self.replace_after(
+            result, "p1r_current_revalidation:", "  usable_as_prerequisite: false", "  usable_as_prerequisite: true"
+        )
         return self.replace_once(
             result,
             "  status: pending-candidate\n",
@@ -211,7 +225,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
 
     def accepted_p0(self) -> str:
         return self.replace_once(
-            self.p0,
+            self.p0.replace("blocked_by: [usable-p1r, ", "blocked_by: [", 1),
             "p1r_stage_1:\n  status: open",
             "p1r_stage_1:\n  status: done",
         )
@@ -220,12 +234,17 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
         return {
             "schema": GUARD.ACCEPTANCE_SCHEMA,
             "selected": dict(GUARD.SELECTED_TUPLE),
-            "rollback": dict(GUARD.ROLLBACK_TUPLE),
-            "timestamp_utc": "2026-10-01T06:17:01Z",
+            "rollback": None,
+            "timestamp_utc": "2026-11-30T19:00:06Z",
             "decisions": {
                 role: {
                     "decision": "accept",
                     "approver": "Jérôme Piquot",
+                    "decided_at_utc": "2026-11-30T19:00:06Z",
+                    "decision_reference": (
+                        f"{GUARD.ACCEPTANCE_RECORD_RELATIVE_PATH.parent}/{GUARD.P1R_OWNER_PACKET}"
+                        "#/owner_decision_evidence"
+                    ),
                     "record": GUARD.ACCEPTANCE_RECORD_RELATIVE_PATH.as_posix(),
                     "selected": GUARD.SELECTED_REFERENCE,
                 }
@@ -241,6 +260,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
         p0: str | bytes | None = None,
         record: dict[str, object] | bytes | None = None,
         symlink_record: bool = False,
+        p1r_artifacts: dict[str, bytes | None] | None = None,
         p2_pin: dict[str, object] | bytes | None = None,
         p2_artifacts: dict[str, bytes] | None = None,
         p2_symlink: str | None = None,
@@ -271,6 +291,12 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                 else:
                     record_path.write_bytes(payload)
             artifacts_root = workspace / "_bmad-output/implementation-artifacts"
+            if record is not None:
+                for name, data in {**self.p1r_artifacts, **(p1r_artifacts or {})}.items():
+                    if data is not None:
+                        path = artifacts_root / name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(data)
             if p2_pin is not None:
                 pin_path = artifacts_root / GUARD.P2_PIN_PATH
                 pin_path.parent.mkdir(parents=True, exist_ok=True)
@@ -296,10 +322,19 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
     def test_selected_baseline_matches_the_explicit_current_owner_decision(self) -> None:
         self.assertEqual(
             {
-                "eventstore_version": "3.110.0",
-                "eventstore_tag": "v3.110.0",
-                "eventstore_revision": "27279fe6431925a6ea046c3f89af61487185c7de",
-                "builds_revision": "21ce044ab465ccb2adab58b3d66e394ffbecf3c2",
+                "eventstore_version": "5.8.0",
+                "eventstore_tag": "v5.8.0",
+                "eventstore_revision": "b100b81c756c257dd3b58fe21a465890323d1680",
+                "eventstore_tag_builds_revision": "e66d782a769ac98afca6ee347171de2df1137198",
+                "builds_cli_pair_version": "6.12.1",
+                "builds_tag": "v6.12.1",
+                "builds_revision": "dd4b4864bc44cdde05e9273b1654eeaef56befde",
+                "builds_catalog_sha256": "d25b71e2f55c3bf2afd5e78424516831d933b2f3f550c4120597d9b56ca91519",
+                "dapr_runtime_version": "1.19.2",
+                "dapr_runtime_revision": "66efc169ba72dca18ab73394c98381d68cda88f0",
+                "dapr_cli_version": "1.19.1",
+                "dapr_dotnet_packages_version": "1.19.1",
+                "qualification_manifest_sha256": "bfaee39a5751cc5b7033dd12e9c3dfab9c0c82a21f7efda4226a793afd033c97",
             },
             GUARD.SELECTED_TUPLE,
         )
@@ -337,7 +372,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                         record=record,
                     )
 
-    def test_current_p1r_acceptance_keeps_stale_g6_prerequisites_unusable(self) -> None:
+    def test_accepted_p1r_satisfies_only_its_prerequisite(self) -> None:
         sprint = self.accepted_sprint()
         self.assertEqual(
             GUARD.EXPECTED_PRODUCTION_EPICS,
@@ -349,23 +384,32 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
             ),
         )
         index = GUARD._load_yaml_text(sprint, "accepted current P1R fixture")
-        self.assertIs(index["p1r_current_revalidation"]["usable_as_prerequisite"], False)
+        self.assertIs(index["p1r_current_revalidation"]["usable_as_prerequisite"], True)
         self.assertIs(index["qualification_gates"]["G-6"]["current_candidate_usable"], False)
+        self.assertEqual(
+            {"status": "gated", "matching_g6": "pending", "dapr_runtime_version": "1.19.2"},
+            index["story_7_1_governed"],
+        )
         action = next(item for item in index["action_items"] if item.get("id") == "6.1-P1R")
-        self.assertIs(action["current_candidate_usable"], False)
+        self.assertIs(action["current_candidate_usable"], True)
         self.assertEqual("NOT_READY", index["readiness_provenance"]["current_result"])
         self.assertEqual("blocked", index["development_status"][GUARD.STORY_6_1_KEY])
 
-    def test_optional_usability_flags_cannot_grant_prerequisite_readiness(self) -> None:
+    def test_optional_usability_flags_must_match_their_prerequisite(self) -> None:
         for accepted in (False, True):
             baseline = self.accepted_sprint() if accepted else self.sprint
             for field_path in (
                 ("p1r_current_revalidation", "usable_as_prerequisite"),
                 ("qualification_gates", "G-6", "current_candidate_usable"),
+                ("qualification_gates", "G-6", "current_checkout_usable"),
                 ("action_items", "6.1-P1R", "current_candidate_usable"),
                 ("action_items", "6.1-P1R-remediation", "current_candidate_usable"),
             ):
-                for value in (True, 1, "false", None):
+                expected = accepted and field_path in (
+                    ("p1r_current_revalidation", "usable_as_prerequisite"),
+                    ("action_items", "6.1-P1R", "current_candidate_usable"),
+                )
+                for value in (not expected, 1, "false", None):
                     with self.subTest(accepted=accepted, path=field_path, value=value):
                         index = GUARD._load_yaml_text(baseline, "fixture")
                         parent = index
@@ -439,6 +483,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                     )
                     metadata = index["p1r_current_revalidation"]
                     metadata["status"] = "pending"
+                    metadata["usable_as_prerequisite"] = False
                     metadata[field] = ("2099-01-01T00:00:00Z" if field == "accepted_at_utc"
                                        else {"EventStore Owner": "accept; unrelated owner"})
                     with self.assertRaisesRegex(
@@ -459,10 +504,8 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                 )
                 metadata = index["p1r_current_revalidation"]
                 metadata["status"] = "pending-candidate"
-                metadata["candidate"] = {
-                    "eventstore_version": "9.0.0", "eventstore_tag": "v9.0.0",
-                    "eventstore_revision": "a" * 40, "builds_revision": "b" * 40,
-                }
+                metadata["usable_as_prerequisite"] = False
+                metadata["candidate"]["eventstore_version"] = "9.0.0"
                 self.assertEqual(
                     GUARD.EXPECTED_PRODUCTION_EPICS,
                     self.validate_boundary(
@@ -540,9 +583,9 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                 "manifest_contract": "implemented-unaccepted",
                 "evidence_validator": "implemented-unaccepted",
                 "persisted_runner": "source-implemented-historically-qualified-unaccepted",
-                "published_tools": "historical-4.29.1-v1-no-current-v2-adoption",
+                "published_tools": "released-6.12.1",
                 "supported_composition": "source-implemented-historically-qualified-unaccepted",
-                "published_consumer_pin": "absent",
+                "published_consumer_pin": "cli-pair-6.12.1-pinned-durable-suite-pending",
                 "persisted_qualification": "historical-local-only-current-approved-tuple-not-run",
                 "acceptance_record": "absent",
                 "owner_acceptance": "absent",
@@ -596,18 +639,13 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                         record=record,
                     )
 
-    def test_selected_and_rollback_coordinate_mismatches_fail_closed(self) -> None:
-        for tuple_name, coordinate in (
-            ("selected", "builds_revision"),
-            ("rollback", "eventstore_revision"),
-        ):
-            with self.subTest(tuple_name=tuple_name, coordinate=coordinate):
+    def test_every_selected_coordinate_is_bound_to_the_owner_decision(self) -> None:
+        for coordinate in GUARD.SELECTED_TUPLE:
+            with self.subTest(coordinate=coordinate):
                 record = self.acceptance_record()
-                coordinates = record[tuple_name]
-                assert isinstance(coordinates, dict)
-                coordinates[coordinate] = "0" * 40
+                record["selected"][coordinate] = "unexpected"
                 with self.assertRaisesRegex(
-                    GUARD.GuardViolation, f"{tuple_name} coordinate mismatch"
+                    GUARD.GuardViolation, "selected coordinate mismatch"
                 ):
                     self.validate_boundary(
                         sprint=self.accepted_sprint(),
@@ -615,6 +653,73 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                         p0=self.accepted_p0(),
                         record=record,
                     )
+
+    def test_fixed_record_requires_explicit_null_rollback(self) -> None:
+        baseline = self.acceptance_record()
+        historical = json.loads(self.p1r_artifacts[GUARD.P1R_V1_ARCHIVE])
+        cases = [{key: value for key, value in baseline.items() if key != "rollback"}]
+        cases.extend({**baseline, "rollback": value} for value in (historical["rollback"], {}, "null", False))
+        for record in cases:
+            with self.subTest(rollback=record.get("rollback")), self.assertRaisesRegex(
+                GUARD.GuardViolation, "rollback"
+            ):
+                self.validate_boundary(**{**self.feature_snapshot(True), "record": record})
+
+    def test_sprint_gate_requires_explicit_null_rollback(self) -> None:
+        for replacement in ("", "  rollback:", "  rollback: ~", '  rollback: "null"', "  rollback: {}"):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(
+                GUARD.GuardViolation, "rollback"
+            ):
+                sprint = self.replace_once(self.accepted_sprint(), "  rollback: null", replacement)
+                self.validate_boundary(**{**self.feature_snapshot(True), "sprint": sprint})
+
+    def test_historical_v1_cannot_authorize_the_successor(self) -> None:
+        with self.assertRaisesRegex(GUARD.GuardViolation, "schema"):
+            self.validate_boundary(
+                **{**self.feature_snapshot(True), "record": self.p1r_artifacts[GUARD.P1R_V1_ARCHIVE]}
+            )
+
+    def test_bound_p1r_archive_and_owner_packet_are_required(self) -> None:
+        for name, context in (
+            (GUARD.P1R_OWNER_PACKET, "P1R owner decision and qualification evidence"),
+            (GUARD.P1R_V1_ARCHIVE, "historical P1R v1 acceptance"),
+        ):
+            for value in (None, self.p1r_artifacts[name] + b"\n"):
+                with self.subTest(name=name, missing=value is None), self.assertRaisesRegex(
+                    GUARD.GuardViolation, context
+                ):
+                    self.validate_boundary(**self.feature_snapshot(True), p1r_artifacts={name: value})
+
+    def test_governed_story_requires_matching_g6_even_after_p1r_acceptance(self) -> None:
+        for field, value in (("status", "ready"), ("matching_g6", "accepted"), ("dapr_runtime_version", "1.19.1")):
+            with self.subTest(field=field), self.assertRaisesRegex(GUARD.GuardViolation, "requires matching G-6"):
+                index = GUARD._load_yaml_text(self.accepted_sprint(), "fixture")
+                index["story_7_1_governed"][field] = value
+                self.validate_boundary(**{
+                    **self.feature_snapshot(True),
+                    "sprint": GUARD.yaml.safe_dump(index, sort_keys=False),
+                })
+        for field in ("status", "current_checkout_status"):
+            with self.subTest(field=field), self.assertRaisesRegex(GUARD.GuardViolation, "matching G-6 pending"):
+                index = GUARD._load_yaml_text(self.accepted_sprint(), "fixture")
+                index["qualification_gates"]["G-6"][field] = "accepted"
+                self.validate_boundary(**{
+                    **self.feature_snapshot(True),
+                    "sprint": GUARD.yaml.safe_dump(index, sort_keys=False),
+                })
+
+    def test_p0_stage_1_and_dw_closures_require_the_selected_manifest(self) -> None:
+        for path, section, error in (
+            ("p0", "p1r_stage_1:", "P0 Stage 1"),
+            ("deferred", "### DW-35:", "DW-35"),
+            ("deferred", "### DW-68:", "DW-68"),
+        ):
+            with self.subTest(section=section), self.assertRaisesRegex(GUARD.GuardViolation, error):
+                snapshot = self.feature_snapshot(True)
+                snapshot[path] = self.replace_after(
+                    snapshot[path], section, GUARD.SELECTED_TUPLE["qualification_manifest_sha256"], "0" * 64
+                )
+                self.validate_boundary(**snapshot)
 
     def test_decision_metadata_and_timestamp_fail_closed(self) -> None:
         def mutate_decision(field: str, value: str) -> dict[str, object]:
@@ -627,12 +732,20 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
         cases = (
             ("rejected", mutate_decision("decision", "reject"), "EventStore Owner"),
             ("blank approver", mutate_decision("approver", " "), "EventStore Owner"),
+            ("unapproved approver", mutate_decision("approver", "Another Owner"), "EventStore Owner"),
+            ("wrong decision time", mutate_decision("decided_at_utc", "2026-11-30T19:00:07Z"), "EventStore Owner"),
+            ("wrong decision evidence", mutate_decision("decision_reference", "#/selected"), "EventStore Owner"),
             ("wrong record", mutate_decision("record", "wrong.json"), "EventStore Owner"),
             ("wrong selected", mutate_decision("selected", "#/rollback"), "EventStore Owner"),
             (
                 "noncanonical timestamp",
                 {**self.acceptance_record(), "timestamp_utc": "2026-09-22T12:00:00+00:00"},
                 "canonical UTC",
+            ),
+            (
+                "unapproved timestamp",
+                {**self.acceptance_record(), "timestamp_utc": "2026-11-30T19:00:07Z"},
+                "differs from the owner decision",
             ),
         )
         for name, record, error in cases:
@@ -872,7 +985,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                     for action in ("6.1-P0", "6.1-P2", "6.1-P3"):
                         self.assertEqual((8, "open"), (actions[action]["epic"], actions[action]["status"]))
                     self.assertEqual("superseded", actions["6.1-P4"]["status"])
-                    self.assertIs(False, actions["6.1-P1R"]["current_candidate_usable"])
+                    self.assertIs(accepted, actions["6.1-P1R"]["current_candidate_usable"])
 
     def test_read_feature_keys_and_statuses_fail_closed(self) -> None:
         for key in (GUARD.STORY_6_1_KEY, GUARD.STORY_6_5_KEY):
@@ -1494,7 +1607,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
             (
                 ("persisted_runner", "not-available"),
                 ("published_tools", "published-stale-pin-not-supported"),
-                ("published_tools", "historical-4.29.2-v1-no-current-v2-adoption"),
+                ("published_tools", "released-6.12.2"),
                 ("supported_composition", "not-implemented"),
                 ("persisted_qualification", "not-run"),
             )
@@ -1516,14 +1629,15 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                         )
 
     def test_each_p0_blocker_must_remain_in_the_recorded_order(self) -> None:
-        blockers = GUARD._p0_fields(self.p0, "P0 fixture")["blocked_by"]
-        candidates = [blockers[:index] + blockers[index + 1 :] for index in range(len(blockers))]
-        candidates.append(tuple(reversed(blockers)))
-        for candidate_blockers in candidates:
-            for accepted in (False, True):
+        for accepted in (False, True):
+            baseline = self.accepted_p0() if accepted else self.p0
+            blockers = GUARD._p0_fields(baseline, "P0 fixture")["blocked_by"]
+            candidates = [blockers[:index] + blockers[index + 1 :] for index in range(len(blockers))]
+            candidates.append(tuple(reversed(blockers)))
+            for candidate_blockers in candidates:
                 with self.subTest(blockers=candidate_blockers, p1r_accepted=accepted):
                     candidate = self.replace_once(
-                        self.accepted_p0() if accepted else self.p0,
+                        baseline,
                         f"blocked_by: [{', '.join(blockers)}]",
                         f"blocked_by: [{', '.join(candidate_blockers)}]",
                     )
@@ -1536,7 +1650,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                         )
 
     def test_p0_capability_inventory_must_remain_exact(self) -> None:
-        line = "  published_tools: historical-4.29.1-v1-no-current-v2-adoption\n"
+        line = "  published_tools: released-6.12.1\n"
         for replacement in ("", line + "  unknown_capability: accepted\n"):
             with self.subTest(replacement=replacement):
                 candidate = self.replace_once(self.p0, line, replacement)
@@ -1546,7 +1660,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
     def test_duplicate_p0_capability_fields_fail_closed(self) -> None:
         for field, value in (
             ("manifest_contract", "implemented-unaccepted"),
-            ("published_tools", "historical-4.29.1-v1-no-current-v2-adoption"),
+            ("published_tools", "released-6.12.1"),
         ):
             for duplicate_value in (value, "accepted"):
                 with self.subTest(field=field, duplicate_value=duplicate_value):
@@ -1560,7 +1674,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
     def test_versioned_p0_capability_values_reject_trailing_content(self) -> None:
         for suffix in (" accepted", ": accepted", " # accepted", "\taccepted"):
             with self.subTest(suffix=suffix):
-                line = "  published_tools: historical-4.29.1-v1-no-current-v2-adoption"
+                line = "  published_tools: released-6.12.1"
                 candidate = self.replace_once(self.p0, line + "\n", line + suffix + "\n")
                 with self.assertRaisesRegex(GUARD.GuardViolation, "unique named fields"):
                     self.validate_boundary(p0=candidate)

@@ -1,0 +1,320 @@
+{
+  "status": "technical-pass-owner-accepted-authority-transition-pending",
+  "story": "7.1",
+  "work_package": "6.1-P1R",
+  "p1r_usable_as_prerequisite": false,
+  "matching_g6": "pending",
+  "governed_story_7_1": "gated",
+  "fixed_record_path": "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
+  "proposed_fixed_record": {
+    "schema": "hexalith.projects.p1r-acceptance.v2",
+    "selected": {
+      "eventstore_version": "5.8.0",
+      "eventstore_tag": "v5.8.0",
+      "eventstore_revision": "b100b81c756c257dd3b58fe21a465890323d1680",
+      "eventstore_tag_builds_revision": "e66d782a769ac98afca6ee347171de2df1137198",
+      "builds_cli_pair_version": "6.12.1",
+      "builds_tag": "v6.12.1",
+      "builds_revision": "dd4b4864bc44cdde05e9273b1654eeaef56befde",
+      "builds_catalog_sha256": "d25b71e2f55c3bf2afd5e78424516831d933b2f3f550c4120597d9b56ca91519",
+      "dapr_runtime_version": "1.19.2",
+      "dapr_runtime_revision": "66efc169ba72dca18ab73394c98381d68cda88f0",
+      "dapr_cli_version": "1.19.1",
+      "dapr_dotnet_packages_version": "1.19.1",
+      "qualification_manifest_sha256": "bfaee39a5751cc5b7033dd12e9c3dfab9c0c82a21f7efda4226a793afd033c97"
+    },
+    "rollback": null,
+    "timestamp_utc": "2026-11-30T19:00:06Z",
+    "decisions": {
+      "EventStore Owner": {
+        "decision": "accept",
+        "approver": "Jérôme Piquot",
+        "decided_at_utc": "2026-11-30T19:00:06Z",
+        "decision_reference": "_bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json#/owner_decision_evidence",
+        "record": "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
+        "selected": "#/selected"
+      },
+      "Builds Owner": {
+        "decision": "accept",
+        "approver": "Jérôme Piquot",
+        "decided_at_utc": "2026-11-30T19:00:06Z",
+        "decision_reference": "_bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json#/owner_decision_evidence",
+        "record": "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
+        "selected": "#/selected"
+      },
+      "Solution Architect": {
+        "decision": "accept",
+        "approver": "Jérôme Piquot",
+        "decided_at_utc": "2026-11-30T19:00:06Z",
+        "decision_reference": "_bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json#/owner_decision_evidence",
+        "record": "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
+        "selected": "#/selected"
+      },
+      "Test Architect": {
+        "decision": "accept",
+        "approver": "Jérôme Piquot",
+        "decided_at_utc": "2026-11-30T19:00:06Z",
+        "decision_reference": "_bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json#/owner_decision_evidence",
+        "record": "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
+        "selected": "#/selected"
+      }
+    }
+  },
+  "owner_decision_evidence": {
+    "source": "Direct user confirmation in the acceptance conversation",
+    "approval_message": "approve",
+    "confirmation_prompt": "Should I record this exact-result P1R approval as Jérôme Piquot in all four roles—EventStore Owner, Builds Owner, Solution Architect, and Test Architect? If it covers fewer roles or a different approver, please specify. Matching G-6 remains a separate gate.",
+    "confirmation_reply": "yes",
+    "selected": "#/proposed_fixed_record/selected",
+    "recorded_at_utc": "2026-11-30T19:00:06Z",
+    "timestamp_basis": "UTC recording time for the confirmation"
+  },
+  "role_review": {
+    "EventStore Owner": {
+      "requested_approver": "Jérôme Piquot",
+      "scope": "Accept the seven verified EventStore package inputs, tagged source, exact runtime, and all 101 case treatments within the authenticated Development fixture."
+    },
+    "Builds Owner": {
+      "requested_approver": null,
+      "scope": "Accept the exact released Module and Evidence CLI archives, selected catalog and package/runtime coordinates, provenance and compatibility dispositions."
+    },
+    "Solution Architect": {
+      "requested_approver": null,
+      "scope": "Sign same-baseline conformance for the measured package/source support boundary and Projects AD-17 single fenced writer, mutation freeze, forward recovery and null writable rollback."
+    },
+    "Test Architect": {
+      "requested_approver": null,
+      "scope": "Accept the native fact, all case dispositions and assertions, independent catalog and route observations, durable sequence-13 restart and state readback, provider backup lifecycle, and owned-resource cleanup."
+    }
+  },
+  "candidate_input_selection": {
+    "latest_release_selection_scope": "Campaign input selection",
+    "recorded_runtime_approval_scope": "Story 7.1 G-4 candidate Dapr runtime selection",
+    "runtime_selection_record": {
+      "path": "builds/evidence/g4/story-7-1-durable-20261130/dapr-1.19.2-selection.json",
+      "sha256": "3de9170001d58d71435a9a44d16cbaed011b0037f5b79f69361e5b000da36634"
+    },
+    "catalog_modules": {
+      "EventStore": "5.8.0",
+      "Folders": "2.3.2",
+      "Projects": "2.1.1",
+      "FrontComposer": "6.4.0"
+    },
+    "published_archive_sha256": {
+      "Hexalith.EventStore.Client": "01c20cd740788a04edc0d9aa1e4ffe3d64634665af8486c1154ab40daa141016",
+      "Hexalith.EventStore.Contracts": "01db22ae31e4025ae2237fbfc128f4b2bb753a9decd10603b0f86b1a7fd6f1e8",
+      "Hexalith.EventStore.DomainService": "6afa7bcfef8e04431eba18f224334dbbc2e16af3c428c878cd4a721b1e4327d8",
+      "Hexalith.EventStore.Server": "0de11a7ad2d0e96ea346640e41dcc726e71f2022879e82c0377dfb7d8638d483",
+      "Hexalith.EventStore.ServiceDefaults": "45165fdd740e1a0a44d4f1a0da456dea80d0aa54179803e603004a815a7acb13",
+      "Hexalith.EventStore.Gateway": "5adc5cf8108940b824dd6bbd9bee7709b8fdb50b6ceef6c6b4a59214f6e7e7ce",
+      "Hexalith.EventStore.Admin.Abstractions": "a1ec533c0814ba69e6465b38b4aacb9ff6e73c3b69c084abfbd69634c4767bc9",
+      "Hexalith.Builds.Module.Cli": "ccb45ac11286feeb3c4cc042eab06f344d25ba3fec1507edc3050524a4bc6543",
+      "Hexalith.Builds.Evidence.Cli": "903028c67e2021d5eedaf181f2553be14e2668968d7f274be9506d5eee81d3ee"
+    },
+    "dapr_linux_amd64_executable_sha256": {
+      "daprd": "96d2a0aeaafc8993ed41151e184e2b1c67dc03fc21c9ba561c92e34cb5696596",
+      "placement": "c675d7bcc0ff548dee8e16ccd2e0da88bbbce967d489011578a3e799041d6862",
+      "scheduler": "c3745c440bbe6676f1dd6a22558d139793c9cacfe2b0d97736e6d90c6567a2e6",
+      "sentry": "d9516ea33f13e55c2e8b7d2f40a605cd4ea02595d32bb6d1ce940295ad11279d"
+    }
+  },
+  "measured_result": {
+    "manifest_entries_verified": 2787,
+    "native_method": "Hexalith.EventStore.PublishedCompatibility.Tests.PublishedScenarioTests.Published580Story71MeasurementAsync",
+    "native_exit": 0,
+    "native_counts": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "errors": 0,
+      "not-run": 0
+    },
+    "cases_passed": 101,
+    "families": 19,
+    "assertions_passed": 12597,
+    "dispositions": {
+      "supported": 97,
+      "containment-only": 2,
+      "bounded-refusal": 2
+    },
+    "limited_cases": [
+      {
+        "scenario": "pre-upgrade-restore",
+        "case": "5.8.0",
+        "disposition": "containment-only",
+        "assertions": 285
+      },
+      {
+        "scenario": "pre-upgrade-restore",
+        "case": "tagged-source",
+        "disposition": "containment-only",
+        "assertions": 213
+      },
+      {
+        "scenario": "registered-evolution",
+        "case": "Debug-registered-manifest-production-hop",
+        "disposition": "bounded-refusal",
+        "assertions": 109
+      },
+      {
+        "scenario": "registered-evolution",
+        "case": "Release-registered-manifest-production-hop",
+        "disposition": "bounded-refusal",
+        "assertions": 181
+      }
+    ],
+    "same_baseline": {
+      "measured": "Release package and exact tagged Debug Host, Domain and Probe. The package-to-exact-tag-source case passed 152 assertions.",
+      "owner_conformance": "accepted-by-solution-architect-for-the-exact-result",
+      "scope": "Authenticated Development fixture: keyed counter/Increment with the installed declared adapter, stock ProjectionActor JSON and typed XML queries, and declared get-counter routing.",
+      "paired_catalog_profiles": 155,
+      "dapr_sidecar_launches": 310,
+      "state_reads": 1778
+    },
+    "recovery_policy": "Projects AD-17 single fenced writer, mutation freeze and forward recovery",
+    "forward_recovery": {
+      "release_assertions": 308,
+      "tagged_debug_assertions": 236,
+      "both_lanes": "Prior writer processes and both sidecars exited before provider SAVE. Restore to a new Redis backend, append at 13, replay 13 in a fresh host, and independently read durable head 13. Retain floor 5, snapshot and event inventory, and tenant isolation. Verify and destroy the provider backup."
+    },
+    "cleanup": {
+      "in_harness_passes": 9,
+      "campaign_and_isolation_workspaces_absent": true,
+      "owned_process_container_network_volume_residue": false,
+      "private_sentinel_preserved": true
+    }
+  },
+  "evidence": {
+    "selection": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/selection.json",
+      "sha256": "2e1059575d6c8a13a41f09cff74c8f2e1f49aee24bbdf99155ac4184db2438cb"
+    },
+    "owner_handoff": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/story-7-1-owner-handoff.md",
+      "sha256": "d9afacde47e2805efd72b71ae96078c68e8f3b46f1fdeced4e400cfd8cd948ad"
+    },
+    "manifest": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/private-engine-03/SHA256SUMS",
+      "sha256": "bfaee39a5751cc5b7033dd12e9c3dfab9c0c82a21f7efda4226a793afd033c97"
+    },
+    "native_xunit": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/private-engine-03/run/native.xml",
+      "sha256": "24fe17900dcaeaf70ca1a282893856aba141297c9171b8cb848612326fb9cecd"
+    },
+    "case_dispositions": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/private-engine-03/run/support-boundary-disposition.json",
+      "sha256": "50f69010b8d84bf52b7d7abd31350ba5b3380bc1cd10d6f752500f2271b379e3"
+    },
+    "matrix_summary": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/private-engine-03/run/invocations/p1r-29527af70bae4d918f7b9a7819b353cb/summary.json",
+      "sha256": "d21c284dc0ed205c5d8a90504bdd1f09866fe236332ed090cc5767cb5a6f6660"
+    },
+    "auditor_result": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/private-engine-03/run/campaign-audit.json",
+      "sha256": "af3248dce6747eef8b729a8fa65640463d32f237af1e8cf18fb454f72583da28"
+    },
+    "fixture_patch": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/private-engine-03/run/candidate-fixture.patch",
+      "sha256": "94a8b6089d4bde5675edfbe87f1eb83620d2ad581151032e515c5a96d49defff"
+    },
+    "campaign_command": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/private-engine-03/run/campaign-command.txt",
+      "sha256": "8e4314f4f784980dd0aa2aad43a6816f1c167130a081ac9908502d48705bd253"
+    },
+    "materialized_inputs": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/private-engine-03/run/invocations/p1r-29527af70bae4d918f7b9a7819b353cb/materialized-inputs.json",
+      "sha256": "185d0c018810e6cbefa00bd41a26b328d4ecdf61ad1448cf929f6008048ed8a4"
+    },
+    "outer_cleanup": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/private-engine-03/outer-cleanup-verification.json",
+      "sha256": "86cf89231adde8b438044d379a0c0e899c98c2079e137c2a7c7315815abe5207"
+    },
+    "published_tool_restore": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/governed-tool-pair/tool-pair.log",
+      "sha256": "df9364d533a1bc0d6c8c4ae5ecb7748c0d881997daa1a3ec8f32f1db3bdfaee1"
+    },
+    "published_archive_provenance": {
+      "path": "eventstore/_bmad-output/implementation-artifacts/evidence/p1r-story-7-1-20261130/governed-tool-pair/verified-provenance.json",
+      "sha256": "b95bdf6e9a67b3d6cfbeb390b6012ef832dff797afb720adfaade121244275a2"
+    }
+  },
+  "existing_decisions": {
+    "historical_fixed_v1": {
+      "path": "projects/_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
+      "sha256": "37e2532154319cc030b9559f3cfee4bfb0853a4e50d47dcc0196f89e448a4eb7"
+    },
+    "historical_3_106_0": {
+      "path": "projects/_bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20260922-3.106.0.json",
+      "sha256": "93f5e9e7f733a6bac35f5aad5c8465d280757b7ec7040ac9749afe772f5e8e9f"
+    },
+    "isolated_sdk_writer_entry": {
+      "path": "projects/_bmad-output/implementation-artifacts/evidence/epic7/7.1-entry-acceptance.json",
+      "sha256": "c44e138b36a89d1aa9773b757c403246ba6acaacf35bf2efbc451d4c1b3629f0"
+    }
+  },
+  "outstanding_deliveries": [
+    {
+      "owners": ["Projects Maintainer", "Solution Architect"],
+      "decision": "Approve the successor fixed-record format and publish the guard, Stack and consumer rebinding with the four exact-result approvals.",
+      "artifacts": [
+        "projects/tools/planning/validate_production_authority.py",
+        "projects/tests/tools/test_production_authority_guard.py",
+        "projects/_bmad-output/specs/spec-6-1-p1r-revalidation-owner-acceptance/",
+        "projects/_bmad-output/planning-artifacts/architecture/architecture-projects-2026-07-15/ARCHITECTURE-SPINE.md",
+        "projects/_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
+        "projects/_bmad-output/implementation-artifacts/sprint-status.yaml",
+        "projects/_bmad-output/implementation-artifacts/deferred-work.md",
+        "projects/_bmad-output/implementation-artifacts/6-1-p0-deliver-g4-persisted-runner-and-evidence-tooling.md"
+      ]
+    },
+    {
+      "owners": ["Platform Owner"],
+      "decision": "Admit EventStore 5.8.0 with exact source and release provenance. Select the matching Builds catalog and supply the real Projects executable, Folders and authenticated workload and state bindings.",
+      "artifacts": [
+        "platform/eng/module-intake.json",
+        "platform/docs/contracts/module-intake-v1.md",
+        "platform/apphost.cs",
+        "projects/.github/actions/prepare-g6-catalog/",
+        "projects/module/README.md"
+      ]
+    },
+    {
+      "owners": ["G-6 Policy Owner", "Builds Owner", "Platform Owner", "Test Architect"],
+      "decision": "Approve the exact G-6 policy and source closure and accept fresh passing runtime and cleanup results at Dapr runtime 1.19.2.",
+      "artifacts": [
+        "Successor to projects/tools/qualification/g6-current-policy-2026-11-23-toolkit-preview.json bound to a named approval and tuple digest",
+        "projects/tools/qualification/run_g6_current.py and install_g6_current_tools.py with verified Redis and PostgreSQL runtime inputs",
+        "projects/tests/tools/test_current_g6_policy.py, test_run_g6_current.py, test_install_g6_current_tools.py and run-ci-workflow-gates.ps1",
+        "builds/Props/Directory.Packages.props, Props/dapr-toolchain-sha256.json and Tools/g6_current.py at the selected source",
+        "Fresh result.json, source-mapping/catalog-acquisition.json, audit and native reports, capture/observations.json, capture/test-results.json, capture/deterministic-support.json, command logs and cleanup.json"
+      ]
+    },
+    {
+      "owners": ["CiCd Owner"],
+      "decision": "Approve and deliver the Projects workflow and execution-pin changes for runtime 1.19.2 with CLI 1.19.1.",
+      "artifacts": [
+        "cicd/templates/.github/workflows/ci.yml.j2 and release.yml.j2 or the applicable Projects-specific CiCd delivery",
+        "projects/.github/workflows/ci.yml and release.yml",
+        "Exact-source hosted g6-current and release qualification receipts"
+      ]
+    },
+    {
+      "owners": ["Builds Owner", "Platform Owner", "Test Architect"],
+      "decision": "Accept G-4/P0 after qualifying the released public runner against the real two-module persisted fixture with native evidence and exact cleanup and rollback receipts.",
+      "artifacts": [
+        "builds/evidence/g4/6.1-p0-acceptance.json",
+        "builds/evidence/g4/story-7-1-durable-20261130/README.md"
+      ]
+    },
+    {
+      "owners": ["Projects Owner"],
+      "decision": "Enroll the accepted exact CLI pair and unique v2 durable suite, then qualify the declared suite with its Platform bindings, native TRX and runner cleanup.",
+      "artifacts": [
+        "projects/.config/dotnet-tools.json",
+        "projects/module/hexalith.module-manifest.v2.json",
+        "Native Story 7.1 TRX and runner cleanup evidence for the same invocation"
+      ]
+    }
+  ]
+}

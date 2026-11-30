@@ -31,7 +31,6 @@ Update the selected replay when a new exact tuple is accepted; preserve historic
 
 from __future__ import annotations
 
-import ast
 import copy
 import http.client
 import hashlib
@@ -52,7 +51,9 @@ EVENTSTORE_ROOT = PROJECT_ROOT / "references" / "Hexalith.EventStore"
 # EventStore removed these committed archives. Projects keeps the selected replay bytes.
 RECORD_PATH = PROJECT_ROOT / "tests/tools/fixtures/6-1-p1r-3109/public-packages.json"
 SELECTED_RECORD_PATH = PROJECT_ROOT / "tests/tools/fixtures/6-1-p1r-3110/public-packages.json"
-ACCEPTANCE_PATH = PROJECT_ROOT / "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json"
+ACCEPTANCE_PATH = PROJECT_ROOT / (
+    "_bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20261001-3.110.0.json"
+)
 CURRENT_OWNER_PACKET_PATH = PROJECT_ROOT / "_bmad-output/implementation-artifacts/6-1-p1r-current-exact-baseline-candidate.md"
 SPRINT_STATUS_PATH = PROJECT_ROOT / "_bmad-output/implementation-artifacts/sprint-status.yaml"
 OWNER_PACKET_PATH = PROJECT_ROOT / "_bmad-output/implementation-artifacts/6-1-p1r-3109-exact-baseline-candidate.md"
@@ -270,24 +271,21 @@ class CheckoutDriftTests(unittest.TestCase):
         self.assertTrue(self.observation["source_breaking_for_implementers"])
 
 
-def approved_selected_tuple() -> dict:
-    """Read the canonical scheduling guard's literal tuple without importing its YAML dependency."""
-    guard = PROJECT_ROOT / "tools/planning/validate_production_authority.py"
-    for statement in ast.parse(guard.read_text(encoding="utf-8")).body:
-        if isinstance(statement, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == "SELECTED_TUPLE" for target in statement.targets
-        ):
-            return ast.literal_eval(statement.value)
-    raise AssertionError("The scheduling guard has no canonical SELECTED_TUPLE")
+HISTORICAL_SELECTED_TUPLE = {
+    "eventstore_version": "3.110.0",
+    "eventstore_tag": "v3.110.0",
+    "eventstore_revision": "27279fe6431925a6ea046c3f89af61487185c7de",
+    "builds_revision": "21ce044ab465ccb2adab58b3d66e394ffbecf3c2",
+}
 
 
 class SelectedPublishedEvidenceTests(unittest.TestCase):
-    """The current published replay binds the accepted tuple without granting checkout usability."""
+    """The historical published replay binds its archived acceptance and checkout limits."""
 
-    def test_archive_record_binds_the_fixed_selected_tuple(self) -> None:
+    def test_archive_record_binds_its_historical_selected_tuple(self) -> None:
         acceptance = json.loads(ACCEPTANCE_PATH.read_text(encoding="utf-8"))
         selected = acceptance["selected"]
-        self.assertEqual(selected, approved_selected_tuple())
+        self.assertEqual(selected, HISTORICAL_SELECTED_TUPLE)
         self.assertEqual(SELECTED_RECORD["version"], selected["eventstore_version"])
         self.assertEqual(SELECTED_RECORD["tag"], selected["eventstore_tag"])
         self.assertEqual(SELECTED_RECORD["tag_commit"], selected["eventstore_revision"])
@@ -399,7 +397,7 @@ class SelectedEvidenceMutationTests(unittest.TestCase):
         path.read_text.return_value = json.dumps(acceptance)
         with mock.patch.dict(globals(), {"ACCEPTANCE_PATH": path}):
             with self.assertRaises(AssertionError):
-                SelectedPublishedEvidenceTests().test_archive_record_binds_the_fixed_selected_tuple()
+                SelectedPublishedEvidenceTests().test_archive_record_binds_its_historical_selected_tuple()
 
     def test_failed_or_source_based_consumer_claims_are_rejected(self) -> None:
         mutations = {

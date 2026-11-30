@@ -4,60 +4,35 @@ status: active
 companions:
   - qualification-contract.md
 sources:
-  - ../../implementation-artifacts/spec-6-1-p1r-minimal-acceptance-gate.md
+  - ../../implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json
 ---
 
-# 6.1-P1R Minimal Owner Acceptance
+# 6.1-P1R exact-result acceptance for Story 7.1
 
-## Purpose
+The [fixed v2 record](../../implementation-artifacts/6-1-p1r-acceptance.json)
+adopts EventStore `5.8.0` at `b100b81c756c257dd3b58fe21a465890323d1680`,
+the Builds Module and Evidence CLI pair `6.12.1` at
+`dd4b4864bc44cdde05e9273b1654eeaef56befde`, and Dapr runtime `1.19.2`
+at `66efc169ba72dca18ab73394c98381d68cda88f0`. Dapr CLI and .NET packages
+are `1.19.1`.
 
-P1R selects one EventStore/Builds baseline and one rollback baseline. Acceptance is
-represented only by the optional fixed JSON record documented in
-`qualification-contract.md`. Repository history, workspaces, logs, packages,
-command ledgers, and evidence bundles are not part of this gate.
+Jérôme Piquot accepted the exact result as EventStore Owner, Builds Owner,
+Solution Architect and Test Architect at `2026-11-30T19:00:06Z`. The selection
+covers published packages and their same-baseline tagged source in the
+authenticated Development fixture. Its 101 cases passed with 12,597 assertions,
+with 97 supported cases, two containment-only restore cases and two bounded
+production-hop refusals. The recovery proof verifies a durable sequence-13
+append, restart, and independent readback. AD-17 uses one fenced writer,
+mutation freeze, and forward recovery. The fixed record must say
+`"rollback": null`.
 
-## Selected and Rollback Coordinates
+The P1R action, P0 Stage 1 and DW-35/DW-68 bind this result. The
+[2026-10-01 v1 record](../../implementation-artifacts/evidence/6-1-p1r-acceptance-20261001-3.110.0.json)
+and [2026-09-22 decision](../../implementation-artifacts/evidence/6-1-p1r-acceptance-20260922-3.106.0.json)
+remain historical evidence. Governed Story 7.1 awaits separately accepted G-6
+on the exact `1.19.2` closure. The [isolated SDK-writer entry](../../implementation-artifacts/evidence/epic7/7.1-entry-acceptance.json)
+continues to authorize its recorded candidate and scope. P0 stages 2–7,
+P2/P3 and the implementation readiness boundary retain their existing gates.
 
-- Selected: EventStore `3.110.0`, tag `v3.110.0`, revision
-  `27279fe6431925a6ea046c3f89af61487185c7de`; Builds revision
-  `21ce044ab465ccb2adab58b3d66e394ffbecf3c2`.
-- Rollback: EventStore `3.70.1`, tag `v3.70.1`, revision
-  `f13f9925fdca53efa2ab8c90d396ab106f91bb9c`; Builds revision
-  `7af20f8bafbfe561df6f7705913a0800603090b5`.
-
-## Acceptance Boundary
-
-The fixed acceptance record is present and valid, so P1R is accepted. It
-contains `accept` decisions for the EventStore Owner, Builds Owner, Solution
-Architect, and Test Architect. Each role names Jérôme Piquot as approver, the
-exact record path, and the record's `selected` tuple, at
-`2026-10-01T06:17:01Z`. The Solution Architect decision explicitly rebinds
-the EventStore Stack to this tagged package coordinate with the owner packet's
-recorded limitations.
-
-The [2026-09-22 acceptance](../../implementation-artifacts/evidence/6-1-p1r-acceptance-20260922-3.106.0.json)
-is retained as historical evidence; it is outside the fixed acceptance gate.
-The stale G-6 packet is not accepted by these decisions. Current prerequisite
-usability stays false, and already-done P1R/P0 Stage 1/DW-35/DW-68 statuses
-remain done for the newly accepted tuple.
-
-A valid record permits only these transitions:
-
-- P1R: `open` to `done`.
-- P0 Stage 1: `open` to `done`.
-- DW-35 and DW-68: `open` to `done`.
-
-P0 stages 2–7, P2, P3, P4, Story 6.1, implementation readiness, and dependent
-Epic 7/8 work remain open or blocked.
-
-## Validation
-
-Run:
-
-```bash
-python3 tools/planning/validate_production_authority.py --validate-index
-```
-
-The guard fails closed for malformed JSON, unknown or missing fields, a coordinate
-mismatch, a missing/rejected role, a missing approver, an incorrect record path or
-selected-tuple reference, and any closure outside the permitted boundary.
+See the [qualification contract](qualification-contract.md) for the guarded
+fields, candidate validation and owner deliveries.

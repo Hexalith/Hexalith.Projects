@@ -61,18 +61,52 @@ production_authority_epics: [6, 7, 8]
 p1r_acceptance_gate:
   record_path: _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json
   selected:
-    eventstore_version: 3.110.0
-    eventstore_tag: v3.110.0
-    eventstore_revision: 27279fe6431925a6ea046c3f89af61487185c7de
-    builds_revision: 21ce044ab465ccb2adab58b3d66e394ffbecf3c2
-  rollback:
-    eventstore_version: 3.70.1
-    eventstore_tag: v3.70.1
-    eventstore_revision: f13f9925fdca53efa2ab8c90d396ab106f91bb9c
-    builds_revision: 7af20f8bafbfe561df6f7705913a0800603090b5
+    eventstore_version: "5.8.0"
+    eventstore_tag: "v5.8.0"
+    eventstore_revision: "b100b81c756c257dd3b58fe21a465890323d1680"
+    eventstore_tag_builds_revision: "e66d782a769ac98afca6ee347171de2df1137198"
+    builds_cli_pair_version: "6.12.1"
+    builds_tag: "v6.12.1"
+    builds_revision: "dd4b4864bc44cdde05e9273b1654eeaef56befde"
+    builds_catalog_sha256: "d25b71e2f55c3bf2afd5e78424516831d933b2f3f550c4120597d9b56ca91519"
+    dapr_runtime_version: "1.19.2"
+    dapr_runtime_revision: "66efc169ba72dca18ab73394c98381d68cda88f0"
+    dapr_cli_version: "1.19.1"
+    dapr_dotnet_packages_version: "1.19.1"
+    qualification_manifest_sha256: "bfaee39a5751cc5b7033dd12e9c3dfab9c0c82a21f7efda4226a793afd033c97"
+  rollback: null
 p1r_current_revalidation:
+  status: accepted-exact-result-for-story-7-1
+  usable_as_prerequisite: true
+  scope: Story 7.1 P1R only, within the accepted authenticated Development fixture
+  owner_packet: _bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json
+  candidate:
+    eventstore_version: "5.8.0"
+    eventstore_tag: "v5.8.0"
+    eventstore_revision: "b100b81c756c257dd3b58fe21a465890323d1680"
+    eventstore_tag_builds_revision: "e66d782a769ac98afca6ee347171de2df1137198"
+    builds_cli_pair_version: "6.12.1"
+    builds_tag: "v6.12.1"
+    builds_revision: "dd4b4864bc44cdde05e9273b1654eeaef56befde"
+    builds_catalog_sha256: "d25b71e2f55c3bf2afd5e78424516831d933b2f3f550c4120597d9b56ca91519"
+    dapr_runtime_version: "1.19.2"
+    dapr_runtime_revision: "66efc169ba72dca18ab73394c98381d68cda88f0"
+    dapr_cli_version: "1.19.1"
+    dapr_dotnet_packages_version: "1.19.1"
+    qualification_manifest_sha256: "bfaee39a5751cc5b7033dd12e9c3dfab9c0c82a21f7efda4226a793afd033c97"
+  role_decisions:
+    EventStore Owner: "accept; Jérôme Piquot; 2026-11-30T19:00:06Z; _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json#/selected"
+    Builds Owner: "accept; Jérôme Piquot; 2026-11-30T19:00:06Z; _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json#/selected"
+    Solution Architect: "accept; Jérôme Piquot; 2026-11-30T19:00:06Z; _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json#/selected"
+    Test Architect: "accept; Jérôme Piquot; 2026-11-30T19:00:06Z; _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json#/selected"
+  owner_decisions: "Jérôme Piquot accepted the exact result in all four roles, including the Stack rebinding and AD-17 forward recovery."
+  accepted_at_utc: "2026-11-30T19:00:06Z"
+  prior_acceptance_evidence: _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20261001-3.110.0.json
+  containment: "101 cases in the authenticated Development fixture (97 supported, 2 containment-only, 2 bounded refusals). Governed Story 7.1 requires separately accepted matching G-6."
+p1r_revalidation_20261001_history:
   status: accepted-p1r-only-verification-complete-remediation-open
   usable_as_prerequisite: false
+  archived_fixed_record: _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20261001-3.110.0.json
   observed_on: 2026-10-06
   owner_packet: _bmad-output/implementation-artifacts/6-1-p1r-current-exact-baseline-candidate.md
   candidate:
@@ -123,10 +157,10 @@ p1r_current_revalidation:
   g6_failures: "Attempt 16 remains accepted for its exact historical source. Jérôme Piquot approved the current preview.1.261001-0243 tuple and prerelease exception at 2026-10-03T07:15:52Z, and the local pre-check at root dac6ef2c qualified it, but that pre-check inherited TERM_PROGRAM=vscode (IDEBuild=true, IsPackable=false) and never exercised the Hexalith.Commons pack path. The CI authority run 37106225245 at e7dc4d87 failed for two reasons. The pinned PostgreSQL image was absent on the runner. The FrontComposer/Parties AppHosts hit NU5118 from a Hexalith.Commons packing defect: $(ProjectRoot)/README.md resolves to references/README.md, and this reproduces in any non-IDE shell. Current G-6 is therefore failed. The legacy attempt-16 packet gate still fails on packet-bound gitlink and Builds execution-SHA differences. Current P1R usability remains separate and false."
   g6_run_approved_tuple: "SDK 10.0.401; Aspire SDK/CLI/hosting 13.6.0; Toolkit 13.6.0-beta.910; Dapr CLI/runtime/.NET 1.18.0/1.18.2/1.18.10; Fluent UI 5.0.0; NSubstitute 6.2.0; Fluxor 6.11.0; spec/run approval 2026-10-01T08:29:35Z; named attempt-16 acceptance 2026-10-01T14:58:12Z"
   role_decisions:
-    EventStore Owner: "accept; Jérôme Piquot; 2026-10-01T06:17:01Z; _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json#/selected"
-    Builds Owner: "accept; Jérôme Piquot; 2026-10-01T06:17:01Z; _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json#/selected"
-    Solution Architect: "accept; Jérôme Piquot; 2026-10-01T06:17:01Z; _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json#/selected"
-    Test Architect: "accept; Jérôme Piquot; 2026-10-01T06:17:01Z; _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json#/selected"
+    EventStore Owner: "accept; Jérôme Piquot; 2026-10-01T06:17:01Z; _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20261001-3.110.0.json#/selected"
+    Builds Owner: "accept; Jérôme Piquot; 2026-10-01T06:17:01Z; _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20261001-3.110.0.json#/selected"
+    Solution Architect: "accept; Jérôme Piquot; 2026-10-01T06:17:01Z; _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20261001-3.110.0.json#/selected"
+    Test Architect: "accept; Jérôme Piquot; 2026-10-01T06:17:01Z; _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20261001-3.110.0.json#/selected"
   owner_decisions: "Jérôme Piquot explicitly accepted all four roles at 2026-10-01T06:17:01Z for the exact 3.110.0 / Builds 4.29.1 tuple and fixed record, including EventStore Stack rebinding, with recorded limitations; G-6 attempt 16 is separately accepted for its committed-source scope"
   accepted_at_utc: 2026-10-01T06:17:01Z
   prior_acceptance_evidence: _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20260922-3.106.0.json
@@ -218,6 +252,11 @@ story_7_1_entry:
   result: READY
   record: _bmad-output/implementation-artifacts/evidence/epic7/7.1-entry-acceptance.json
 
+story_7_1_governed:
+  status: gated
+  matching_g6: pending
+  dapr_runtime_version: "1.19.2"
+
 story_6_1_prerequisite_chain: "usable supported SDK reads + authenticated actor/Folder authority -> focused story readiness -> finish/review 6.1 and accept recorded feature evidence -> 6.5 readiness against accepted 6.1-6.4 contracts and FrontComposer auth seam"
 entry_gate_correction: "Jerome approved E1-E7 on 2026-11-02; sprint-change-proposal-2026-11-01.md. Bounded 6.1/6.5 development exception only; historical NOT_READY, false P1R usability and all release obligations remain. P4 superseded, not accepted."
 
@@ -301,6 +340,7 @@ development_status:
   # DW-63 SDK-host integration was accepted on 2026-11-28. Story 7.1 isolated entry was accepted separately.
   # The Story 7.1 entry record binds the accepted AD-35 cross-replica claim and legacy fencing proof.
   epic-7: backlog
+  # Isolated SDK-writer entry only. Governed Story 7.1 is gated above.
   7-1-activate-a-project-with-exactly-one-authorized-folder: ready-for-dev
   # Governed G-4 qualification and Story 7.16 supplied-Folder proof remain closure gates for Story 7.1.
   7-2-update-project-setup-idempotently: backlog
@@ -340,18 +380,21 @@ development_status:
 
 qualification_gates:
   G-6:
-    status: accepted
+    status: pending-matching-story-7-1
+    historical_status: accepted
     accepted_scope: "Historical 2026-09-06 scope remains preserved. Attempt 16 is separately accepted by Jérôme Piquot at 2026-10-01T14:58:12Z on reviewed hash b7f940e512e17bcad98b021e4a7d4b9acce4f0c9fba4d3dc23f9d160245be139, for its exact committed beta.910 source and approved tuple only; current preview.1.261001-0243, published P1R archives, rollback, G-4/G-5, downstream work, release, deployment and Workflow remain outside this acceptance."
     applicability_policy: "Approved 2026-10-02: effective controlled tuple plus matching reviewed material-input fingerprint and passing focused PostgreSQL two-sidecar proof; initial v3 disables evidence reuse pending Platform transitive-graph closure; release reruns at exact source SHA; historical packet/gitlinks remain immutable provenance."
-    current_checkout_status: qualified
-    current_checkout_usable: true
-    current_checkout_toolkit_pin: 13.6.0-preview.1.261001-0243
-    current_checkout_source_revision: 0f03582b3457a6d9212d60e2f9146a6043af5f7e
-    current_checkout_reason: "CI g6-current at root 0f03582b3457a6d9212d60e2f9146a6043af5f7e printed G6-CURRENT-QUALIFIED and validated exit 0 after Conversations, Folders, Memories and Parties gitlinks advanced. Approved tuple unchanged; audit zero issues, qualifier 1/1, support 33/33, zero skips, 10 AppHosts and McpCli compiled, all 18 commands exited 0 and every cleanup flag is true. Full CI succeeded; downloaded artifact digest and retained receipts verified; independent validator replay on a clean exact-source checkout exited 0. Qualification applies only to this recorded source; evidence reuse remains disabled. This is checkout-source proof only."
-    current_checkout_tuple_decision: "Approve; Jérôme Piquot (Builds/Platform/FrontComposer-Web); 2026-10-03T07:15:52Z; tuple 52c8d36a9db4aae09e7a32f7a62be61ed7eee4e0f33a15099215bd61ff780098; candidate result 399befab8b1035496f8b60bf59652e6e24bf55189a260f1b4ccd4d5faf97c26e; Builds c16249a6a0c88b903e14c7f6612632e2c70d4e94; _bmad-output/implementation-artifacts/spec-g-6-qualify-current-toolkit-preview-tuple.md#implementation-notes"
-    current_checkout_ci_run: https://github.com/Hexalith/Hexalith.Projects/actions/runs/37118950623
-    current_checkout_ci_artifact: "g6-current-0f03582b3457a6d9212d60e2f9146a6043af5f7e-37118950623-1 (id 11273215715, sha256:02a2eaef4d00642f90df2bf34975417f8a5265aa2c2c5992860200cdf0830108); result.json 113ffa2acb1861ef74a88b77e5a933d7d2762753e69563d1a42e1206bec0b0d9, status qualified"
-    current_checkout_local_evidence: "_bmad-output/implementation-artifacts/qualification-evidence/g-6-checkout-refresh-20261003/SHA256SUMS (exact-source CI artifact, bound receipts, original ZIP/API metadata/job log, and clean-checkout validator replay; earlier readiness evidence remains preserved)"
+    current_checkout_status: pending-matching-story-7-1
+    current_checkout_usable: false
+    historical_checkout_status: qualified
+    historical_checkout_usable: true
+    historical_checkout_toolkit_pin: 13.6.0-preview.1.261001-0243
+    historical_checkout_source_revision: 0f03582b3457a6d9212d60e2f9146a6043af5f7e
+    historical_checkout_reason: "CI g6-current at root 0f03582b3457a6d9212d60e2f9146a6043af5f7e printed G6-CURRENT-QUALIFIED and validated exit 0 after Conversations, Folders, Memories and Parties gitlinks advanced. Approved tuple unchanged; audit zero issues, qualifier 1/1, support 33/33, zero skips, 10 AppHosts and McpCli compiled, all 18 commands exited 0 and every cleanup flag is true. Full CI succeeded; downloaded artifact digest and retained receipts verified; independent validator replay on a clean exact-source checkout exited 0. Qualification applies only to this recorded source; evidence reuse remains disabled. This is checkout-source proof only."
+    historical_checkout_tuple_decision: "Approve; Jérôme Piquot (Builds/Platform/FrontComposer-Web); 2026-10-03T07:15:52Z; tuple 52c8d36a9db4aae09e7a32f7a62be61ed7eee4e0f33a15099215bd61ff780098; candidate result 399befab8b1035496f8b60bf59652e6e24bf55189a260f1b4ccd4d5faf97c26e; Builds c16249a6a0c88b903e14c7f6612632e2c70d4e94; _bmad-output/implementation-artifacts/spec-g-6-qualify-current-toolkit-preview-tuple.md#implementation-notes"
+    historical_checkout_ci_run: https://github.com/Hexalith/Hexalith.Projects/actions/runs/37118950623
+    historical_checkout_ci_artifact: "g6-current-0f03582b3457a6d9212d60e2f9146a6043af5f7e-37118950623-1 (id 11273215715, sha256:02a2eaef4d00642f90df2bf34975417f8a5265aa2c2c5992860200cdf0830108); result.json 113ffa2acb1861ef74a88b77e5a933d7d2762753e69563d1a42e1206bec0b0d9, status qualified"
+    historical_checkout_local_evidence: "_bmad-output/implementation-artifacts/qualification-evidence/g-6-checkout-refresh-20261003/SHA256SUMS (exact-source CI artifact, bound receipts, original ZIP/API metadata/job log, and clean-checkout validator replay; earlier readiness evidence remains preserved)"
     # Preserve the reviewed pending copy; the selected accepted packet is indexed separately.
     current_candidate_status: preserved-reviewed-pending-copy
     current_candidate_usable: false
@@ -479,15 +522,15 @@ action_items:
     routed_to: "Historical normalization; Epic 8 qualification inputs 6.1-P1R and 6.1-P2"
   - epic: 6
     id: "6.1-P1R"
-    action: "Accept the selected EventStore and Builds baseline through the fixed minimal JSON record."
+    action: "Accept the exact EventStore, Builds CLI pair, and Dapr result through the fixed v2 record."
     repository_authority: "EventStore and Builds owners; Solution and Test Architects"
     owner: "EventStore Owner / Builds Owner / Solution Architect / Test Architect"
     status: done
-    accepted_scope: "EventStore 3.110.0 / v3.110.0 / 27279fe6431925a6ea046c3f89af61487185c7de with Builds 4.29.1 / 21ce044ab465ccb2adab58b3d66e394ffbecf3c2; four exact named accepts by Jérôme Piquot at 2026-10-01T06:17:01Z; P1R boundary only."
-    current_candidate_usable: false
+    accepted_scope: "EventStore 5.8.0 / v5.8.0 / b100b81c756c257dd3b58fe21a465890323d1680; Builds CLI pair 6.12.1 / dd4b4864bc44cdde05e9273b1654eeaef56befde; Dapr runtime 1.19.2 / 66efc169ba72dca18ab73394c98381d68cda88f0. Four accepts by Jérôme Piquot at 2026-11-30T19:00:06Z. Story 7.1 P1R within the recorded Development fixture."
+    current_candidate_usable: true
     depends_on: ["6.1-P1"]
-    unblocks: ["6.1-P0", "6.1-P2"]
-    unblocks_scope: "Exact P1R tuple acceptance remains done; attempt 21 verification is complete with seven incompatibilities. Current P1R usability is false, remediation is open, and P0/P2/P3 qualification remains open; P4 is superseded under the 2026-11-02 correction. G-6 and focused feature readiness are separate."
+    unblocks: ["6.1-P0"]
+    unblocks_scope: "P0 Stage 1 is satisfied for this P1R result. Governed Story 7.1 requires matching G-6. P0 stages 2–7 and P2/P3 remain open."
     acceptance_record: "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json"
     routed_to: "EventStore Owner / Builds Owner / Solution Architect / Test Architect"
   - epic: 8
@@ -506,7 +549,7 @@ action_items:
     approval: "_bmad-output/planning-artifacts/sprint-change-proposal-2026-10-06.md"
     expected_evidence: "Current-source reproduction, invalid-evidence rejection, metadata-preserving restore-plus-append, complete authority/watermark/capability behavior, actual published candidate and rollback packages, independent validation and exact owner decisions"
     current_candidate_usable: false
-    unblocks_scope: "No status advances from this handoff; usable P1R still requires the supported envelope and exact evidence/owner decisions."
+    unblocks_scope: "Tracks the October 2026 result and open owner scope. The 5.8.0 Story 7.1 acceptance applies within its own observed support boundary."
     routed_to: "Epic 8: 8.7 / 8.10 / 8.11-P3 and applicable Epic 7 writer boundary; EventStore / Builds owners"
   - epic: 8
     id: "6.1-P2"

@@ -282,17 +282,17 @@ status: open
 origin: Epic 6 production-readiness correction
 location: Projects sprint ledger and fixed P1R acceptance record
 source_spec: _bmad-output/implementation-artifacts/spec-6-1-p1r-minimal-acceptance-gate.md
-reason: Jérôme Piquot explicitly accepted the exact 3.110.0 / Builds 4.29.1 tuple in all four roles; current runtime qualification remains unavailable while G-6 is stale.
+reason: The four exact-result owner decisions select the Story 7.1 P1R baseline.
 status: done
-resolution: 2026-10-01 Rebound the fixed four-role record to the exact 3.110.0 / Builds 4.29.1 tuple accepted by Jérôme Piquot at 2026-10-01T06:17:01Z; existing done status retained.
-historical_resolution: 2026-09-22 acceptance for 3.106.0 / Builds ad52f350a2f0bc47849179ae17b4594dafff5363 preserved at _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20260922-3.106.0.json
+resolution: 2026-11-30 Adopted the v2 fixed record, accepted by Jérôme Piquot in all four roles at 2026-11-30T19:00:06Z.
+historical_resolution: 2026-10-01 v1 fixed acceptance preserved byte-for-byte at _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20261001-3.110.0.json. The 2026-09-22 acceptance remains at _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20260922-3.106.0.json.
 acceptance_record: _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json
-selected: EventStore 3.110.0 / v3.110.0 / 27279fe6431925a6ea046c3f89af61487185c7de; Builds 4.29.1 / 21ce044ab465ccb2adab58b3d66e394ffbecf3c2
-rollback: EventStore 3.70.1 / v3.70.1 / f13f9925fdca53efa2ab8c90d396ab106f91bb9c; Builds 7af20f8bafbfe561df6f7705913a0800603090b5
-current_candidate: EventStore 3.110.0 / v3.110.0 / 27279fe6431925a6ea046c3f89af61487185c7de; Builds 4.29.1 / 21ce044ab465ccb2adab58b3d66e394ffbecf3c2
-current_candidate_packet: _bmad-output/implementation-artifacts/6-1-p1r-current-exact-baseline-candidate.md
-current_candidate_usable: false
-current_decisions: Accept by Jérôme Piquot as EventStore Owner, Builds Owner, Solution Architect (including EventStore Stack rebinding), and Test Architect at 2026-10-01T06:17:01Z; each binds the fixed record and #/selected. G-6 is not accepted by this decision.
+selected: EventStore 5.8.0 / v5.8.0 / b100b81c756c257dd3b58fe21a465890323d1680; Builds CLI pair 6.12.1 / dd4b4864bc44cdde05e9273b1654eeaef56befde; Dapr runtime 1.19.2 / 66efc169ba72dca18ab73394c98381d68cda88f0
+qualification_manifest_sha256: bfaee39a5751cc5b7033dd12e9c3dfab9c0c82a21f7efda4226a793afd033c97
+rollback: null (AD-17 mutation freeze and forward recovery)
+current_candidate_packet: _bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json
+current_candidate_usable: true (Story 7.1 P1R only)
+current_decisions: EventStore Owner, Builds Owner, Solution Architect, and Test Architect accept the exact result. Matching G-6 on Dapr runtime 1.19.2 remains pending.
 
 ### DW-36: Sequential shutil.rmtree calls across multiple validated targets are not atomic, so a later target's filesystem failure can leave earlier targets already deleted.
 origin: spec-deferred 8d336adc2d02
@@ -622,17 +622,17 @@ archived: 2026-11-24
 origin: Epic 6 P1R coordinate qualification
 location: Projects sprint ledger and fixed P1R acceptance record
 source_spec: _bmad-output/implementation-artifacts/spec-6-1-p1r-minimal-acceptance-gate.md
-reason: Jérôme Piquot explicitly accepted the exact 3.110.0 / Builds 4.29.1 tuple in all four roles; current runtime qualification remains unavailable while G-6 is stale.
+reason: The four exact-result owner decisions select the Story 7.1 P1R baseline.
 status: done
-resolution: 2026-10-01 Rebound the fixed four-role record to the exact 3.110.0 / Builds 4.29.1 tuple accepted by Jérôme Piquot at 2026-10-01T06:17:01Z; existing done status retained.
-historical_resolution: 2026-09-22 acceptance for 3.106.0 / Builds ad52f350a2f0bc47849179ae17b4594dafff5363 preserved at _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20260922-3.106.0.json
+resolution: 2026-11-30 Adopted the v2 fixed record, accepted by Jérôme Piquot in all four roles at 2026-11-30T19:00:06Z.
+historical_resolution: 2026-10-01 v1 fixed acceptance preserved byte-for-byte at _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20261001-3.110.0.json. The 2026-09-22 acceptance remains at _bmad-output/implementation-artifacts/evidence/6-1-p1r-acceptance-20260922-3.106.0.json.
 acceptance_record: _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json
-selected: EventStore 3.110.0 / v3.110.0 / 27279fe6431925a6ea046c3f89af61487185c7de; Builds 4.29.1 / 21ce044ab465ccb2adab58b3d66e394ffbecf3c2
-rollback: EventStore 3.70.1 / v3.70.1 / f13f9925fdca53efa2ab8c90d396ab106f91bb9c; Builds 7af20f8bafbfe561df6f7705913a0800603090b5
-current_candidate: EventStore 3.110.0 / v3.110.0 / 27279fe6431925a6ea046c3f89af61487185c7de; Builds 4.29.1 / 21ce044ab465ccb2adab58b3d66e394ffbecf3c2
-current_candidate_packet: _bmad-output/implementation-artifacts/6-1-p1r-current-exact-baseline-candidate.md
-current_candidate_usable: false
-current_decisions: Accept by Jérôme Piquot as EventStore Owner, Builds Owner, Solution Architect (including EventStore Stack rebinding), and Test Architect at 2026-10-01T06:17:01Z; each binds the fixed record and #/selected. G-6 is not accepted by this decision.
+selected: EventStore 5.8.0 / v5.8.0 / b100b81c756c257dd3b58fe21a465890323d1680; Builds CLI pair 6.12.1 / dd4b4864bc44cdde05e9273b1654eeaef56befde; Dapr runtime 1.19.2 / 66efc169ba72dca18ab73394c98381d68cda88f0
+qualification_manifest_sha256: bfaee39a5751cc5b7033dd12e9c3dfab9c0c82a21f7efda4226a793afd033c97
+rollback: null (AD-17 mutation freeze and forward recovery)
+current_candidate_packet: _bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json
+current_candidate_usable: true (Story 7.1 P1R only)
+current_decisions: EventStore Owner, Builds Owner, Solution Architect, and Test Architect accept the exact result. Matching G-6 on Dapr runtime 1.19.2 remains pending.
 
 ### DW-69: Reconcile Story 6.5 status across its spec and sprint tracker.
 

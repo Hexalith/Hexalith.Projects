@@ -1,40 +1,52 @@
 {
-  "schema": "hexalith.projects.p1r-acceptance.v1",
+  "schema": "hexalith.projects.p1r-acceptance.v2",
   "selected": {
-    "eventstore_version": "3.110.0",
-    "eventstore_tag": "v3.110.0",
-    "eventstore_revision": "27279fe6431925a6ea046c3f89af61487185c7de",
-    "builds_revision": "21ce044ab465ccb2adab58b3d66e394ffbecf3c2"
+    "eventstore_version": "5.8.0",
+    "eventstore_tag": "v5.8.0",
+    "eventstore_revision": "b100b81c756c257dd3b58fe21a465890323d1680",
+    "eventstore_tag_builds_revision": "e66d782a769ac98afca6ee347171de2df1137198",
+    "builds_cli_pair_version": "6.12.1",
+    "builds_tag": "v6.12.1",
+    "builds_revision": "dd4b4864bc44cdde05e9273b1654eeaef56befde",
+    "builds_catalog_sha256": "d25b71e2f55c3bf2afd5e78424516831d933b2f3f550c4120597d9b56ca91519",
+    "dapr_runtime_version": "1.19.2",
+    "dapr_runtime_revision": "66efc169ba72dca18ab73394c98381d68cda88f0",
+    "dapr_cli_version": "1.19.1",
+    "dapr_dotnet_packages_version": "1.19.1",
+    "qualification_manifest_sha256": "bfaee39a5751cc5b7033dd12e9c3dfab9c0c82a21f7efda4226a793afd033c97"
   },
-  "rollback": {
-    "eventstore_version": "3.70.1",
-    "eventstore_tag": "v3.70.1",
-    "eventstore_revision": "f13f9925fdca53efa2ab8c90d396ab106f91bb9c",
-    "builds_revision": "7af20f8bafbfe561df6f7705913a0800603090b5"
-  },
-  "timestamp_utc": "2026-10-01T06:17:01Z",
+  "rollback": null,
+  "timestamp_utc": "2026-11-30T19:00:06Z",
   "decisions": {
     "EventStore Owner": {
       "decision": "accept",
       "approver": "Jérôme Piquot",
+      "decided_at_utc": "2026-11-30T19:00:06Z",
+      "decision_reference": "_bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json#/owner_decision_evidence",
       "record": "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
       "selected": "#/selected"
     },
     "Builds Owner": {
       "decision": "accept",
       "approver": "Jérôme Piquot",
+      "decided_at_utc": "2026-11-30T19:00:06Z",
+      "decision_reference": "_bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json#/owner_decision_evidence",
       "record": "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
       "selected": "#/selected"
     },
     "Solution Architect": {
       "decision": "accept",
       "approver": "Jérôme Piquot",
+      "decided_at_utc": "2026-11-30T19:00:06Z",
+      "decision_reference": "_bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json#/owner_decision_evidence",
       "record": "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
       "selected": "#/selected"
     },
     "Test Architect": {
       "decision": "accept",
       "approver": "Jérôme Piquot",
+      "decided_at_utc": "2026-11-30T19:00:06Z",
+      "decision_reference": "_bmad-output/implementation-artifacts/6-1-p1r-story-7-1-exact-result-acceptance-draft-20261130.json#/owner_decision_evidence",
       "record": "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json",
       "selected": "#/selected"
     }

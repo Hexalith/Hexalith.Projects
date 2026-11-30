@@ -21,17 +21,18 @@ unblocks: ["8.7", "8.11"]
 p1r_stage_1:
   status: done
   acceptance_record: _bmad-output/implementation-artifacts/6-1-p1r-acceptance.json
+  qualification_manifest_sha256: bfaee39a5751cc5b7033dd12e9c3dfab9c0c82a21f7efda4226a793afd033c97
 capability_status:
   manifest_contract: implemented-unaccepted
   evidence_validator: implemented-unaccepted
   persisted_runner: source-implemented-historically-qualified-unaccepted
-  published_tools: historical-4.29.1-v1-no-current-v2-adoption
+  published_tools: released-6.12.1
   supported_composition: source-implemented-historically-qualified-unaccepted
-  published_consumer_pin: absent
+  published_consumer_pin: cli-pair-6.12.1-pinned-durable-suite-pending
   persisted_qualification: historical-local-only-current-approved-tuple-not-run
   acceptance_record: absent
   owner_acceptance: absent
-blocked_by: [usable-p1r, approved-g6-tuple, selected-p0-tool-runtime-tuple, consumer-adoption, current-persisted-qualification, acceptance-record, owner-acceptance]
+blocked_by: [approved-g6-tuple, selected-p0-tool-runtime-tuple, consumer-adoption, current-persisted-qualification, acceptance-record, owner-acceptance]
 acceptance_record:
   schema: hexalith.g4-p0-acceptance.v1
   path: evidence/g4/6.1-p0-acceptance.json
@@ -60,6 +61,22 @@ projects_baseline_commit: ec447e4
 # Story 6.1-P0: Deliver the G-4 Persisted Runner and Evidence Tooling
 
 Status: handed-off
+
+### Story 7.1 P1R Stage 1 — 2026-11-30
+
+P0 Stage 1 binds the [fixed v2 P1R acceptance](6-1-p1r-acceptance.json).
+Jérôme Piquot accepted EventStore `5.8.0` at
+`b100b81c756c257dd3b58fe21a465890323d1680`, Builds CLI pair `6.12.1` at
+`dd4b4864bc44cdde05e9273b1654eeaef56befde`, and Dapr runtime `1.19.2`
+in all four roles. The record requires explicit `rollback: null` for AD-17
+mutation freeze and forward recovery. The result satisfies P1R within the
+authenticated Development fixture.
+
+P0 stages 2–7 remain open. Projects pins the released CLI pair. Governed
+qualification still requires accepted matching G-6, owner-selected P0
+composition, Platform bindings, the unique Projects v2 durable suite, fresh
+persisted/native evidence with same-invocation cleanup and recovery receipts,
+and the Builds/Platform/Test Architect P0 acceptance record.
 
 
 ### Approved preparation continuation — 2026-10-20
@@ -267,11 +284,11 @@ tuple; any replacement tuple still needs approval. Final Story 6.4 persisted
 scenarios additionally require its missing handlers. P0 does not self-accept
 P4 or Story 6.1.
 
-### 2026-08-01 Correct Course Rebaseline
+### Historical 2026-08-01 Correct Course Rebaseline
 
 - P1R selects EventStore `3.110.0` / `v3.110.0` / `27279fe6431925a6ea046c3f89af61487185c7de` with Builds `4.29.1` / `21ce044ab465ccb2adab58b3d66e394ffbecf3c2`; rollback remains EventStore `3.70.1` / `v3.70.1` / `f13f9925fdca53efa2ab8c90d396ab106f91bb9c` with Builds `7af20f8bafbfe561df6f7705913a0800603090b5`.
-- Jérôme Piquot explicitly accepted this exact tuple as EventStore Owner, Builds Owner, Solution Architect (including the EventStore Stack rebinding), and Test Architect at `2026-10-01T06:17:01Z`. The fixed record `_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json` binds every decision to `#/selected`. The [prior 3.106.0 acceptance](evidence/6-1-p1r-acceptance-20260922-3.106.0.json) is preserved verbatim as historical evidence outside the gate.
-- P1R and P0 Stage 1 retain their `done` statuses for the accepted current tuple in the [owner packet](6-1-p1r-current-exact-baseline-candidate.md), with its recorded archive, metadata rollback, actor replay, checkout-compatibility, and release-bypass limitations. The EventStore checkout `6dededdecd62dd6dc6d1f15810108d860ec70c8f` remains a separate later-source coordinate. Current prerequisite usability stays false while G-6 is stale; Toolkit `13.6.0-beta.910` and Fluent UI `5.0.0` have no current G-6 acceptance. P0 stages 2–7, capability status, and downstream states do not advance.
+- Jérôme Piquot explicitly accepted this exact tuple as EventStore Owner, Builds Owner, Solution Architect (including the EventStore Stack rebinding), and Test Architect at `2026-10-01T06:17:01Z`. The [archived v1 fixed record](evidence/6-1-p1r-acceptance-20261001-3.110.0.json) binds every decision to `#/selected`. The [prior 3.106.0 acceptance](evidence/6-1-p1r-acceptance-20260922-3.106.0.json) is preserved verbatim as historical evidence outside the gate.
+- P1R and P0 Stage 1 retained their `done` statuses for the then-accepted tuple in the [owner packet](6-1-p1r-current-exact-baseline-candidate.md), with its recorded archive, metadata rollback, actor replay, checkout-compatibility, and release-bypass limitations. The EventStore checkout `6dededdecd62dd6dc6d1f15810108d860ec70c8f` remains a separate later-source coordinate. Current prerequisite usability stays false while G-6 is stale; Toolkit `13.6.0-beta.910` and Fluent UI `5.0.0` have no current G-6 acceptance. P0 stages 2–7, capability status, and downstream states do not advance.
 - P0 acceptance requires `evidence/g4/6.1-p0-acceptance.json` under schema `hexalith.g4-p0-acceptance.v1`. The packaged `hexalith-evidence` command must fail closed on missing fields, mismatched pins, missing artifacts, hash mismatches, failed required lanes, or absent approvals.
 - Keep the Projects ledger action `open` and readiness tool status `not-available` until the exact packages restore from the declared remote source and the acceptance record validates independently with Builds Owner, Platform Owner, and named Test Architect approvals.
 
@@ -293,7 +310,7 @@ dotnet tool run hexalith-evidence validate _bmad-output/planning-artifacts/imple
 
 - Current platform-v2 selection uses `--profile reads` without `--filter`. Declare exactly one `tests` entry named `reads`, with native executor `vstest` or `mtp` (xUnit v3), its module-owned `.csproj`, `reportFormat: "trx"`, finite execution/stop timeouts, and one declared mode. `--mode source` is the default; `--mode package` requires `mode: "package"` in that entry. Installing the tool as a package does not choose execution mode. Do not declare both modes under the same name in one manifest: selection must be unique across modules. Supplied filters (including the historical `Story=6.1` example), absent/ambiguous selection and mismatched modes fail before startup. Optional-filter orchestration remains unqualified. Actual `.trx`, JSON summary and shadow-equivalence evidence must come from later product assertions under an approved exact tuple; no current runnable Projects command is claimed.
 
-### Current Reality and Reuse Boundaries
+### Historical P0 implementation and reuse boundaries
 
 - Projects has no adopted `.config/dotnet-tools.json` or `module/hexalith-projects.module.json`. Builds has implemented source composition, persisted execution, native reporting and the AD-30 validator, with historical local Stages 3–5 qualification; current approved-tuple qualification and full P0 acceptance are absent. The historical published tools `4.29.1` come from `21ce044ab465ccb2adab58b3d66e394ffbecf3c2`, whose checked source contains only the v1 manifest schema and no platform-v2 contract. That older source does not establish current v2 adoption. No fresh remote package test is claimed by this source observation; readiness remains blocked.
 - Current Projects AppHost/Aspire code owns hard-coded topology and is the migration baseline. Its static topology tests, fake dictionary-backed projection tests, and manual/offline E2E lane are not persisted G-4 evidence. Do not delete or expand that runtime under P0.
