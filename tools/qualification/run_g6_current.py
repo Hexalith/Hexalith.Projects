@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,7 +22,7 @@ from pathlib import Path
 
 import run_g6_qualification as historical
 from check_conversations_toolkit import toolkit_issue
-from install_g6_current_tools import install_current_tools
+from install_g6_current_tools import CURRENT_DAPR_PAIRS, install_current_tools
 
 
 ROOT = historical.ROOT
@@ -35,6 +36,12 @@ CONVERSATIONS_PREFIX = "references/Hexalith.Conversations/"
 MODULE_CLI = BUILDS / "src/libraries/Hexalith.Builds.Module.Cli/Hexalith.Builds.Module.Cli.csproj"
 # The live fixture writes observations.json; this runner projects the two test documents.
 CAPTURE_FILES = ("observations.json", "test-results.json", "deterministic-support.json")
+P1R_RECORD = "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json"
+CATALOG_RECEIPT = "source-mapping/catalog-acquisition.json"
+CATALOG_PATH = "Props/Directory.Packages.props"
+P1R_REDIS_IMAGE = "redis@sha256:c35b83ce044bb6d148c484d36e059ad28e02d5714ba6731fb55b6421e2ed0ccf"
+P1R_POSTGRES_IMAGE = "postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636"
+NATIVE_REPORTS = ("qualifier-ctrf.json", "support-ctrf.json")
 
 
 def support_coverage_issues(path: Path) -> list[str]:
@@ -93,6 +100,52 @@ def audit(output: Path, policy: Path) -> dict:
     return json.loads(output.read_text(encoding="utf-8"))
 
 
+def p1r_source_issues(workspace: Path, output: Path, policy: dict, audit_result: dict) -> list[str]:
+    """Verify the governed runtime and catalog receipt before starting owned resources."""
+    if policy["approval"]["decision"] != "approved":
+        return ["Story 7.1 G-6 requires named source-closure and execution approval"]
+    try:
+        selected = json.loads((workspace / P1R_RECORD).read_text(encoding="utf-8"))["selected"]
+        pins = policy["tuple"]
+        if (pins["daprRuntime"], pins["daprCli"], pins["daprDotnetPackages"]) != (
+            selected["dapr_runtime_version"], selected["dapr_cli_version"], selected["dapr_dotnet_packages_version"]
+        ):
+            return ["G-6 Dapr pins differ from the fixed P1R record"]
+        source = audit_result["source"]
+        links = {item["path"]: item["sha"] for item in source["gitlinks"]}
+        if links.get("references/Hexalith.EventStore") != selected["eventstore_revision"]:
+            return ["G-6 EventStore checkout differs from the fixed P1R revision"]
+        platform = workspace / "references/Hexalith.Platform"
+        catalog_revision = subprocess.check_output(
+            ["git", "-C", str(platform), "rev-parse", "HEAD:references/Hexalith.Builds"],
+            text=True, stderr=subprocess.PIPE,
+        ).strip()
+        if catalog_revision != selected["builds_revision"]:
+            return ["G-6 Platform catalog gitlink differs from the fixed P1R revision"]
+        acquisition = json.loads((output / CATALOG_RECEIPT).read_text(encoding="utf-8"))
+        expected = {
+            "schema": "hexalith.g6-catalog-acquisition.v1",
+            "status": "prepared",
+            "source_revision": source["rootSha"],
+            "platform_revision": links["references/Hexalith.Platform"],
+            "builds_revision": links["references/Hexalith.Builds"],
+            "catalog_commit": selected["builds_revision"],
+            "catalog_path": CATALOG_PATH,
+            "catalog_sha256": selected["builds_catalog_sha256"],
+            "origin": "https://github.com/Hexalith/Hexalith.Builds.git",
+        }
+        if not isinstance(acquisition, dict) or any(acquisition.get(key) != value for key, value in expected.items()):
+            return ["G-6 catalog acquisition differs from the tested source or fixed P1R catalog"]
+        catalog = workspace / "references/Hexalith.Builds" / CATALOG_PATH
+        # Builds checks this file out as CRLF. P1R hashes the canonical Git blob.
+        catalog_sha = hashlib.sha256(catalog.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        if catalog_sha != selected["builds_catalog_sha256"]:
+            return ["G-6 execution catalog bytes differ from the fixed P1R catalog"]
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+        return [f"G-6 P1R source or catalog acquisition is incomplete ({type(error).__name__})"]
+    return []
+
+
 def support_selectors(eventstore: Path) -> list[str]:
     """Return the deterministic Server.Tests methods the support proof must run.
 
@@ -148,6 +201,7 @@ def main(arguments: list[str] | None = None) -> int:
     output.mkdir(parents=True, exist_ok=True)
     before = audit(output / "audit-before.json", policy_path)
     execution_sha = CURRENT_API.builds_execution_sha(ROOT, options.execution_scope)
+    governed = policy.get("tuple", {}).get("daprRuntime") == "1.19.2"
     pending_candidate = (policy.get("approval", {}).get("decision") == "pending"
                          and before.get("effectiveTuple") == policy.get("tuple"))
     fatal_prefixes = ("controlled tuple changed:", "current checkout differs from root gitlink:")
@@ -155,6 +209,8 @@ def main(arguments: list[str] | None = None) -> int:
         fatal_prefixes += ("Platform file host pin differs from effective tuple:",
                            "direct controlled package differs from effective tuple:")
     preflight_issues = [issue for issue in before.get("issues", []) if issue.startswith(fatal_prefixes)]
+    if governed:
+        preflight_issues = list(before["issues"]) + p1r_source_issues(ROOT, output, policy, before)
     if preflight_issues:
         historical.write(output / "cleanup.json", {"status": "not run", "reason": "preflight rejected source or tuple"})
         cleanup_receipt = {"path": (output / "cleanup.json").relative_to(ROOT).as_posix(),
@@ -175,7 +231,8 @@ def main(arguments: list[str] | None = None) -> int:
         historical.write(output / "result.json", result)
         print("G6-CURRENT-NOT-VERIFIED: " + "; ".join(preflight_issues), file=sys.stderr)
         return 1
-    scratch = Path(tempfile.mkdtemp(prefix="hexalith-g6-current-", dir="/var/tmp"))
+    catalog_receipt_sha = historical.API.sha256(output / CATALOG_RECEIPT) if governed else None
+    scratch = Path(tempfile.mkdtemp(prefix="hexalith-g6-current-"))
     run = historical.Qualification(output, scratch, policy)
     errors: list[str] = []
     apphosts: list[dict] = []
@@ -184,7 +241,7 @@ def main(arguments: list[str] | None = None) -> int:
     cleanup: dict = {}
     try:
         dapr_pair = (policy["tuple"].get("daprCli"), policy["tuple"].get("daprRuntime"))
-        if dapr_pair == ("1.19.1", "1.19.1"):
+        if dapr_pair in CURRENT_DAPR_PAIRS:
             install_current_tools(scratch, policy, BUILDS, run.env)
         elif dapr_pair == ("1.18.0", "1.18.2"):
             historical.install(scratch, policy, environment=run.env)
@@ -212,7 +269,12 @@ def main(arguments: list[str] | None = None) -> int:
         runtime_image = {
             "1.18.2": "daprio/dapr@sha256:1146cf75f6a900f098489f995bcb2145bf9b040f87ab70eb0de2db21000d01bb",
             "1.19.1": "daprio/dapr@sha256:19e777232b0e6e461d893a794d40e800447db75e657736e6341e80a5e4c84f3e",
+            "1.19.2": "daprio/dapr@sha256:bad0f85d4bcf62e76d995adca8dc460788f8bd60ec4b9dd4db0ccc77c935b928",
         }[policy["tuple"]["daprRuntime"]]
+        if governed:
+            run.run("verify pinned PostgreSQL fixture image", ["docker", "image", "inspect",
+                "--format", "{{.Id}} {{json .RepoDigests}}", P1R_POSTGRES_IMAGE])
+            run.run("hash verified Dapr executables", ["sha256sum", str(tools / "dapr"), str(daprd)])
         run.start_container(placement, runtime_image, ["./placement", "--port", "50005"], 50005)
         with socket.socket() as connection:
             connection.bind(("127.0.0.1", 0))
@@ -220,7 +282,8 @@ def main(arguments: list[str] | None = None) -> int:
         run.start_container(scheduler, runtime_image, ["./scheduler", "--port", "50006",
             "--etcd-data-dir", "/tmp/g6-scheduler", "--etcd-client-listen-address", "0.0.0.0",
             "--override-broadcast-host-port", f"127.0.0.1:{scheduler_port}"], 50006, scheduler_port)
-        _, redis_port = run.start_container(f"g6-oq8-{suffix}-redis", "redis:7.4", [], 6379)
+        redis_image = P1R_REDIS_IMAGE if governed else "redis:7.4"
+        redis_id, redis_port = run.start_container(f"g6-oq8-{suffix}-redis", redis_image, [], 6379)
         capture = output / "capture"
         capture.mkdir()
         run.env.update(HEXALITH_OQ8_DAPRD_PATH=str(daprd), HEXALITH_OQ8_CONFIGURATION="Debug",
@@ -252,6 +315,17 @@ def main(arguments: list[str] | None = None) -> int:
                 "-result-ctrf", str(scratch / "support-ctrf.json")], EVENTSTORE)
         else:
             errors.append("Fresh support build failed; old binaries were not executed")
+        if governed:
+            run.run("observe pinned Redis version", ["docker", "exec", redis_id, "redis-server", "--version"])
+            redis_ping = run.run("observe owned Redis PING", ["docker", "exec", redis_id, "redis-cli", "PING"])
+            if redis_ping != 0 or (output / "logs/observe-owned-redis-ping.log").read_text().strip() != "PONG":
+                errors.append("Owned Redis did not return PONG")
+            native = output / "native"
+            native.mkdir()
+            for name in NATIVE_REPORTS:
+                report = scratch / name
+                if passed(counts(report), minimum=1):
+                    shutil.copyfile(report, native / name)
         # EventStore retired its OQ8 capture validator; retain portable test documents from CTRF.
         if (scratch / "qualifier-ctrf.json").is_file():
             historical.retain_qualifier_result(scratch / "qualifier-ctrf.json", capture / "test-results.json")
@@ -318,6 +392,16 @@ def main(arguments: list[str] | None = None) -> int:
             receipt_files.append({"name": name, "sha256": historical.API.sha256(path)})
     if len(receipt_files) != len(CAPTURE_FILES):
         errors.append("The three required EventStore capture documents were not retained")
+    governed_receipts = {}
+    if governed:
+        for name in (CATALOG_RECEIPT, "audit-after.json", *(f"native/{name}" for name in NATIVE_REPORTS)):
+            path = output / name
+            if path.is_file():
+                governed_receipts[name] = historical.API.sha256(path)
+            else:
+                errors.append(f"Required Story 7.1 G-6 evidence was not retained: {name}")
+        if governed_receipts.get(CATALOG_RECEIPT) != catalog_receipt_sha:
+            errors.append("Catalog acquisition receipt changed during qualification")
     qualified = not errors and after.get("tupleApproved") is True and not after.get("issues")
     status = "qualified" if qualified else "failed" if errors else "not verified"
     receipt_logs = [{"purpose": item["purpose"], "path": item["logPath"], "sha256": item["logSha256"]}
@@ -344,7 +428,8 @@ def main(arguments: list[str] | None = None) -> int:
             "environment": {"configuration": "Debug", "dependencyMode": "source",
                 "daprRuntime": policy["tuple"]["daprRuntime"], "platformAppHostDependencyMode": "packages",
                 "executionScope": options.execution_scope, "buildsExecutionSha": execution_sha,
-                "buildControls": run.build_controls()},
+                "buildControls": run.build_controls(),
+                **({"governedReceiptSha256": governed_receipts} if governed else {})},
             "limitations": ["Checkout-source proof; published EventStore archives, G-4/G-5, P1R and release readiness are separate.", *errors],
         },
         "approval": policy.get("approval", {}),

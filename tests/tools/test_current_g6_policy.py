@@ -21,6 +21,8 @@ from check_conversations_toolkit import CONVERSATIONS_APPHOST, TOOLKIT_PACKAGE, 
 BUILDS = ROOT / "references/Hexalith.Builds"
 PRODUCER = "b80f3e85fc803f71bf7b2809965db0aceafdc3c5"
 RELATIVE = "tools/qualification/g6-current-policy-2026-11-23-toolkit-preview.json"
+SUCCESSOR = "tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json"
+P1R_RECORD = "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json"
 DAPR_ACTION = "references/Hexalith.Builds/Github/dapr-init/action.yml"
 SPEC = importlib.util.spec_from_file_location("owning_g6_policy_contract", BUILDS / "Tools/g6_current.py")
 assert SPEC is not None and SPEC.loader is not None
@@ -29,6 +31,31 @@ SPEC.loader.exec_module(CURRENT)
 
 
 class OwningCurrentPolicyTests(unittest.TestCase):
+    def test_story_71_successor_keeps_scope_and_matches_fixed_p1r(self) -> None:
+        legacy = CURRENT.policy_document(ROOT / RELATIVE)
+        candidate = CURRENT.policy_document(ROOT / SUCCESSOR)
+        p1r = json.loads((ROOT / P1R_RECORD).read_bytes())["selected"]
+        catalog_bytes = subprocess.check_output(
+            ["git", "-C", str(BUILDS), "show", "HEAD:Props/Directory.Packages.props"])
+        self.assertEqual(p1r["builds_catalog_sha256"], hashlib.sha256(catalog_bytes).hexdigest())
+        catalog = ET.fromstring(catalog_bytes)
+        self.assertEqual("1.19.2", p1r["dapr_runtime_version"])
+        self.assertEqual(p1r["dapr_runtime_version"], catalog.findtext(".//HexalithDaprRuntimeVersion"))
+        self.assertEqual("1.19.1", p1r["dapr_cli_version"])
+        self.assertEqual(p1r["dapr_cli_version"], catalog.findtext(".//HexalithDaprCliVersion"))
+        self.assertEqual("1.19.1", p1r["dapr_dotnet_packages_version"])
+        packages = {item.attrib["Version"] for item in catalog.iter("PackageVersion")
+                    if item.attrib.get("Include", "").startswith("Dapr.")}
+        self.assertEqual({p1r["dapr_dotnet_packages_version"]}, packages)
+        self.assertEqual(legacy["tuple"] | {"daprRuntime": p1r["dapr_runtime_version"]}, candidate["tuple"])
+        self.assertEqual(legacy["resolvedProjects"], candidate["resolvedProjects"])
+        self.assertEqual(legacy["materialPrefixes"], candidate["materialPrefixes"])
+        self.assertLessEqual(set(legacy["materialFiles"]) | {P1R_RECORD, SUCCESSOR}, set(candidate["materialFiles"]))
+        self.assertEqual(CURRENT.digest(candidate["tuple"]), candidate["approval"]["tupleSha256"])
+        if candidate["approval"]["decision"] == "pending":
+            self.assertIsNone(candidate["approval"]["approvedBy"])
+            self.assertIsNone(candidate["approval"]["approvedAtUtc"])
+
     def test_exact_package_tuple_comes_from_the_unchanged_published_catalog(self) -> None:
         policy = CURRENT.policy_document(ROOT / RELATIVE)
         catalog = ET.fromstring(subprocess.check_output(

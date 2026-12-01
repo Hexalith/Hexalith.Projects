@@ -13,13 +13,14 @@ import urllib.request
 
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 SHA256 = re.compile(r"[0-9a-f]{64}")
+CURRENT_DAPR_PAIRS = {("1.19.1", "1.19.1"), ("1.19.1", "1.19.2")}
 
 
 def install_current_tools(scratch: Path, policy: dict, builds: Path, environment: dict[str, str]) -> None:
     """Verify selected archives before writing only their sole regular executable."""
     pins = policy["tuple"]
-    if (pins["daprCli"], pins["daprRuntime"]) != ("1.19.1", "1.19.1"):
-        raise RuntimeError("Current G6 installer requires the explicitly qualified Dapr1.19.1 pair")
+    if (pins["daprCli"], pins["daprRuntime"]) not in CURRENT_DAPR_PAIRS:
+        raise RuntimeError("Current G-6 installer has no pinned archive route for the selected Dapr pair")
     identity = json.loads((builds / "Props/dapr-toolchain-sha256.json").read_text(encoding="utf-8"))
     if identity.get("schema") != "hexalith.builds.dapr-toolchain-sha256.v1":
         raise RuntimeError("Unsupported producer Dapr archive identity schema")

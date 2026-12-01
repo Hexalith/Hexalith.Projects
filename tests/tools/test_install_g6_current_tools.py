@@ -50,7 +50,10 @@ class CurrentToolArchiveTests(unittest.TestCase):
 
     def write_identity(self):
         for kind, binary in (("cli", "dapr"), ("runtime", "daprd")):
-            self.identity[kind]["1.19.1"] = {binary + "_linux_amd64.tar.gz": hashlib.sha256(self.archives[binary]).hexdigest()}
+            field = "daprCli" if kind == "cli" else "daprRuntime"
+            self.identity[kind][self.policy["tuple"][field]] = {
+                binary + "_linux_amd64.tar.gz": hashlib.sha256(self.archives[binary]).hexdigest()
+            }
         (self.builds / "Props/dapr-toolchain-sha256.json").write_text(json.dumps(self.identity))
 
     def run_install(self, runtime_version="1.19.1", cli_version="1.19.1"):
@@ -58,7 +61,9 @@ class CurrentToolArchiveTests(unittest.TestCase):
             self.assertEqual(60, timeout)
             binary = "daprd" if "/daprd_" in url else "dapr"
             repository = "dapr/dapr" if binary == "daprd" else "dapr/cli"
-            self.assertEqual(f"https://github.com/{repository}/releases/download/v1.19.1/{binary}_linux_amd64.tar.gz", url)
+            field = "daprRuntime" if binary == "daprd" else "daprCli"
+            version = self.policy["tuple"][field]
+            self.assertEqual(f"https://github.com/{repository}/releases/download/v{version}/{binary}_linux_amd64.tar.gz", url)
             return io.BytesIO(self.archives[binary])
         def execute(args, **kwargs):
             if Path(args[0]).name == "daprd":
@@ -85,6 +90,19 @@ class CurrentToolArchiveTests(unittest.TestCase):
     def test_actual_runtime_version_drift_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "exact selected versions"):
             self.run_install(runtime_version="1.19.2")
+
+    def test_successor_downloads_runtime_1192_with_cli_1191(self):
+        self.policy["tuple"]["daprRuntime"] = "1.19.2"
+        self.write_identity()
+        network, _ = self.run_install(runtime_version="1.19.2")
+        self.assertEqual(2, network.call_count)
+        self.assertEqual(b"synthetic daprd", (self.scratch / "runtime/daprd").read_bytes())
+
+    def test_successor_rejects_runtime_1191_even_when_archive_hash_matches(self):
+        self.policy["tuple"]["daprRuntime"] = "1.19.2"
+        self.write_identity()
+        with self.assertRaisesRegex(RuntimeError, "exact selected versions"):
+            self.run_install()
 
     def test_actual_cli_version_drift_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "exact selected versions"):
@@ -114,10 +132,10 @@ class CurrentToolArchiveTests(unittest.TestCase):
         self.assertFalse((self.scratch / "tools/dapr").exists())
 
     def test_unknown_pair_has_no_unverified_download_fallback(self):
-        self.policy["tuple"]["daprRuntime"] = "1.19.2"
+        self.policy["tuple"]["daprRuntime"] = "1.19.3"
         with patch.object(INSTALL.urllib.request, "urlopen") as network, \
              patch.object(INSTALL.subprocess, "run") as command, \
-             self.assertRaisesRegex(RuntimeError, "explicitly qualified Dapr1.19.1 pair"):
+             self.assertRaisesRegex(RuntimeError, "no pinned archive route"):
             INSTALL.install_current_tools(self.scratch, self.policy, self.builds, {})
         network.assert_not_called()
         command.assert_not_called()

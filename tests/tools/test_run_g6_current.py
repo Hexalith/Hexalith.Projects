@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -22,6 +23,60 @@ SPEC.loader.exec_module(RUNNER)
 
 
 class CurrentRunnerPreflightTests(unittest.TestCase):
+    def test_story_71_pending_policy_refuses_live_run(self) -> None:
+        policy = {"tuple": {"daprRuntime": "1.19.2"}, "approval": {"decision": "pending"}}
+        (ROOT / ".g6-current-evidence").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / ".g6-current-evidence") as temporary:
+            root = Path(temporary)
+            policy_path = root / "policy.json"
+            policy_path.write_text(json.dumps(policy), encoding="utf-8")
+            output = root / "result"
+            audit = {"issues": [], "effectiveTuple": policy["tuple"]}
+            with patch.object(RUNNER, "audit", return_value=audit), \
+                 patch.object(RUNNER.CURRENT_API, "builds_execution_sha", return_value="b" * 40), \
+                 patch.object(RUNNER.historical, "Qualification", side_effect=AssertionError("Docker setup started")):
+                self.assertEqual(1, RUNNER.main(["--policy", str(policy_path), "--output", str(output)]))
+            receipt = json.loads((output / "result.json").read_text(encoding="utf-8"))
+            self.assertEqual("not verified", receipt["qualification"]["status"])
+            self.assertIn("requires named source-closure", receipt["qualification"]["limitations"][0])
+
+    def test_story_71_requires_catalog_receipt_from_the_tested_platform_and_builds(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            catalog = root / "references/Hexalith.Builds" / RUNNER.CATALOG_PATH
+            catalog.parent.mkdir(parents=True)
+            catalog.write_bytes(b"fixture catalog\r\n")
+            catalog_hash = hashlib.sha256(b"fixture catalog\n").hexdigest()
+            policy = {"tuple": {"daprCli": "1.19.1", "daprRuntime": "1.19.2", "daprDotnetPackages": "1.19.1"},
+                      "approval": {"decision": "approved"}}
+            receipt = {"schema": "hexalith.g6-catalog-acquisition.v1", "status": "prepared",
+                       "source_revision": "a" * 40, "platform_revision": "b" * 40, "builds_revision": "c" * 40,
+                       "catalog_commit": "d" * 40, "catalog_sha256": catalog_hash,
+                       "catalog_path": RUNNER.CATALOG_PATH, "origin": "https://github.com/Hexalith/Hexalith.Builds.git"}
+            revisions = {"Hexalith.Platform": receipt["platform_revision"], "Hexalith.Builds": receipt["builds_revision"],
+                         "Hexalith.EventStore": "e" * 40}
+            audit = {"source": {"rootSha": receipt["source_revision"], "gitlinks": [
+                {"path": "references/" + name, "sha": revision} for name, revision in revisions.items()
+            ]}}
+            acceptance = root / RUNNER.P1R_RECORD
+            acceptance.parent.mkdir(parents=True)
+            acceptance.write_text(json.dumps({"selected": {
+                "dapr_cli_version": "1.19.1", "dapr_runtime_version": "1.19.2", "dapr_dotnet_packages_version": "1.19.1",
+                "eventstore_revision": revisions["Hexalith.EventStore"], "builds_revision": receipt["catalog_commit"],
+                "builds_catalog_sha256": catalog_hash,
+            }}), encoding="utf-8")
+            acquisition = root / RUNNER.CATALOG_RECEIPT
+            acquisition.parent.mkdir(parents=True)
+            with patch.object(RUNNER.subprocess, "check_output", return_value=receipt["catalog_commit"] + "\n") as git:
+                self.assertIn("incomplete", RUNNER.p1r_source_issues(root, root, policy, audit)[0])
+                acquisition.write_text(json.dumps(receipt), encoding="utf-8")
+                self.assertEqual([], RUNNER.p1r_source_issues(root, root, policy, audit))
+                catalog.write_bytes(b"different catalog\r\n")
+                self.assertIn("execution catalog bytes differ", RUNNER.p1r_source_issues(root, root, policy, audit)[0])
+                acquisition.write_text(json.dumps(receipt | {"platform_revision": "f" * 40}), encoding="utf-8")
+                self.assertIn("acquisition differs", RUNNER.p1r_source_issues(root, root, policy, audit)[0])
+                git.return_value = "f" * 40
+                self.assertIn("Platform catalog gitlink differs", RUNNER.p1r_source_issues(root, root, policy, audit)[0])
 
     def test_mismatched_tuple_retains_not_verified_without_starting_resources(self) -> None:
         (ROOT / ".g6-current-evidence").mkdir(exist_ok=True)
@@ -99,13 +154,19 @@ class CurrentRunnerImageTests(unittest.TestCase):
             scratch = root / "scratch"
             (scratch / "runtime").mkdir(parents=True)
             (scratch / "runtime/daprd").touch()
+            output = root / "output"
+            if version == "1.19.2":
+                acquisition = output / runner.CATALOG_RECEIPT
+                acquisition.parent.mkdir(parents=True)
+                acquisition.write_text("{}", encoding="utf-8")
             policy = root / "policy.json"
-            policy.write_text(json.dumps({"tuple": {"daprCli": "1.19.1" if version == "1.19.1" else "1.18.0",
+            policy.write_text(json.dumps({"tuple": {"daprCli": "1.18.0" if version == "1.18.2" else "1.19.1",
                                                     "daprRuntime": version},
                                           "approval": {"decision": "approved"}}))
             audit = {"issues": [], "tupleApproved": True, "source": {},
                      "materialInputs": {"fingerprint": "a" * 64}}
             with patch.object(runner, "audit", return_value=audit), \
+                 patch.object(runner, "p1r_source_issues", return_value=[]), \
                  patch.object(runner.CURRENT_API, "builds_execution_sha", return_value="b" * 40), \
                  patch.object(runner.tempfile, "mkdtemp", return_value=str(scratch)), \
                  patch.object(runner.historical, "install"), \
@@ -120,8 +181,11 @@ class CurrentRunnerImageTests(unittest.TestCase):
                 run.build_controls.return_value = {}
                 run.start_container.side_effect = [("placement-id", 15005), ("scheduler-id", 15006),
                                                    RuntimeError("controlled stop after control-plane launches")]
-                self.assertEqual(1, runner.main(["--policy", str(policy), "--output", str(root / "output")]))
+                self.assertEqual(1, runner.main(["--policy", str(policy), "--output", str(output)]))
                 self.assertEqual(3, run.start_container.call_count)
+                if version == "1.19.2":
+                    self.assertEqual("redis@sha256:c35b83ce044bb6d148c484d36e059ad28e02d5714ba6731fb55b6421e2ed0ccf",
+                                     run.start_container.call_args.args[1])
                 calls = [call.args for call in run.start_container.call_args_list[:2]]
             self.assertEqual(["./placement", "./scheduler"], [call[2][0] for call in calls])
             self.assertEqual([50005, 50006], [call[3] for call in calls])
@@ -135,6 +199,10 @@ class CurrentRunnerImageTests(unittest.TestCase):
     def test_current_control_plane_launches_use_the_independently_measured_manifest(self) -> None:
         image = "daprio/dapr@sha256:19e777232b0e6e461d893a794d40e800447db75e657736e6341e80a5e4c84f3e"
         self.assertEqual([image, image], self.control_plane_launches(version="1.19.1"))
+
+    def test_successor_control_plane_launches_use_the_runtime_1192_manifest(self) -> None:
+        image = "daprio/dapr@sha256:bad0f85d4bcf62e76d995adca8dc460788f8bd60ec4b9dd4db0ccc77c935b928"
+        self.assertEqual([image, image], self.control_plane_launches(version="1.19.2"))
 
     def test_current_mutable_tag_substitution_is_detected_at_actual_launch_calls(self) -> None:
         image = "daprio/dapr@sha256:19e777232b0e6e461d893a794d40e800447db75e657736e6341e80a5e4c84f3e"

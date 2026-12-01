@@ -192,6 +192,10 @@ if (-not (Test-Path $ciPath)) {
 }
 
 $ci = Get-Content -Path $ciPath -Raw
+$successorG6Policy = 'tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json'
+$usesSuccessorG6Policy = (Get-ActiveWorkflowText -Text $ci).Contains($successorG6Policy)
+$expectedDaprRuntime = if ($usesSuccessorG6Policy) { '1.19.2' } else { '1.19.1' }
+$daprRuntimePattern = [regex]::Escape($expectedDaprRuntime)
 $solution = Get-Content -Path $solutionPath -Raw
 $packageManifestPath = Join-Path $repositoryRoot 'tools/release-packages.json'
 $releaseConfig = Get-Content -Path $releaseConfigPath -Raw
@@ -346,6 +350,9 @@ if (-not (Test-Path $releasePath)) {
 }
 else {
     $release = Get-Content -Path $releasePath -Raw
+    if ((Get-ActiveWorkflowText -Text $release).Contains($successorG6Policy) -ne $usesSuccessorG6Policy) {
+        $failures.Add('CI and release must select the successor G-6 policy together.')
+    }
 }
 
 $releaseJobBlocks = @(Get-WorkflowJobBlocks -Text $release)
@@ -634,7 +641,7 @@ Require-Match $ci '^\s*push:\s*$' 'CI must run on pushes.'
 Require-Match $ci '^\s*pull_request:\s*$' 'CI must run on pull requests.'
 Require-Match $ci '^\s*schedule:\s*$' 'CI must include a scheduled lane.'
 Require-Match $ci "dapr-version:\s*'1\.19\.1'" 'CI must use the exact Dapr CLI 1.19.1.'
-Require-Match $ci "dapr-runtime-version:\s*'1\.19\.1'" 'CI must use the exact Dapr runtime 1.19.1.'
+Require-Match $ci "dapr-runtime-version:\s*'$daprRuntimePattern'" "CI must use the exact Dapr runtime $expectedDaprRuntime."
 Require-Match $ci '^\s*integration-test-projects:\s*\|' 'The reusable CI workflow must run Integration.Tests separately.'
 # G-6 current proof is source-bound. Historical packet checks are retained as
 # archived test fixtures and are no longer required jobs in CI.
@@ -907,7 +914,7 @@ Require-Match $ci "if:\s*\$\{\{ github\.event_name == 'schedule' \}\}" 'E2E must
 Require-Match $ci 'npm --prefix tests/e2e ci --ignore-scripts' 'E2E must use the lockfile with lifecycle scripts disabled.'
 Require-Match $ci 'npm --prefix tests/e2e run install:browsers' 'E2E browser installation must be explicit.'
 Require-Match $ci 'uses:\s*\./references/Hexalith\.Builds/Github/dapr-init' 'Scheduled E2E must initialize Dapr through the reviewed root dependency.'
-Require-Match $ci "^\s*runtime-version:\s*'1\.19\.1'" 'Scheduled E2E must initialize the exact Dapr runtime 1.19.1.'
+Require-Match $ci "^\s*runtime-version:\s*'$daprRuntimePattern'" "Scheduled E2E must initialize the exact Dapr runtime $expectedDaprRuntime."
 Require-Match $ci 'npm --prefix tests/e2e run test:live:managed' 'Scheduled E2E must use the managed AppHost lifecycle runner.'
 Require-Match $ci '^\s*TEST_USER_PASSWORD:\s*\$\{\{ secrets\.[A-Z0-9_]+ \}\}\s*$' 'Scheduled E2E credentials must come from a GitHub secret.'
 Require-Match $ci '^\s*if:\s*always\(\)\s*$' 'Scheduled E2E must unconditionally run exact-AppHost teardown.'
@@ -957,7 +964,7 @@ else {
     $e2eDaprStep = Get-RequiredNamedStep -Steps $e2eSteps -Name 'Initialize Dapr' -Owner 'Scheduled E2E'
     if ($null -ne $e2eDaprStep) {
         Require-Match $e2eDaprStep.Text "^\s*version:\s*'1\.19\.1'\s*$" 'Scheduled E2E must initialize the exact Dapr CLI 1.19.1.'
-        Require-Match $e2eDaprStep.Text "^\s*runtime-version:\s*'1\.19\.1'\s*$" 'Scheduled E2E must initialize the exact Dapr runtime 1.19.1.'
+        Require-Match $e2eDaprStep.Text "^\s*runtime-version:\s*'$daprRuntimePattern'\s*$" "Scheduled E2E must initialize the exact Dapr runtime $expectedDaprRuntime."
     }
     $e2eRunStep = Get-RequiredNamedStep -Steps $e2eSteps -Name 'Run managed AppHost E2E suite' -Owner 'Scheduled E2E'
     $e2eStopStep = Get-RequiredNamedStep -Steps $e2eSteps -Name 'Stop the exact Projects AppHost' -Owner 'Scheduled E2E'
