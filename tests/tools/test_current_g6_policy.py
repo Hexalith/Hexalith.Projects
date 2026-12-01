@@ -35,8 +35,9 @@ class OwningCurrentPolicyTests(unittest.TestCase):
         legacy = CURRENT.policy_document(ROOT / RELATIVE)
         candidate = CURRENT.policy_document(ROOT / SUCCESSOR)
         p1r = json.loads((ROOT / P1R_RECORD).read_bytes())["selected"]
+        catalog_revision = p1r["builds_revision"]
         catalog_bytes = subprocess.check_output(
-            ["git", "-C", str(BUILDS), "show", "HEAD:Props/Directory.Packages.props"])
+            ["git", "-C", str(BUILDS), "show", f"{catalog_revision}:Props/Directory.Packages.props"])
         self.assertEqual(p1r["builds_catalog_sha256"], hashlib.sha256(catalog_bytes).hexdigest())
         catalog = ET.fromstring(catalog_bytes)
         self.assertEqual("1.19.2", p1r["dapr_runtime_version"])
