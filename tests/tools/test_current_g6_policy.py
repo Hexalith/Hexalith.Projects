@@ -53,9 +53,10 @@ class OwningCurrentPolicyTests(unittest.TestCase):
         self.assertEqual(legacy["materialPrefixes"], candidate["materialPrefixes"])
         self.assertLessEqual(set(legacy["materialFiles"]) | {P1R_RECORD, SUCCESSOR}, set(candidate["materialFiles"]))
         self.assertEqual(CURRENT.digest(candidate["tuple"]), candidate["approval"]["tupleSha256"])
-        if candidate["approval"]["decision"] == "pending":
-            self.assertIsNone(candidate["approval"]["approvedBy"])
-            self.assertIsNone(candidate["approval"]["approvedAtUtc"])
+        self.assertEqual("approved", candidate["approval"]["decision"])
+        self.assertEqual("Jérôme Piquot", candidate["approval"]["approvedBy"])
+        self.assertEqual("2026-12-01T08:40:35Z", candidate["approval"]["approvedAtUtc"])
+        self.assertEqual("approved-prerelease-exception", candidate["exceptions"]["communityToolkitAspireDapr"])
 
     def test_exact_package_tuple_comes_from_the_unchanged_published_catalog(self) -> None:
         policy = CURRENT.policy_document(ROOT / RELATIVE)

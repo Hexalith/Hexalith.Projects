@@ -13,15 +13,15 @@
     "fluxor": "6.11.0"
   },
   "approval": {
-    "decision": "pending",
-    "approvedBy": null,
-    "approvedAtUtc": null,
-    "reference": "Awaiting named approval of the source closure and execution inputs under the Story 7.1 P1R qualification contract.",
+    "decision": "approved",
+    "approvedBy": "Jérôme Piquot",
+    "approvedAtUtc": "2026-12-01T08:40:35Z",
+    "reference": "Jérôme Piquot, as Builds Owner and G-6 Policy Owner, answered verbatim \"approve\" at 2026-12-01T08:40:35Z for Story 7.1 G-6 source closure. This authorizes successor policy tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json tuple c358aad3ea7bb29f5a6668e620fbbf1f2c62509606284a1160dab27849513794, Builds execution dd392e1da66ed5c89bcce27ff6979639ceae4e37, catalog dd4b4864bc44cdde05e9273b1654eeaef56befde SHA-256 d25b71e2f55c3bf2afd5e78424516831d933b2f3f550c4120597d9b56ca91519, Dapr runtime 1.19.2 with CLI and .NET packages 1.19.1, and the CommunityToolkit.Aspire.Hosting.Dapr 17.0.0-preview.1.261120-0454 prerelease exception. Approval covers tuple selection and the reviewed reachable execution source. It does not accept a live G-6 result, Platform intake, CiCd workflow pins, or native/image qualification. Fresh source-mode evidence, all 33 native cases, real PostgreSQL two-sidecar stop/restart, provenance and owned-resource cleanup remain mandatory.",
     "tupleSha256": "c358aad3ea7bb29f5a6668e620fbbf1f2c62509606284a1160dab27849513794"
   },
   "exceptions": {
     "daprSupportTable": "approved-explicit-exception",
-    "communityToolkitAspireDapr": "pending-prerelease-exception",
+    "communityToolkitAspireDapr": "approved-prerelease-exception",
     "Dapr.Workflow": "catalog-only-unselected",
     "sourceModeOnly": true
   },
