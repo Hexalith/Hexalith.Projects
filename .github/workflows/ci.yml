@@ -121,7 +121,7 @@ jobs:
       # Directory.Build.props auto-detects HexalithCommonsRoot from references/.
       solution: Hexalith.Projects.CI.slnx
       dapr-version: '1.19.1'
-      dapr-runtime-version: '1.19.1'
+      dapr-runtime-version: '1.19.2'
       test-platform: microsoft-testing-platform
       run-consumer-validation: true
       build-timeout-minutes: 30
@@ -289,7 +289,7 @@ jobs:
               # packages while the rest of this source graph is restored.
               env -u CI dotnet restore "$project" -p:UseHexalithProjectReferences=true -p:HexalithConversationsFromSource=false
             fi
-          done < <(jq -r '.resolvedProjects[]' tools/qualification/g6-current-policy-2026-11-23-toolkit-preview.json)
+          done < <(jq -r '.resolvedProjects[]' tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json)
 
       - name: Audit and qualify current G-6 when required
         env:
@@ -299,7 +299,7 @@ jobs:
           python3 tests/tools/run_g6_ci_gate.py
           --event "$G6_EVENT_NAME"
           --base-sha "$G6_BASE_SHA"
-          --policy tools/qualification/g6-current-policy-2026-11-23-toolkit-preview.json
+          --policy tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json
           --output "$G6_OUTPUT"
 
       - name: Upload G-6 result and diagnostics
@@ -375,7 +375,7 @@ jobs:
         uses: ./references/Hexalith.Builds/Github/dapr-init
         with:
           version: '1.19.1'
-          runtime-version: '1.19.1'
+          runtime-version: '1.19.2'
 
       - name: Install Aspire CLI
         run: dotnet tool install --global Aspire.Cli --version 17.0.0
