@@ -72,6 +72,18 @@ Projects workers continue to receive tenant and project events through the
 ordinary pub/sub configuration. DW-93 tracks their workload enrollment scope.
 DW-97 tracks reconcile and staged rebuild qualification.
 
+## Story 7.1 native suite and Platform bindings
+
+`module/hexalith.module-manifest.v2.json` declares the unique Story 7.1 native suite `durable-story-7-1` (`executor: mtp`, `entry: tests/Hexalith.Projects.Platform.IntegrationTests/Hexalith.Projects.Platform.IntegrationTests.csproj`, `reportFormat: trx`, `mode: source`). The suite consumes `HEXALITH_TEST_ENVIRONMENT_PATH` through `Hexalith.EventStore.Testing.Integration.AspireTopologyFixtureBase` (failing closed if the handoff is absent or invalid) and emits a real TRX report through Microsoft.Testing.Platform (`--report-xunit-trx`).
+
+Platform composition for Story 7.1 matching G-6 requires these exact bindings:
+
+- **`projects/domain` executable** — composed from `src/Hexalith.Projects.Server/Hexalith.Projects.Server.csproj` with server id `domain`, `appId: projects`, `resourceId: projects`, readiness probe `/ready`, and the declared EventStore callback grants.
+- **Folders `2.3.2`** — admitted at the exact P1R / Builds catalog version (`HexalithFoldersVersion=2.3.2`) for Projects dependency composition and Folder provisioning bindings.
+- **Scoped workload identity** — dedicated `Authentication:WorkloadJwtBearer` receiver validation, outbound `Authentication:WorkloadIssuer` client credentials/token-endpoint configuration (`Authentication:WorkloadIssuer:ClientSecret`), `Authentication:BoundStreamRead:PrivateKey` with EventStore public-key trust for authoritative stream and owner-authority reads, Dapr sidecar channel `APP_API_TOKEN`, and peer bindings restricting callbacks to `eventstore`.
+- **`statestore`** — named Dapr state-store component required by `ProjectReadModelKeys.StoreName` for named Project reads (in addition to `Projects:StateStore:StateStoreName`).
+- **`projects-conversation-start-setup`** — named Dapr state-store component required by `ConversationStartSetupProjectionHandler.StoreName` for Conversation-start projections.
+
 ## Remaining runtime prerequisites
 
 Starting a composed runtime additionally requires an owner-supported binding for the actual Projects executable (`projects/domain`), dependency declarations including Folders, and scoped authentication configuration. The current owner executable consumes `Authentication:JwtBearer` (Authority, Issuer, Audience and RequireHttpsMetadata), workload receiver settings, the `Authentication:WorkloadJwtBearer` JWT contract, and outbound `Authentication:WorkloadIssuer` client credentials/token-endpoint settings (authority discovery comes from the workload JWT contract). The sidecar channel consumes `APP_API_TOKEN`; outbound issuer credentials use `Authentication:WorkloadIssuer:ClientSecret`. `ProjectChatBotAuthorityGateway` also requires `Authentication:BoundStreamRead:PrivateKey` for authoritative stream and owner-authority proofs, with its public trust enrolled by EventStore. The declaration records these logical secret names without values and supplies no credentials or fabricated extension package. Identity egress records bearer and workload OIDC metadata/JWKS and the explicit or discovered workload token endpoint as symbolic destinations; deployment must resolve them. Only when the entire `Authentication:WorkloadJwtBearer` section is absent does the SDK select `Authentication:JwtBearer`. A missing Authority value within a present dedicated workload section does not trigger fallback.

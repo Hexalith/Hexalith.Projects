@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/qualification"))
 from check_conversations_toolkit import CONVERSATIONS_APPHOST, toolkit_issue
 
-POLICY = Path("tools/qualification/g6-current-policy-2026-11-23-toolkit-preview.json")
+POLICY = Path("tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json")
 AUDITOR = Path("references/Hexalith.Builds/Tools/g6_current.py")
 RUNNER = Path("tools/qualification/run_g6_current.py")
 import re

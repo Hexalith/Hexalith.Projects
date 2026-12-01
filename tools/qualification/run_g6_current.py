@@ -28,7 +28,7 @@ from install_g6_current_tools import CURRENT_DAPR_PAIRS, install_current_tools
 ROOT = historical.ROOT
 EVENTSTORE = historical.EVENTSTORE
 BUILDS = historical.BUILDS
-POLICY = ROOT / "tools/qualification/g6-current-policy-2026-11-23-toolkit-preview.json"
+POLICY = ROOT / "tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json"
 AUDITOR = BUILDS / "Tools/g6_current.py"
 DEFAULT_OUTPUT = ROOT / ".g6-current-evidence/current"
 CURRENT_API = historical.module("g6_compact_validator", AUDITOR)

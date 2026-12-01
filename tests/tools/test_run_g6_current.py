@@ -23,6 +23,27 @@ SPEC.loader.exec_module(RUNNER)
 
 
 class CurrentRunnerPreflightTests(unittest.TestCase):
+    def test_runner_defaults_to_approved_story_71_successor_policy(self) -> None:
+        expected = ROOT / "tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json"
+        self.assertEqual(expected, RUNNER.POLICY)
+        policy = json.loads(RUNNER.POLICY.read_text(encoding="utf-8"))
+        self.assertEqual("approved", policy["approval"]["decision"])
+        self.assertEqual("1.19.1", policy["tuple"]["daprCli"])
+        self.assertEqual("1.19.2", policy["tuple"]["daprRuntime"])
+        (ROOT / ".g6-current-evidence").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / ".g6-current-evidence") as temporary:
+            output = Path(temporary) / "result"
+            audit = {"issues": [], "effectiveTuple": policy["tuple"], "source": {"rootSha": "a" * 40, "gitlinks": []}}
+            with patch.object(RUNNER, "audit", return_value=audit) as audited, \
+                 patch.object(RUNNER, "p1r_source_issues", return_value=["G-6 Platform catalog gitlink differs from the fixed P1R revision"]), \
+                 patch.object(RUNNER.CURRENT_API, "builds_execution_sha", return_value="b" * 40), \
+                 patch.object(RUNNER.historical, "Qualification", side_effect=AssertionError("Docker setup started")):
+                self.assertEqual(1, RUNNER.main(["--output", str(output)]))
+            self.assertEqual(expected.resolve(), audited.call_args.args[1])
+            receipt = json.loads((output / "result.json").read_text(encoding="utf-8"))
+            self.assertEqual("not verified", receipt["qualification"]["status"])
+            self.assertIn("Platform catalog gitlink differs", receipt["qualification"]["limitations"][0])
+
     def test_story_71_pending_policy_refuses_live_run(self) -> None:
         policy = {"tuple": {"daprRuntime": "1.19.2"}, "approval": {"decision": "pending"}}
         (ROOT / ".g6-current-evidence").mkdir(exist_ok=True)
@@ -203,6 +224,16 @@ class CurrentRunnerImageTests(unittest.TestCase):
     def test_successor_control_plane_launches_use_the_runtime_1192_manifest(self) -> None:
         image = "daprio/dapr@sha256:bad0f85d4bcf62e76d995adca8dc460788f8bd60ec4b9dd4db0ccc77c935b928"
         self.assertEqual([image, image], self.control_plane_launches(version="1.19.2"))
+
+    def test_successor_mutable_tag_substitution_is_detected_at_actual_launch_calls(self) -> None:
+        image = "daprio/dapr@sha256:bad0f85d4bcf62e76d995adca8dc460788f8bd60ec4b9dd4db0ccc77c935b928"
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertEqual(1, source.count(image))
+        mutated = types.ModuleType("g6_successor_mutable_image_negative_control")
+        exec(compile(source.replace(image, "daprio/dapr:1.19.2"), str(SCRIPT), "exec"), mutated.__dict__)
+        images = self.control_plane_launches(mutated, version="1.19.2")
+        self.assertEqual(["daprio/dapr:1.19.2"] * 2, images)
+        self.assertNotEqual([image] * 2, images)
 
     def test_current_mutable_tag_substitution_is_detected_at_actual_launch_calls(self) -> None:
         image = "daprio/dapr@sha256:19e777232b0e6e461d893a794d40e800447db75e657736e6341e80a5e4c84f3e"

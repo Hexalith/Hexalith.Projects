@@ -193,9 +193,11 @@ if (-not (Test-Path $ciPath)) {
 
 $ci = Get-Content -Path $ciPath -Raw
 $successorG6Policy = 'tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json'
-$usesSuccessorG6Policy = (Get-ActiveWorkflowText -Text $ci).Contains($successorG6Policy)
-$expectedDaprRuntime = if ($usesSuccessorG6Policy) { '1.19.2' } else { '1.19.1' }
+$expectedDaprRuntime = '1.19.2'
 $daprRuntimePattern = [regex]::Escape($expectedDaprRuntime)
+if (-not (Get-ActiveWorkflowText -Text $ci).Contains($successorG6Policy)) {
+    $failures.Add("CI must select the approved successor G-6 policy ($successorG6Policy).")
+}
 $solution = Get-Content -Path $solutionPath -Raw
 $packageManifestPath = Join-Path $repositoryRoot 'tools/release-packages.json'
 $releaseConfig = Get-Content -Path $releaseConfigPath -Raw
@@ -350,8 +352,8 @@ if (-not (Test-Path $releasePath)) {
 }
 else {
     $release = Get-Content -Path $releasePath -Raw
-    if ((Get-ActiveWorkflowText -Text $release).Contains($successorG6Policy) -ne $usesSuccessorG6Policy) {
-        $failures.Add('CI and release must select the successor G-6 policy together.')
+    if (-not (Get-ActiveWorkflowText -Text $release).Contains($successorG6Policy)) {
+        $failures.Add("Release must select the approved successor G-6 policy ($successorG6Policy).")
     }
 }
 

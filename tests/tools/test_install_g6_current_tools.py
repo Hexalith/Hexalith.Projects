@@ -43,7 +43,7 @@ class CurrentToolArchiveTests(unittest.TestCase):
         (self.builds / "Props").mkdir(parents=True)
         self.scratch = self.root / "scratch"
         self.scratch.mkdir()
-        self.policy = {"tuple": {"daprCli": "1.19.1", "daprRuntime": "1.19.1", "aspireCli": "17.0.0"}}
+        self.policy = {"tuple": {"daprCli": "1.19.1", "daprRuntime": "1.19.2", "aspireCli": "17.0.0"}}
         self.archives = {"dapr": archive("dapr"), "daprd": archive("daprd")}
         self.identity = {"schema": "hexalith.builds.dapr-toolchain-sha256.v1", "cli": {}, "runtime": {}}
         self.write_identity()
@@ -56,7 +56,7 @@ class CurrentToolArchiveTests(unittest.TestCase):
             }
         (self.builds / "Props/dapr-toolchain-sha256.json").write_text(json.dumps(self.identity))
 
-    def run_install(self, runtime_version="1.19.1", cli_version="1.19.1"):
+    def run_install(self, runtime_version="1.19.2", cli_version="1.19.1"):
         def download(url, timeout):
             self.assertEqual(60, timeout)
             binary = "daprd" if "/daprd_" in url else "dapr"
@@ -89,7 +89,7 @@ class CurrentToolArchiveTests(unittest.TestCase):
 
     def test_actual_runtime_version_drift_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "exact selected versions"):
-            self.run_install(runtime_version="1.19.2")
+            self.run_install(runtime_version="1.19.1")
 
     def test_successor_downloads_runtime_1192_with_cli_1191(self):
         self.policy["tuple"]["daprRuntime"] = "1.19.2"
@@ -102,7 +102,7 @@ class CurrentToolArchiveTests(unittest.TestCase):
         self.policy["tuple"]["daprRuntime"] = "1.19.2"
         self.write_identity()
         with self.assertRaisesRegex(RuntimeError, "exact selected versions"):
-            self.run_install()
+            self.run_install(runtime_version="1.19.1")
 
     def test_actual_cli_version_drift_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, "exact selected versions"):
