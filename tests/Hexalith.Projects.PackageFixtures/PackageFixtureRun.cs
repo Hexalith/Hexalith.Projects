@@ -18,8 +18,9 @@ using Aspire.Hosting.Testing;
 /// <summary>Runs both real package-mode browser phases and always awaits AppHost and private-state teardown.</summary>
 internal static class PackageFixtureRun
 {
-    internal static async Task RunAsync(string[] arguments)
+    internal static async Task RunAsync(string[] arguments, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (arguments.Length != 2 || arguments[0] != "--root")
             throw new ArgumentException("Expected --root <Projects repository root>.");
         string root = Path.GetFullPath(arguments[1]);
@@ -34,15 +35,19 @@ internal static class PackageFixtureRun
         Type entryPoint = Assembly.LoadFrom(host).GetType("Program")
             ?? throw new InvalidOperationException("The prebuilt AppHost entry point is missing.");
         string workspace = Path.Combine(root, "tests/e2e");
-        using (CancellationTokenSource staticCheck = new(TimeSpan.FromMinutes(2)))
+        using (CancellationTokenSource staticCheck = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            staticCheck.CancelAfter(TimeSpan.FromMinutes(2));
             await FixtureProcess.RunAsync("node", [Path.Combine(workspace, "node_modules/typescript/bin/tsc"), "--noEmit"],
                 workspace, staticCheck.Token, printOutput: true).ConfigureAwait(false);
+        }
         List<string> nativeCompleted = [];
         IReadOnlyList<string> failedPhases = await PackagePhaseSequence.RunAsync(new[]
         {
             (true, "main"), (true, "duplicate"), (true, "full-replay"),
             (true, "tenant-access-recovery"), (false, "compatibility"), (true, "browser"),
-        }, selected => RunPhaseAsync(root, entryPoint, selected.Item1, selected.Item2, nativeCompleted)).ConfigureAwait(false);
+        }, selected => RunPhaseAsync(root, entryPoint, selected.Item1, selected.Item2, nativeCompleted, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
         Console.WriteLine("[package-native] scenarios=4 passed=" + nativeCompleted.Count + " failed=" + (4 - nativeCompleted.Count) + " skipped=0");
         if (failedPhases.Count != 0)
             throw new InvalidOperationException("Package fixture phases failed: " + string.Join(",", failedPhases));
@@ -53,7 +58,7 @@ internal static class PackageFixtureRun
     // A returned assertion category proves that every await-using scope has disposed.
     // Stop/disposal/removal exceptions escape this method and prohibit later allocation.
     private static async Task<string?> RunPhaseAsync(string root, Type entryPoint, bool actualOwners, string scenario,
-        List<string> nativeCompleted)
+        List<string> nativeCompleted, CancellationToken cancellationToken)
     {
         string? failureCategory = null;
         string workspace = Path.Combine(root, "tests/e2e");
@@ -61,7 +66,8 @@ internal static class PackageFixtureRun
         Console.WriteLine("[package-fixtures] phase=" + scenario);
         FixtureScratch scratch = new(actualOwners);
         await using var scratchCleanup = scratch.ConfigureAwait(false);
-        using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(45));
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(45));
         FixtureInputs inputs = new(scratch, root, actualOwners, scenario);
         await using var inputCleanup = inputs.ConfigureAwait(false);
         await inputs.PrepareAsync(timeout.Token).ConfigureAwait(false);
@@ -148,7 +154,7 @@ internal static class PackageFixtureRun
             if (telemetry is not null) await telemetry.VerifyAsync(inputs.ProtectedValues, timeout.Token).ConfigureAwait(false);
             await checks.VerifyDurableStateAsync(actualOwners, timeout.Token).ConfigureAwait(false);
         }
-        catch (Exception failure)
+        catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
         {
             foreach (string stage in FixtureDiagnostics.FailureStages(failure))
             {

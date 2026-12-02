@@ -67,6 +67,9 @@ internal sealed class PackageApplicationFactory(Type entryPoint, string[] argume
     {
         base.OnBuilding(applicationBuilder);
         applicationBuilder.Configuration.AddInMemoryCollection(TelemetrySettings);
+        // Only the driver handles signals. A concurrent ConsoleLifetime shutdown can dispose
+        // this in-process AppHost while its startup wait is still unwinding.
+        applicationBuilder.Services.AddSingleton<IHostLifetime, PackageApplicationLifetime>();
         applicationBuilder.Services.Configure<ResourceNotificationServiceOptions>(
             options => options.DefaultWaitBehavior = WaitBehavior.StopOnResourceUnavailable);
         applicationBuilder.Eventing.Subscribe<BeforeResourceStartedEvent>((resourceEvent, _) =>

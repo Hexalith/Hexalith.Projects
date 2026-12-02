@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 using Hexalith.EventStore.ServiceDefaults.Authentication;
 using Hexalith.Projects.PackageFixtures;
 
@@ -18,9 +20,16 @@ else if (args.SequenceEqual(new[] { "--projects-worker" }))
 }
 else
 {
+    using CancellationTokenSource shutdown = new();
+    using PosixSignalRegistration? interrupt = OperatingSystem.IsLinux()
+        ? PosixSignalRegistration.Create(PosixSignal.SIGINT, RequestShutdown)
+        : null;
+    using PosixSignalRegistration? terminate = OperatingSystem.IsLinux()
+        ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, RequestShutdown)
+        : null;
     try
     {
-        await PackageFixtureRun.RunAsync(args).ConfigureAwait(false);
+        await PackageFixtureRun.RunAsync(args, shutdown.Token).ConfigureAwait(false);
     }
     catch (Exception failure)
     {
@@ -28,6 +37,12 @@ else
         foreach (string stage in FixtureDiagnostics.FailureStages(failure))
             Console.Error.WriteLine("[package-fixtures] failure-stage=" + stage);
         return 1;
+    }
+
+    void RequestShutdown(PosixSignalContext context)
+    {
+        context.Cancel = true;
+        shutdown.Cancel();
     }
 }
 
