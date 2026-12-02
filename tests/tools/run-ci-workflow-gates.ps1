@@ -450,7 +450,7 @@ Require-Match $verifySourceStepText 'No successful push CI run exists for the ex
 Require-Match $verifySourceStepText 'The dispatched source is no longer the live main tip' 'The named exact-source preflight must prove the dispatch selected the live main tip.'
 Require-Match $releaseJob '^\s{4}needs:\s*verify-source\s*$' 'The release job must depend on the exact-source preflight.'
 Require-Match $releaseJob '^\s{4}runs-on:\s*ubuntu-latest\s*$' 'The release job must run as a caller-owned job.'
-Require-Match $releaseJob '^\s{4}environment:\s*production\s*$' 'Release must enter the protected production environment.'
+Require-Match $releaseJob '^\s{4}environment:\s*hexalith-release\s*$' 'Release must enter the protected hexalith-release environment.'
 Require-Match $releaseJob '^\s{4}timeout-minutes:\s*120\s*$' 'The protected release job must allow the fresh isolated G-6 run.'
 Require-Match $release '^\s*cancel-in-progress:\s*false\s*$' 'An in-flight release must never be cancelled by a newer dispatch.'
 
@@ -600,7 +600,7 @@ $expectedPolicyRows = @(
     '| Repository owner | `Hexalith` |',
     '| Repository | `Hexalith.Projects` |',
     '| Workflow file | `release.yml` (file name only) |',
-    '| Environment | `production` |'
+    '| Environment | `hexalith-release` |'
 )
 foreach ($policyRow in $expectedPolicyRows) {
     if ([regex]::Matches($runbookPolicyText, ('(?m)^' + [regex]::Escape($policyRow) + '\r?$')).Count -ne 1) {

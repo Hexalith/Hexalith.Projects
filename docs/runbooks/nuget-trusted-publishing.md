@@ -73,7 +73,7 @@ Publishing**, and add a GitHub Actions policy with these exact identity values:
 | Repository owner | `Hexalith` |
 | Repository | `Hexalith.Projects` |
 | Workflow file | `release.yml` (file name only) |
-| Environment | `production` |
+| Environment | `hexalith-release` |
 
 Grant publication of new versions only for these six exact package ID
 patterns. Add an exact scope entry for each ID; do not use `*`,

@@ -26,18 +26,20 @@ module.exports = {
     [
       '@semantic-release/exec',
       {
-        verifyReleaseCmd: checkReleaseAvailability,
+        verifyReleaseCmd: `${checkReleaseAvailability} && python3 scripts/publish-containers.py verify \${nextRelease.version}`,
         prepareCmd: [
           'dotnet restore Hexalith.Projects.CI.slnx',
-          'rm -rf ./nupkgs',
+          'rm -rf ./nupkgs ./containers',
           'mkdir -p ./nupkgs',
           ...packCommands,
           'pwsh ./tests/tools/run-package-dependency-gate.ps1 -Version \${nextRelease.version} -PackageDirectory ./nupkgs -SkipPack',
+          'python3 scripts/publish-containers.py prepare \${nextRelease.version}',
         ].join(' && '),
         publishCmd: [
           'test "$(find ./nupkgs -maxdepth 1 -name \'*.nupkg\' ! -name \'*.symbols.*\' | wc -l)" -eq 6',
           checkReleaseAvailability,
           ...publishCommands,
+          'python3 scripts/publish-containers.py publish \${nextRelease.version}',
         ].join(' && '),
       },
     ],

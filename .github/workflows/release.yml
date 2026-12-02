@@ -85,7 +85,7 @@ jobs:
     needs: verify-source
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    environment: production
+    environment: hexalith-release
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       G6_OUTPUT: .g6-current-evidence/release-${{ github.run_id }}-${{ github.run_attempt }}
@@ -272,6 +272,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+          HEXALITH_REGISTRY_USERNAME: ${{ secrets.HEXALITH_REGISTRY_USERNAME }}
+          HEXALITH_REGISTRY_PASSWORD: ${{ secrets.HEXALITH_REGISTRY_PASSWORD }}
         run: npm exec --no -- semantic-release
 
   qualify-contracts-prerequisite:
