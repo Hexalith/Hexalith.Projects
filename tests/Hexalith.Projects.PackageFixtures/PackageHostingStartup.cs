@@ -1,5 +1,8 @@
 using Hexalith.Projects.PackageFixtures;
 
+using System.Reflection;
+using System.Runtime.Loader;
+
 using Microsoft.AspNetCore.Hosting;
 
 [assembly: HostingStartup(typeof(PackageHostingStartup))]
@@ -7,7 +10,6 @@ using Microsoft.AspNetCore.Hosting;
 namespace Hexalith.Projects.PackageFixtures;
 
 using Hexalith.EventStore.DomainService;
-using Hexalith.Folders.Authorization;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using Hexalith.EventStore.ServiceDefaults.Authentication;
@@ -62,7 +64,7 @@ public sealed class PackageHostingStartup : IHostingStartup
                     || string.IsNullOrWhiteSpace(context.Configuration["Authentication:BoundStreamRead:PrivateKey"]))
                     throw new InvalidOperationException("Package Folder source reads require the actual owner identity and proof key.");
                 services.AddEventStoreGatewayAuthoritativeEventStreamReader("folders");
-                services.Replace(ServiceDescriptor.Singleton<IOrganizationStreamSequenceReader, GatewayOrganizationStreamSequenceReader>());
+                EnrollFolderOwnerMetadataReader(services, Assembly.GetEntryAssembly());
             }
             else if (role != "projects") throw new InvalidOperationException("Unknown private package adapter role.");
             // DCP's finite stop window must exceed the selected host's graceful drain.
@@ -71,5 +73,29 @@ public sealed class PackageHostingStartup : IHostingStartup
                 services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(5));
             PackageProcessReceipt.Write(directory, role);
         });
+    }
+
+    /// <summary>Enrolls the real Folder reader before the owner applies its default registration.</summary>
+    /// <param name="services">The private owner host registrations.</param>
+    /// <param name="entryAssembly">The running, prebuilt Folder host entry assembly.</param>
+    internal static void EnrollFolderOwnerMetadataReader(IServiceCollection services, Assembly? entryAssembly)
+    {
+        const string prefix = "Hexalith.Folders.Authorization.";
+        if (entryAssembly?.GetName().Name != "Hexalith.Folders.Server"
+            || Path.GetDirectoryName(entryAssembly.Location) is not { Length: > 0 } directory
+            || AssemblyLoadContext.GetLoadContext(entryAssembly) is not { } loadContext
+            || entryAssembly.GetReferencedAssemblies().SingleOrDefault(name => name.Name == "Hexalith.Folders") is not { } reference)
+            throw new InvalidOperationException("The private Folder fixture requires the actual owner executable.");
+
+        string ownerPath = Path.Combine(directory, "Hexalith.Folders.dll");
+        Assembly owner = loadContext.LoadFromAssemblyPath(ownerPath);
+        if (owner.Location != ownerPath || owner.GetName().FullName != reference.FullName
+            || owner.GetType(prefix + "IOrganizationStreamSequenceReader") is not { IsPublic: true, IsInterface: true } contract
+            || owner.GetType(prefix + "GatewayOrganizationStreamSequenceReader") is not { IsPublic: true } gateway
+            || !contract.IsAssignableFrom(gateway)
+            || services.Any(descriptor => descriptor.ServiceType == contract))
+            throw new InvalidOperationException("The private Folder fixture requires the actual owner's organization metadata reader.");
+
+        services.AddSingleton(contract, gateway);
     }
 }

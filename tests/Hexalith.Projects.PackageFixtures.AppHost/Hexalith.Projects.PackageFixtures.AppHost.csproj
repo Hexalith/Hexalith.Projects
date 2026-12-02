@@ -21,6 +21,11 @@
     <ProjectReference Include="$(HexalithFoldersRoot)/src/Hexalith.Folders.Server/Hexalith.Folders.Server.csproj" />
     <ProjectReference Include="$(HexalithFoldersRoot)/src/Hexalith.Folders.Workers/Hexalith.Folders.Workers.csproj" />
   </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release' and '$(UseHexalithProjectReferences)' != 'true'">
+    <!-- These approved external executable graphs also contain projects outside this solution. -->
+    <ProjectReference Update="$(HexalithEventStoreRoot)/src/Hexalith.EventStore/Hexalith.EventStore.csproj;$(HexalithTenantsRoot)/src/Hexalith.Tenants/Hexalith.Tenants.csproj;$(HexalithFoldersRoot)/src/Hexalith.Folders.Server/Hexalith.Folders.Server.csproj;$(HexalithFoldersRoot)/src/Hexalith.Folders.Workers/Hexalith.Folders.Workers.csproj"
+                      AdditionalProperties="ShouldUnsetParentConfigurationAndPlatform=false" />
+  </ItemGroup>
   <ItemGroup>
     <!-- SkipAddAspireDefaultReferences avoids the SDK's implicit versioned reference, which CPM rejects. -->
     <PackageReference Include="Aspire.Hosting.AppHost" />

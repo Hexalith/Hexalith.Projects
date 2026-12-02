@@ -23,6 +23,24 @@ from _nuget import (
 
 
 EXTENSION_PROBE = ROOT / "tests/tools/ProjectsExtensionPackageProbe.cs"
+PROJECTS_CONTRACTS_ID = "Hexalith.Projects.Contracts"
+EVENTSTORE_CONTRACTS_ID = "Hexalith.EventStore.Contracts"
+EVENTSTORE_SERVER_ID = "Hexalith.EventStore.Server"
+
+
+def projects_contracts() -> ManifestPackage:
+    """Return the manifest entry that owns the extension's dependency closure."""
+
+    return next(package for package in load_manifest().packages if package.package_id == PROJECTS_CONTRACTS_ID)
+
+
+def eventstore_sdk_version(contracts: ManifestPackage) -> str:
+    """The executable probe must use the same EventStore cohort as Projects.Contracts."""
+
+    version = contracts.dependencies.get(EVENTSTORE_CONTRACTS_ID, "")
+    if not VERSION_PATTERN.fullmatch(version):
+        raise ValueError(f"{PROJECTS_CONTRACTS_ID} must declare an exact {EVENTSTORE_CONTRACTS_ID} version")
+    return version
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -49,7 +67,8 @@ def render_consumer_project(package: ManifestPackage, version: str, *, eventstor
         {"Include": package.package_id, "Version": f"[{version}]"},
     )
     if eventstore_host:
-        ET.SubElement(dependencies, "PackageReference", {"Include": "Hexalith.EventStore.Server", "Version": "[5.8.0]"})
+        sdk_version = eventstore_sdk_version(projects_contracts())
+        ET.SubElement(dependencies, "PackageReference", {"Include": EVENTSTORE_SERVER_ID, "Version": f"[{sdk_version}]"})
     ET.indent(project)
     return ET.tostring(project, encoding="unicode") + "\n"
 
@@ -76,10 +95,11 @@ def render_nuget_config(package_directory: Path) -> str:
 
 
 def assert_package_only_assets(
-    assets_path: Path, package_id: str, version: str, *, extension_only: bool = False,
+    assets_path: Path, package: ManifestPackage, version: str, *, eventstore_host: bool = False,
 ) -> None:
-    """Reject project fallbacks and unexpected Projects package versions."""
+    """Reject project fallbacks and versions outside the candidate manifest."""
 
+    package_id = package.package_id
     with assets_path.open("r", encoding="utf-8") as handle:
         assets = json.load(handle)
     libraries = assets.get("libraries")
@@ -103,14 +123,36 @@ def assert_package_only_assets(
     if unexpected:
         raise ValueError(f"Consumer {package_id} restored mismatched Projects candidates: {unexpected}")
 
-    if extension_only:
-        contracts = next(package for package in load_manifest().packages if package.package_id == "Hexalith.Projects.Contracts")
-        allowed_ids = {name.casefold() for name in (package_id, contracts.package_id, *contracts.dependencies)}
-        actual_ids = {name.rsplit("/", 1)[0].casefold() for name in libraries}
+    expected = {
+        dependency: version if declared == "{version}" else declared
+        for dependency, declared in package.dependencies.items()
+    }
+    if package_id == EXTENSION_PACKAGE_ID:
+        contracts = projects_contracts()
+        if eventstore_host:
+            expected[EVENTSTORE_SERVER_ID] = eventstore_sdk_version(contracts)
+            expected[EVENTSTORE_CONTRACTS_ID] = eventstore_sdk_version(contracts)
+        else:
+            expected.update(contracts.dependencies)
+
+    restored: dict[str, set[str]] = {}
+    for name in libraries:
+        identity, resolved_version = name.rsplit("/", 1)
+        restored.setdefault(identity.casefold(), set()).add(resolved_version)
+    if package_id == EXTENSION_PACKAGE_ID and not eventstore_host:
+        allowed_ids = {name.casefold() for name in (package_id, *expected)}
+        actual_ids = restored.keys()
         if actual_ids != allowed_ids:
             raise ValueError(
                 "Extension-only dependency closure differs from its contract packages: "
                 f"missing={sorted(allowed_ids - actual_ids)}, unexpected={sorted(actual_ids - allowed_ids)}"
+            )
+    for dependency, expected_version in expected.items():
+        actual_versions = restored.get(dependency.casefold(), set())
+        if actual_versions != {expected_version}:
+            raise ValueError(
+                f"Consumer {package_id} restored {dependency} versions {sorted(actual_versions)}; "
+                f"the manifest requires {expected_version}"
             )
 
 
@@ -141,8 +183,7 @@ def run_consumer(
         check=True,
     )
     assert_package_only_assets(
-        consumer / "obj" / "project.assets.json", package.package_id, version,
-        extension_only=package.package_id == EXTENSION_PACKAGE_ID and not eventstore_host,
+        consumer / "obj" / "project.assets.json", package, version, eventstore_host=eventstore_host,
     )
     subprocess.run(
         [

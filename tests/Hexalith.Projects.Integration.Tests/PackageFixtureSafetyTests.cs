@@ -4,6 +4,8 @@ namespace Hexalith.Projects.Integration.Tests;
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Reflection;
+using System.Runtime.Loader;
 
 using global::Aspire.Hosting;
 using global::Aspire.Hosting.ApplicationModel;
@@ -17,6 +19,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using Shouldly;
 
@@ -319,6 +322,63 @@ public sealed class PackageFixtureSafetyTests
         metadata.SuppressBuild.ShouldBeTrue();
         Should.Throw<InvalidOperationException>(() => metadata.ResolveReleaseAssembly()).Message.ShouldContain("Release output");
     }
+
+#if !DEBUG
+    /// <summary>The shared Release build must produce the exact launch targets, including external owner executables.</summary>
+    [Fact]
+    public void ReleaseBuildProvidesEveryPackageFixtureLaunchAssembly()
+    {
+        foreach (string project in new[]
+        {
+            "Hexalith.EventStore", "Hexalith.Tenants", "Hexalith.Folders.Server", "Hexalith.Folders.Workers",
+            "Hexalith.Projects.Server", "Hexalith.Projects.UI", "Hexalith.Projects.E2E.Fixtures", "Hexalith.Projects.PackageFixtures",
+        })
+        {
+            FixtureProjectMetadata(project).ResolveReleaseAssembly().ShouldEndWith(project + ".dll");
+        }
+    }
+
+    /// <summary>The Folder startup adapter enrolls the actual owner's assembly without loading a second published identity.</summary>
+    [Fact]
+    public void FolderMetadataAdapterUsesTheHostContractIdentity()
+    {
+        const string prefix = "Hexalith.Folders.Authorization.";
+        string hostPath = FixtureProjectMetadata("Hexalith.Folders.Server").ResolveReleaseAssembly();
+        string output = Path.GetDirectoryName(hostPath)!;
+        AssemblyLoadContext context = new("Fixture Folder owner", isCollectible: true);
+        try
+        {
+            Assembly host = context.LoadFromAssemblyPath(hostPath);
+            IServiceCollection services = new ServiceCollection();
+            Should.Throw<InvalidOperationException>(() => PackageHostingStartup.EnrollFolderOwnerMetadataReader(services, typeof(PackageFixtureSafetyTests).Assembly));
+            PackageHostingStartup.EnrollFolderOwnerMetadataReader(services, host);
+            Assembly owner = context.Assemblies.Single(assembly => assembly.GetName().Name == "Hexalith.Folders");
+            owner.Location.ShouldBe(Path.Combine(output, "Hexalith.Folders.dll"));
+            Type contract = owner.GetType(prefix + "IOrganizationStreamSequenceReader", throwOnError: true)!;
+            Type dapr = owner.GetType(prefix + "DaprOrganizationStreamSequenceReader", throwOnError: true)!;
+            Type gateway = owner.GetType(prefix + "GatewayOrganizationStreamSequenceReader", throwOnError: true)!;
+            services.TryAddSingleton(contract, dapr);
+            services.Single().ServiceType.ShouldBe(contract);
+            services.Single().ImplementationType.ShouldBe(gateway);
+            Should.Throw<InvalidOperationException>(() => PackageHostingStartup.EnrollFolderOwnerMetadataReader(services, host));
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    private static PackageHost.PrebuiltMetadata FixtureProjectMetadata(string project)
+    {
+        const string prefix = "PackageFixtureTarget:";
+        string path = typeof(PackageHost.PrebuiltMetadata).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Select(metadata => metadata.Key)
+            .Where(key => key.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(key => key[prefix.Length..])
+            .Single(candidate => Path.GetFileNameWithoutExtension(candidate) == project);
+        return PackageHost.PrebuiltMetadata.ForProject(path);
+    }
+#endif
 
     /// <summary>The fixture launches only its selected Release assembly and preserves application arguments.</summary>
     [Theory]

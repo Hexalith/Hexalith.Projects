@@ -27,7 +27,11 @@ var projects = Add<Projects.Hexalith_Projects_Server>("projects")
     .WithEnvironment("Projects__TenantAccess__DiagnosticStalenessBudget", tenantAccessBudget);
 var workers = Add<Projects.Hexalith_Projects_PackageFixtures>("projects-workers")
     .WithArgs("--projects-worker").WithEnvironment("Projects__PackageFixtures__Enabled", "true");
-var ui = Add<Projects.Hexalith_Projects_UI>("projects-ui", "/_framework/blazor.web.js");
+// The private fixture launches a Release build output, not a publish directory.
+// Development loads its static web asset manifest, including the Fluent UI
+// initializer that starts the interactive Blazor circuit.
+var ui = Add<Projects.Hexalith_Projects_UI>("projects-ui", "/_framework/blazor.web.js")
+    .WithEnvironment("ASPNETCORE_ENVIRONMENT", Environments.Development);
 ConfigureProjectsEventStoreDomainRegistrations(gateway);
 bool actualOwners = builder.Configuration["Projects:PackageFixtures:Mode"] == "actual-owner";
 if (!actualOwners)
@@ -51,7 +55,8 @@ else
 {
     PackageActualOwnerComposition.AddResources(builder, gateway, tenants, projects, workers, resources);
     var secret = builder.AddParameter("package-ui-secret", () => builder.Configuration["Projects:PackageFixtures:Browser:ClientSecret"]!, secret: true);
-    _ = ui.WithEnvironment("Authentication__OpenIdConnect__Authority", builder.Configuration["Projects:PackageFixtures:UserIssuer"]!)
+    _ = ui.WithEnvironment("Projects__OperatorReadPreview__Enabled", "true")
+        .WithEnvironment("Authentication__OpenIdConnect__Authority", builder.Configuration["Projects:PackageFixtures:UserIssuer"]!)
         .WithEnvironment("Authentication__OpenIdConnect__ClientId", "hexalith-projects-ui")
         .WithEnvironment("Authentication__OpenIdConnect__ClientSecret", secret)
         .WithEnvironment("SSL_CERT_FILE", builder.Configuration["Projects:PackageFixtures:TrustBundle"]!);

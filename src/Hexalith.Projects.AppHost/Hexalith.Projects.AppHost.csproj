@@ -26,6 +26,11 @@
     <ProjectReference Include="$(HexalithFoldersRoot)\src\Hexalith.Folders.Server\Hexalith.Folders.Server.csproj" Condition="'$(UseHexalithProjectReferences)' == 'true'" />
     <ProjectReference Include="$(HexalithFoldersRoot)\src\Hexalith.Folders.Workers\Hexalith.Folders.Workers.csproj" Condition="'$(UseHexalithProjectReferences)' == 'true'" />
   </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release' and '$(UseHexalithProjectReferences)' != 'true'">
+    <!-- Pass the Release inheritance rule through the external executable dependency graphs. -->
+    <ProjectReference Update="$(HexalithEventStoreRoot)\src\Hexalith.EventStore\Hexalith.EventStore.csproj;$(HexalithTenantsRoot)\src\Hexalith.Tenants\Hexalith.Tenants.csproj"
+                      AdditionalProperties="ShouldUnsetParentConfigurationAndPlatform=false" />
+  </ItemGroup>
   <ItemGroup Condition="'$(UseHexalithProjectReferences)' == 'true'">
     <ProjectReference Include="$(HexalithFoldersRoot)\src\Hexalith.Folders.EventStore\Hexalith.Folders.EventStore.csproj" IsAspireProjectResource="false" />
     <ProjectReference Include="$(HexalithBuildsRoot)\src\libraries\Hexalith.Builds.Tooling\Hexalith.Builds.Tooling.csproj" IsAspireProjectResource="false" />

@@ -16,6 +16,7 @@ import unittest
 import urllib.error
 import xml.etree.ElementTree as ET
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 from unittest import mock
@@ -668,6 +669,7 @@ class ReleasePackageToolTests(unittest.TestCase):
 
     def test_consumer_assets_reject_project_fallback_and_mixed_candidate_versions(self) -> None:
         module = load_consumer_module()
+        package = next(package for package in load_manifest().packages if package.package_id == "Hexalith.Projects")
         assets_path = self.directory / "project.assets.json"
         assets_path.write_text(
             json.dumps(
@@ -681,7 +683,7 @@ class ReleasePackageToolTests(unittest.TestCase):
             encoding="utf-8",
         )
         with self.assertRaisesRegex(ValueError, "restored project inputs"):
-            module.assert_package_only_assets(assets_path, "Hexalith.Projects", VERSION)
+            module.assert_package_only_assets(assets_path, package, VERSION)
 
         assets_path.write_text(
             json.dumps(
@@ -695,22 +697,71 @@ class ReleasePackageToolTests(unittest.TestCase):
             encoding="utf-8",
         )
         with self.assertRaisesRegex(ValueError, "mismatched Projects candidates"):
-            module.assert_package_only_assets(assets_path, "Hexalith.Projects", VERSION)
+            module.assert_package_only_assets(assets_path, package, VERSION)
 
     def test_extension_only_closure_rejects_transitive_provider(self) -> None:
         module = load_consumer_module()
         path = self.directory / "extension-assets.json"
         contracts = next(package for package in load_manifest().packages if package.package_id == "Hexalith.Projects.Contracts")
+        extension = next(package for package in load_manifest().packages if package.package_id == EXTENSION_PACKAGE_ID)
         libraries = {
-            f"{identifier}/{VERSION}": {"type": "package"}
-            for identifier in (EXTENSION_PACKAGE_ID, contracts.package_id, *contracts.dependencies)
+            f"{identifier}/{resolved}": {"type": "package"}
+            for identifier, resolved in {
+                EXTENSION_PACKAGE_ID: VERSION, contracts.package_id: VERSION, **contracts.dependencies,
+            }.items()
         }
         path.write_text(json.dumps({"libraries": libraries}), encoding="utf-8")
-        module.assert_package_only_assets(path, EXTENSION_PACKAGE_ID, VERSION, extension_only=True)
+        module.assert_package_only_assets(path, extension, VERSION)
+        package_id = "Hexalith.McpCli.Abstractions"
+        resolved = contracts.dependencies[package_id]
+        wrong_version = {**libraries, f"{package_id}/1.0.0": libraries[f"{package_id}/{resolved}"]}
+        del wrong_version[f"{package_id}/{resolved}"]
+        path.write_text(json.dumps({"libraries": wrong_version}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Hexalith.McpCli.Abstractions versions .*the manifest requires"):
+            module.assert_package_only_assets(path, extension, VERSION)
         libraries["Dapr.Client/1.19.1"] = {"type": "package"}
         path.write_text(json.dumps({"libraries": libraries}), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "unexpected=.*dapr.client"):
-            module.assert_package_only_assets(path, EXTENSION_PACKAGE_ID, VERSION, extension_only=True)
+            module.assert_package_only_assets(path, extension, VERSION)
+
+    def test_package_mode_eventstore_gitlink_matches_released_cohort(self) -> None:
+        module = load_consumer_module()
+        self.assertEqual(module.eventstore_sdk_version(module.projects_contracts()), "5.8.0")
+        gitlink = "references/Hexalith.EventStore.PackageMode"
+        entry = subprocess.check_output(
+            ["git", "-C", str(REPOSITORY_ROOT), "ls-files", "--stage", "--", gitlink],
+            text=True,
+        ).strip()
+        self.assertEqual(entry, f"160000 b100b81c756c257dd3b58fe21a465890323d1680 0\t{gitlink}")
+
+    def test_eventstore_host_uses_manifest_cohort_and_checks_both_restored_versions(self) -> None:
+        module = load_consumer_module()
+        package = next(package for package in load_manifest().packages if package.package_id == EXTENSION_PACKAGE_ID)
+        contracts = module.projects_contracts()
+        sdk_version = "5.9.9"
+        contracts = replace(contracts, dependencies={**contracts.dependencies, module.EVENTSTORE_CONTRACTS_ID: sdk_version})
+        path = self.directory / "eventstore-host-assets.json"
+        with mock.patch.object(module, "projects_contracts", return_value=contracts):
+            project = ET.fromstring(module.render_consumer_project(package, VERSION, eventstore_host=True))
+            server = project.find(f".//PackageReference[@Include='{module.EVENTSTORE_SERVER_ID}']")
+            self.assertEqual(server.get("Version"), f"[{sdk_version}]")
+            for sdk_package in (module.EVENTSTORE_CONTRACTS_ID, module.EVENTSTORE_SERVER_ID):
+                with self.subTest(sdk_package=sdk_package):
+                    libraries = {
+                        f"{identifier}/{resolved}": {"type": "package"}
+                        for identifier, resolved in {
+                            EXTENSION_PACKAGE_ID: VERSION,
+                            contracts.package_id: VERSION,
+                            module.EVENTSTORE_CONTRACTS_ID: sdk_version,
+                            module.EVENTSTORE_SERVER_ID: sdk_version,
+                        }.items()
+                    }
+                    path.write_text(json.dumps({"libraries": libraries}), encoding="utf-8")
+                    module.assert_package_only_assets(path, package, VERSION, eventstore_host=True)
+                    libraries[f"{sdk_package}/1.0.0"] = libraries.pop(f"{sdk_package}/{sdk_version}")
+                    path.write_text(json.dumps({"libraries": libraries}), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"{sdk_package} versions .*the manifest requires"):
+                        module.assert_package_only_assets(path, package, VERSION, eventstore_host=True)
 
     def test_packed_extension_consumer_builds_and_executes_eventstore_host(self) -> None:
         module = load_consumer_module()
@@ -718,8 +769,9 @@ class ReleasePackageToolTests(unittest.TestCase):
         with mock.patch.object(module, "assert_package_only_assets") as assets, mock.patch.object(module.subprocess, "run") as run:
             module.run_consumer(package, VERSION, self.directory, self.directory, eventstore_host=True)
         host = self.directory / "eventstore-extension-host"
-        self.assertIn('Include="Hexalith.EventStore.Server" Version="[5.8.0]"', (host / "Consumer.csproj").read_text())
-        assets.assert_called_once_with(host / "obj/project.assets.json", EXTENSION_PACKAGE_ID, VERSION, extension_only=False)
+        sdk_version = module.eventstore_sdk_version(module.projects_contracts())
+        self.assertIn(f'Include="Hexalith.EventStore.Server" Version="[{sdk_version}]"', (host / "Consumer.csproj").read_text())
+        assets.assert_called_once_with(host / "obj/project.assets.json", package, VERSION, eventstore_host=True)
         self.assertEqual(3, run.call_count)
         manifest = f".packages/{EXTENSION_PACKAGE_ID.lower()}/{VERSION}/{PACKAGED_MODULE_MANIFEST}"
         run.assert_called_with(

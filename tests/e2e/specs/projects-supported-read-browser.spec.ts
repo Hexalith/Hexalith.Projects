@@ -229,8 +229,21 @@ if (process.env.E2E_SUPPORTED_READ_APPHOST === '1') {
       await expect(candidates).toHaveCount(2);
       await expect(candidates.nth(0)).toContainText('Project ID: project-a; Rank: 1; Score: 45; Safe reasons: ProjectFolderMatched');
       await expect(candidates.nth(1)).toContainText('Project ID: project-b; Rank: 2; Score: 45; Safe reasons: ProjectFolderMatched');
-      await expect(page.getByTestId('project-resolution-trace-workbench')).toContainText('grant no association, context or Conversation-start authority');
-      await expect(page.getByTestId('project-resolution-trace-workbench').getByRole('button', { name: /select|associate/i })).toHaveCount(0);
+      const workbench = page.getByTestId('project-resolution-trace-workbench');
+      await expect(workbench).toContainText('grant no association, context or Conversation-start authority');
+      const candidatePanel = workbench.locator('fluent-accordion-item').filter({ has: page.getByTestId('project-resolution-trace-candidate') });
+      const disclosure = candidatePanel.getByRole('button', { name: 'Unselected candidates', exact: true });
+      await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+      const beforeDisclosure = (await observe()).domain;
+      await disclosure.click();
+      if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+      await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+      await expect(candidates.first()).toBeVisible();
+      expect((await observe()).domain).toEqual(beforeDisclosure);
+      // The confirmed disclosure is the only exception to the action-name check.
+      await expect(workbench.getByRole('button', { name: /^(?!Unselected candidates$).*(?:select|associate)/i })).toHaveCount(0);
+      await expect(candidatePanel.getByRole('button')).toHaveCount(1);
+      await expect(candidatePanel.getByRole('link').or(candidatePanel.getByRole('checkbox')).or(candidatePanel.getByRole('radio'))).toHaveCount(0);
       await retainSafeReceipt('supported-read-folder-suggestions.json', {
         single: [{ projectId: 'project-a', rank: 1, score: 45, reasons: ['ProjectFolderMatched'] }],
         multiple: [{ projectId: 'project-a', rank: 1, score: 45, reasons: ['ProjectFolderMatched'] },

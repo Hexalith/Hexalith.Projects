@@ -15,6 +15,9 @@
     <!-- Directory.Build.props is imported before the SDK defaults an unset Configuration to Debug. -->
     <UseHexalithProjectReferences Condition="'$(UseHexalithProjectReferences)' == '' and ('$(Configuration)' == '' or '$(Configuration)' == 'Debug')">true</UseHexalithProjectReferences>
     <UseHexalithProjectReferences Condition="'$(UseHexalithProjectReferences)' == ''">false</UseHexalithProjectReferences>
+    <!-- Preserve Release for approved executable project edges outside the CI solution.
+         MSBuild otherwise strips the solution configuration from those edges. -->
+    <ShouldUnsetParentConfigurationAndPlatform Condition="'$(Configuration)' == 'Release' and '$(UseHexalithProjectReferences)' != 'true'">false</ShouldUnsetParentConfigurationAndPlatform>
   </PropertyGroup>
 
   <PropertyGroup>
