@@ -165,6 +165,10 @@ else
             }
         }
     }
+    else if (builder.ExecutionContext.IsPublishMode)
+    {
+        PublishedProjectsConversationStartStore.Add(builder, projects, redisHost);
+    }
 }
 
 SupportedProjectBrowserFixtureProfile.Add(builder, projectsUi);

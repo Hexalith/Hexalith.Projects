@@ -1926,6 +1926,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Declare the projects-conversation-start-setup state component for the published Projects composition.
   evidence: Projects always registers ConversationStartSetupProjectionHandler, which writes to that fixed store, but only the ordinary run-mode catalog, the supported-read profile and the package fixture declare the component. The pre-DW-63 baseline declared it only in the supported-read profile, so the publish gap predates DW-63. module/README.md lists it as a runtime prerequisite.
+  status: done 2026-12-03
+  resolution: Standard publish mode now binds the Redis setup store only to Projects and publishes a scoped Dapr component file beside the Aspire manifest. The manifest references that file, which carries the configured Redis host and the required key prefix. See [DW-63 published Conversation-start store](spec-dw-63-declare-published-conversation-start-store.md).
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Cover the advisory original-admin-flag refusal in the package-mode CI lane.
