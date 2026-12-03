@@ -1423,6 +1423,32 @@ public sealed partial class CreateProjectEndpointTests
         }
     }
 
+    [Theory]
+    [InlineData("referencePolicy")]
+    [InlineData("ReferencePolicy")]
+    public async Task PatchProjectSetup_RejectsEvenExplicitNullTaskPolicy(string field)
+    {
+        FakeProjectCommandSubmitter submitter = new(ProjectCommandSubmissionResult.Accepted("corr-a", false));
+        WebApplication app = await StartAppAsync(submitter, tenantId: "tenant-a", principalId: "principal-a").ConfigureAwait(true);
+        try
+        {
+            app.Services.GetRequiredService<InMemoryProjectDetailReadModel>().Project("tenant-a", CreatedEvent("tenant-a"));
+            using HttpClient client = new() { BaseAddress = new Uri(app.Urls.First()) };
+            using HttpRequestMessage request = ValidUpdateSetupRequest();
+            string original = await request.Content!.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+            request.Content.Dispose();
+            request.Content = new StringContent(original.Replace("\"goals\":", "\"" + field + "\":null,\"goals\":",
+                StringComparison.Ordinal), System.Text.Encoding.UTF8, "application/json");
+            using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken).ConfigureAwait(true);
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            submitter.Updated.ShouldBeEmpty();
+        }
+        finally
+        {
+            await StopAsync(app).ConfigureAwait(true);
+        }
+    }
+
     [Fact]
     public async Task PostProject_MissingTenantContext_MapsToSafeDenial404()
     {
@@ -1816,6 +1842,46 @@ public sealed partial class CreateProjectEndpointTests
             document.RootElement.GetProperty("lifecycleState").GetString().ShouldBe("archived");
             document.RootElement.GetProperty("contextActivation").GetProperty("enabled").GetBoolean().ShouldBeFalse();
             document.RootElement.GetProperty("contextActivation").GetProperty("blockedReasonCode").GetString().ShouldBe("archived");
+        }
+        finally
+        {
+            await StopAsync(app).ConfigureAwait(true);
+        }
+    }
+
+    [Fact]
+    public async Task GetProject_RetainedOpenOmitsTypedSetupPolicy()
+    {
+        const string configuredId = "private-open-policy-id";
+        FakeProjectCommandSubmitter submitter = new(ProjectCommandSubmissionResult.Accepted("corr-a", false));
+        WebApplication app = await StartAppAsync(submitter, tenantId: "tenant-a", principalId: "principal-a").ConfigureAwait(true);
+        try
+        {
+            var detail = app.Services.GetRequiredService<InMemoryProjectDetailReadModel>();
+            detail.Project("tenant-a", CreatedEvent("tenant-a"));
+            ProjectSetupUpdated previous = SetupUpdatedEvent("tenant-a");
+            detail.Project("tenant-a", previous with
+            {
+                Setup = previous.Setup with
+                {
+                    ReferencePolicy = [new(ProjectContextSourceKind.Conversation, configuredId, ProjectSetupReferenceDisposition.Exclude)],
+                },
+                TaskStepKey = previous.TaskId + "/step/1",
+                IdempotencyKey = previous.TaskId + "/step/1",
+                IdempotencyFingerprint = "sha256:" + new string('a', 64),
+                ExpectedProjectVersion = 1,
+                CredentialKind = ProjectSetupCredentialKind.Interactive,
+            });
+            detail.Project("tenant-a", ArchivedEvent("tenant-a"));
+
+            using HttpClient client = new() { BaseAddress = new Uri(app.Urls.First()) };
+            using HttpResponseMessage open = await client.GetAsync($"/api/v1/projects/{ProjectIdValue}?inspectDescriptiveMetadata=true",
+                TestContext.Current.CancellationToken).ConfigureAwait(true);
+            open.StatusCode.ShouldBe(HttpStatusCode.OK);
+            string body = await open.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+            body.ShouldContain("keep continuity current");
+            body.ShouldNotContain("referencePolicy");
+            body.ShouldNotContain(configuredId);
         }
         finally
         {

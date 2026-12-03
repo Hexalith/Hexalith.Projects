@@ -91,6 +91,37 @@ public sealed partial class GetConversationStartSetupTests
         }
     }
 
+    [Theory]
+    [InlineData("folder-1", HttpStatusCode.OK)]
+    [InlineData("missing-required-folder", HttpStatusCode.ServiceUnavailable)]
+    public async Task RetainedStartUsesLinkedFolderEvidenceWithoutChangingItsWire(string folderId, HttpStatusCode expected)
+    {
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            ReferencePolicy = [new(ProjectContextSourceKind.ProjectFolder, folderId, ProjectSetupReferenceDisposition.Required)],
+        };
+        WebApplication app = await StartAppAsync("tenant-a", "principal-a", setup).ConfigureAwait(true);
+        try
+        {
+            using HttpClient client = new() { BaseAddress = new Uri(app.Urls.First()) };
+            using HttpResponseMessage response = await client.SendAsync(StartSetupRequest(), TestContext.Current.CancellationToken).ConfigureAwait(true);
+            response.StatusCode.ShouldBe(expected);
+            string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+            body.ShouldNotContain("referencePolicy");
+            body.ShouldNotContain(folderId);
+            body.ShouldNotContain("credentialKind");
+            if (expected == HttpStatusCode.OK)
+            {
+                using JsonDocument document = JsonDocument.Parse(body);
+                document.RootElement.GetProperty("linkedSourcePolicy").GetString().ShouldBe("none");
+            }
+        }
+        finally
+        {
+            await StopAsync(app).ConfigureAwait(true);
+        }
+    }
+
     [Fact]
     public async Task GetConversationStartSetup_NullSetup_ReturnsEmptyBoundedSubset()
     {

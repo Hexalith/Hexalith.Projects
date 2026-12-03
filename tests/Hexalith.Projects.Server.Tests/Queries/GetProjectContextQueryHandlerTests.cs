@@ -21,6 +21,7 @@ using Hexalith.Projects.Contracts.Ui;
 using Hexalith.Projects.Projections.ProjectDetail;
 using Hexalith.Projects.Projections.TenantAccess;
 using Hexalith.Projects.Server;
+using Hexalith.Projects.Server.Conversations;
 using Hexalith.Projects.Server.Projections.ConversationStartSetup;
 using Hexalith.Projects.Server.Queries;
 using Hexalith.Projects.Testing.Leakage;
@@ -82,6 +83,66 @@ public sealed class GetProjectContextQueryHandlerTests
         response.Setup.PreferredSourceKinds.ShouldBe(setup.PreferredSourceKinds);
         response.Setup.ExcludedSourceKinds.ShouldBe(setup.ExcludedSourceKinds);
         response.Setup.ConversationStartDefaults.ShouldBe(setup.ConversationStartDefaults);
+    }
+
+    [Fact]
+    public async Task UsableContextNeverSerializesConfiguredButUnverifiedReferences()
+    {
+        Story72ExactConversationMembership owner = new(TenantId, ProjectId, "actor-1", "bound-conversation");
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            ReferencePolicy =
+            [
+                new(ProjectContextSourceKind.Conversation, "not-authorized-conversation", ProjectSetupReferenceDisposition.Exclude),
+                new(ProjectContextSourceKind.Memory, "not-current-memory", ProjectSetupReferenceDisposition.Exclude),
+            ],
+        };
+        var handler = await CreateHandlerAsync(Detail(hasFolder: true) with
+        {
+            Setup = setup,
+            MemoryReferences = [new("not-current-memory", null, ReferenceState.Stale, null, ObservedAt)],
+        }, membership: owner);
+
+        QueryResult result = await handler.ExecuteAsync(Query(), TestContext.Current.CancellationToken);
+        ProjectContextReadResponse response = Deserialize(result);
+        response.Snapshot.ResponseState.ShouldBe(AdmissionResponseState.Partial);
+        response.Conversations.ShouldBeEmpty();
+        response.Excluded.ShouldBeEmpty();
+        string body = System.Text.Encoding.UTF8.GetString(result.PayloadBytes!);
+        body.ShouldNotContain("not-authorized-conversation");
+        body.ShouldNotContain("not-current-memory");
+        body.ShouldNotContain("referencePolicy");
+        owner.CheckedIds.ShouldBe(["bound-conversation", "not-authorized-conversation", "bound-conversation"]);
+    }
+
+    [Fact]
+    public async Task RequestedMemberRevokedDuringNamedLookupsWithholdsAllContext()
+    {
+        bool namedLookupRan = false;
+        Story72ExactConversationMembership owner = new(TenantId, ProjectId, "actor-1")
+        {
+            IsCurrentOverride = id =>
+            {
+                if (id == "independent-member")
+                {
+                    namedLookupRan = true;
+                    return true;
+                }
+
+                return !namedLookupRan;
+            },
+        };
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            Goals = ["Never disclose revoked context"],
+            ReferencePolicy = [new(ProjectContextSourceKind.Conversation, "independent-member", ProjectSetupReferenceDisposition.Required)],
+        };
+        var handler = await CreateHandlerAsync(Detail(hasFolder: true) with { Setup = setup }, membership: owner);
+        var response = Deserialize(await handler.ExecuteAsync(Query(), TestContext.Current.CancellationToken));
+        response.Snapshot.ResponseState.ShouldBe(AdmissionResponseState.Unavailable);
+        response.Setup.ShouldBeNull();
+        response.Conversations.ShouldBeEmpty();
+        owner.CheckedIds.ShouldBe(["bound-conversation", "independent-member", "bound-conversation"]);
     }
 
     [Theory]
@@ -993,7 +1054,8 @@ public sealed class GetProjectContextQueryHandlerTests
         bool serializeDetail = true,
         IReadOnlyList<string>? callbackAudience = null,
         Action<System.Security.Claims.ClaimsPrincipal>? configurePrincipal = null,
-        string? expectedAudience = "hexalith-eventstore")
+        string? expectedAudience = "hexalith-eventstore",
+        IProjectConversationMembershipDirectory? membership = null)
     {
         IReadModelStore store;
         if (serializeDetail)
@@ -1017,7 +1079,7 @@ public sealed class GetProjectContextQueryHandlerTests
                 await SeedTenantAccessStoreAsync().ConfigureAwait(true),
                 new FixedUtcClock(ObservedAt.AddMinutes(1)),
                 new TenantAccessOptions()),
-            callbackAudience, configurePrincipal: configurePrincipal, expectedAudience: expectedAudience));
+            callbackAudience, configurePrincipal: configurePrincipal, expectedAudience: expectedAudience, membership: membership));
     }
 
     private static string ReadProjectsUiRealmAudience()

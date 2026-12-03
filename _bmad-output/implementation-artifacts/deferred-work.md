@@ -1988,3 +1988,21 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `spec-dw-114-use-platform-workload-enrollment.md`
   summary: Publish the reviewed Platform enrollment change and advance the Projects Platform gitlink when authorized.
   evidence: The current qualification binds the Platform working-tree overlay. A fresh Projects checkout still selects the previously recorded Platform revision until the owner publishes and pins the change.
+
+## Deferred from: Story 7.2 isolated SDK review
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`
+  summary: Qualify the governed Setup task against owner-supported atomic admission, append fencing and current delegated authority.
+  evidence: The isolated batch guards task generation and Project version after rechecks, but task admission and independent Folder/Conversations authority cannot share a cross-owner CAS here. Require published bounded append participants and accepted G-1/G-2 proof before deployment. Review L1-BH-2, L1-BH-3, L1-EC-3, L1-EC-7 and L1-EC-8.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`
+  summary: Reconcile committed Setup when the authorized projection advances beyond the exact expected version.
+  evidence: A later head with matching values cannot prove exact-version confirmation. The isolated path deliberately withholds success. Story 7.15 can qualify authorized historical confirmation or operator recovery. Review BH-8.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`
+  summary: Qualify the governed Setup audit query and task-transition facts in Story 8.1.
+  evidence: The fixture asserts one safe credential-kind mutation fact from the persisted stream. It does not enroll task admission, terminal or denial facts or an authoritative audit-history check binding each mutation to its stream rather than global position. Review BH-10, BH-11 and L1-BH-12.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`
+  summary: Qualify an aggregate safe omission reason for optional configured references without owner proof.
+  evidence: An unverified optional Include must never disclose its configured ID. The governed context lane should prove an aggregate omission can be represented without that disclosure. Review L1-BH-8.

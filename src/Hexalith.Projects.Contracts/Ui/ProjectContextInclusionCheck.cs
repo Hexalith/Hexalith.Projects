@@ -43,4 +43,7 @@ public enum ProjectContextInclusionCheck
 
     /// <summary>Reference-kind allowlist check: the reference kind is one of the four allowlisted kinds.</summary>
     ReferenceKindAllowlist,
+
+    /// <summary>The current Setup filtered an otherwise eligible reference from this snapshot.</summary>
+    SetupReferencePolicy,
 }

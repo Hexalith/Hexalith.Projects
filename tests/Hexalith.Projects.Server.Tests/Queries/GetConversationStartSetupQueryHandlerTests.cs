@@ -21,6 +21,7 @@ using Hexalith.Projects.Contracts.Ui;
 using Hexalith.Projects.Projections.ProjectDetail;
 using Hexalith.Projects.Projections.TenantAccess;
 using Hexalith.Projects.Server;
+using Hexalith.Projects.Server.Conversations;
 using Hexalith.Projects.Server.Projections.ConversationStartSetup;
 using Hexalith.Projects.Server.Queries;
 
@@ -92,8 +93,49 @@ public sealed class GetConversationStartSetupQueryHandlerTests
         response.Snapshot.Components.Select(static component => component.Name).ShouldBe(
             ["Project", "Folder", "Setup", "FirstResponseAuthorization", "References"]);
         response.Snapshot.Components[^1].ShouldBe(
-            new ConversationStartComponent("References", true, EvidenceFreshnessState.Current, "optional-omission"));
+            new ConversationStartComponent("References", true, EvidenceFreshnessState.Current, "setup-policy-filtered"));
         response.Snapshot.RecoveryActions.ShouldBe([AdmissionRecoveryAction.None]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TypedStartPolicyRequiresEachExactOwnerMembership(bool secondIsCurrent)
+    {
+        const string first = "first-native";
+        const string second = "second-native";
+        Story72ExactConversationMembership owner = new(TenantId, ProjectId, "actor-1",
+            secondIsCurrent ? ["bound-conversation", first, second] : ["bound-conversation", first]);
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            Goals = ["Ready after checking required references"],
+            ReferencePolicy =
+            [
+                new(ProjectContextSourceKind.Conversation, first, ProjectSetupReferenceDisposition.Required),
+                new(ProjectContextSourceKind.Conversation, second, ProjectSetupReferenceDisposition.Required),
+            ],
+        };
+        var handler = await CreateHandlerAsync(Detail(ProjectLifecycle.Active, setup, hasFolder: true), membership: owner);
+        QueryResult result = await handler.ExecuteAsync(Query(), TestContext.Current.CancellationToken);
+        result.Success.ShouldBeTrue();
+        ConversationStartSetupResponse response = JsonSerializer.Deserialize<ConversationStartSetupResponse>(result.PayloadBytes!, JsonOptions)!;
+        response.Snapshot.ResponseState.ShouldBe(secondIsCurrent
+            ? ConversationStartResponseState.Complete : ConversationStartResponseState.Unavailable);
+        if (secondIsCurrent)
+        {
+            response.Setup.ShouldNotBeNull().Goals.ShouldBe(setup.Goals);
+            response.Snapshot.Components[^1].Reason.ShouldBe("setup-policy-applied");
+        }
+        else
+        {
+            response.Setup.ShouldBeNull();
+        }
+
+        owner.CheckedIds.ShouldBe(["bound-conversation", first, second, "bound-conversation"]);
+        string body = System.Text.Encoding.UTF8.GetString(result.PayloadBytes!);
+        body.ShouldNotContain(first);
+        body.ShouldNotContain(second);
+        body.ShouldNotContain("referencePolicy");
     }
 
     [Fact]
@@ -437,7 +479,8 @@ public sealed class GetConversationStartSetupQueryHandlerTests
         InMemoryProjectTenantAccessProjectionStore? tenants = null,
         IProjectEventStoreAuthorizationValidator? validator = null,
         Action<ClaimsPrincipal>? configurePrincipal = null,
-        IReadModelStore? readModelStore = null)
+        IReadModelStore? readModelStore = null,
+        IProjectConversationMembershipDirectory? membership = null)
     {
         store ??= new();
         await store.SaveAsync(
@@ -451,7 +494,7 @@ public sealed class GetConversationStartSetupQueryHandlerTests
             new TenantAccessOptions());
         return new GetConversationStartSetupQueryHandler(
             ProjectContextQueryTestFactory.Create(readModelStore ?? store, tenantAccess,
-                eventStoreAuthorizationValidator: validator, configurePrincipal: configurePrincipal));
+                eventStoreAuthorizationValidator: validator, configurePrincipal: configurePrincipal, membership: membership));
     }
 
     private static async Task<InMemoryProjectTenantAccessProjectionStore> SeedTenantAccessStoreAsync()

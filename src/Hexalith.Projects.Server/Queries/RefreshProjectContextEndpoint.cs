@@ -20,6 +20,7 @@ using Hexalith.Projects.Contracts.Queries;
 using Hexalith.Projects.Contracts.Ui;
 using Hexalith.Projects.Projections.ProjectDetail;
 using Hexalith.Projects.Server.Conversations;
+using Hexalith.Projects.Server.Queries;
 using Hexalith.Projects.Server.Folders;
 using Hexalith.Projects.Server.Memories;
 
@@ -141,6 +142,7 @@ public static partial class ProjectsDomainServiceEndpoints
             };
         }
 
+        HashSet<string> ownerVerifiedMemories = new(StringComparer.Ordinal);
         IReadOnlyList<ProjectMemoryReference> recheckedMemories;
         if (memoryRefreshTasks.Length == 0)
         {
@@ -157,6 +159,11 @@ public static partial class ProjectsDomainServiceEndpoints
                     result.Outcome,
                     projectionMemory,
                     now);
+                if (result.Outcome == ProjectMemoryValidationOutcome.Accepted && state == ReferenceState.Included)
+                {
+                    ownerVerifiedMemories.Add(projectionMemory.MemoryReferenceId);
+                }
+
                 memoryList.Add(projectionMemory with
                 {
                     ReferenceState = state,
@@ -167,8 +174,16 @@ public static partial class ProjectsDomainServiceEndpoints
             recheckedMemories = memoryList;
         }
 
+        IReadOnlyList<ProjectContextConversationEvidence> historicalCandidates = ProjectContextConversationEvidenceMapper.Map(conversations, now);
+        if (!ProjectContextConversationEvidenceResolver.FitsBudget(detail.Setup,
+            (long)detail.FileReferences.Count + detail.MemoryReferences.Count, historicalCandidates.Count))
+        {
+            return ReadModelUnavailable(correlationId, null);
+        }
+
         IReadOnlyList<ProjectContextConversationEvidence> conversationEvidence =
-            ProjectContextConversationEvidenceMapper.Map(conversations, now);
+            await ResolveLegacyConversationEvidenceAsync(detail.Setup, historicalCandidates,
+                projectId, httpContext, tenantContext, safeCorrelationId, now, cancellationToken).ConfigureAwait(false);
 
         ProjectContextAssemblyResult assembled = contextPolicy.Assemble(
             new ProjectContextAssemblyContext(
@@ -185,7 +200,12 @@ public static partial class ProjectsDomainServiceEndpoints
                 ProjectFolder: recheckedFolder,
                 FileReferences: detail.FileReferences,
                 MemoryReferences: recheckedMemories,
-                Conversations: conversationEvidence));
+                Conversations: conversationEvidence)
+            {
+                OwnerVerifiedConversationIds = detail.Setup?.ReferencePolicy is { Count: > 0 }
+                    ? conversationEvidence.Select(item => item.ConversationId).ToHashSet(StringComparer.Ordinal) : null,
+                OwnerVerifiedMemoryIds = ownerVerifiedMemories,
+            });
 
         if (assembled.Context.AssemblyOutcome is ProjectContextAssemblyOutcome.Unauthorized
             or ProjectContextAssemblyOutcome.ProjectUnavailable) return SafeDenial(correlationId, null);
@@ -194,6 +214,11 @@ public static partial class ProjectsDomainServiceEndpoints
             safeCorrelationId, cancellationToken).ConfigureAwait(false)) return ReadModelUnavailable(correlationId, null);
         if (await ConfirmLegacyContextDisclosureAsync(projectId, prepared.Authority!, httpContext, tenantContext,
             authorizationGate, safeCorrelationId, taskId, cancellationToken).ConfigureAwait(false) is { } authorityChanged) return authorityChanged;
+        if (assembled.Context.AssemblyOutcome == ProjectContextAssemblyOutcome.Unavailable)
+        {
+            return ReadModelUnavailable(correlationId, null);
+        }
+
         httpContext.Response.Headers[FreshnessHeaderName] = EventuallyConsistent;
         return Results.Json(ProjectContextSafeMetadata.Sanitize(assembled.Context), ResponseJsonOptions);
     }

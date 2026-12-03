@@ -5,6 +5,8 @@
 
 namespace Hexalith.Projects.Projections.ProjectAuditTimeline;
 
+using Hexalith.Projects.Contracts.Models;
+
 /// <summary>
 /// Metadata-only audit timeline row for a Project lifecycle or context-reference change.
 /// </summary>
@@ -42,4 +44,9 @@ public sealed record ProjectAuditTimelineItem(
     string? ReasonCode,
     string? ConversationId,
     string? SourceProjectId,
-    long Sequence);
+    long Sequence)
+{
+    /// <summary>Gets the admitting credential kind on task-only Setup mutations.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ProjectSetupCredentialKind? CredentialKind { get; init; }
+}

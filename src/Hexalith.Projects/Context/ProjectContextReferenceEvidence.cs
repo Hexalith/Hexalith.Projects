@@ -39,6 +39,15 @@ public sealed record ProjectContextReferenceEvidence(
     /// <summary>Gets the Projects-shaped conversation evidence.</summary>
     public IReadOnlyList<ProjectContextConversationEvidence> Conversations { get; } = Conversations ?? Array.Empty<ProjectContextConversationEvidence>();
 
+    /// <summary>Gets the exact native members of this Project verified for the original actor by Conversations on this read.</summary>
+    public IReadOnlySet<string>? OwnerVerifiedConversationIds { get; init; }
+
+    /// <summary>Gets exact files independently verified by their owner for this read, if available.</summary>
+    public IReadOnlySet<string>? OwnerVerifiedFileIds { get; init; }
+
+    /// <summary>Gets exact memories independently verified by their owner for this read, if available.</summary>
+    public IReadOnlySet<string>? OwnerVerifiedMemoryIds { get; init; }
+
     /// <summary>Gets an empty evidence input (no folder, no file/memory references, no conversations).</summary>
     public static ProjectContextReferenceEvidence Empty { get; } = new(
         ProjectFolder: null,

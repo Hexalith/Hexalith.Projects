@@ -8,6 +8,10 @@ namespace Hexalith.Projects.Server;
 using ByteAether.Ulid;
 
 using Hexalith.Projects.Authorization;
+using Hexalith.Projects.Context;
+using Hexalith.Projects.Contracts.Models;
+using Hexalith.Projects.Server.Conversations;
+using Hexalith.Projects.Server.Queries;
 using Hexalith.Projects.Contracts.Ui;
 using Hexalith.Projects.Projections.ProjectDetail;
 
@@ -142,11 +146,22 @@ public static partial class ProjectsDomainServiceEndpoints
 
     private sealed record LegacyContextAuthority(ProjectAuthorizationResult Initial, string ObservedDetail, string TenantId, string ActorId);
 
+    private static Task<IReadOnlyList<ProjectContextConversationEvidence>> ResolveLegacyConversationEvidenceAsync(
+        ProjectSetup? setup, IReadOnlyList<ProjectContextConversationEvidence> historicalCandidates, string projectId,
+        HttpContext context, IProjectTenantContextAccessor tenant, string correlationId, DateTimeOffset observedAt,
+        CancellationToken cancellationToken)
+        => ProjectContextConversationEvidenceResolver.ResolveAsync(setup, historicalCandidates, LegacyRequestConversationId(context),
+            context.RequestServices.GetService<IProjectConversationMembershipDirectory>(), tenant.AuthoritativeTenantId!, projectId,
+            tenant.PrincipalId!, correlationId, observedAt, cancellationToken);
+
+    private static string? LegacyRequestConversationId(HttpContext context)
+        => context.Request.Query["conversationId"].Count == 1 ? context.Request.Query["conversationId"][0] : null;
+
     private static async Task<bool> HasCurrentLegacyMembershipAsync(string projectId, HttpContext context,
         IProjectTenantContextAccessor tenant, string correlationId, CancellationToken cancellationToken)
     {
-        string? conversationId = context.Request.Query["conversationId"].Count == 1 ? context.Request.Query["conversationId"][0] : null;
-        var membership = context.RequestServices.GetService<Hexalith.Projects.Server.Conversations.IProjectConversationMembershipDirectory>();
+        string? conversationId = LegacyRequestConversationId(context);
+        var membership = context.RequestServices.GetService<IProjectConversationMembershipDirectory>();
         return !string.IsNullOrWhiteSpace(conversationId) && membership is not null
             && await membership.IsCurrentMemberAsync(tenant.AuthoritativeTenantId!, projectId, conversationId,
                 tenant.PrincipalId!, correlationId, cancellationToken).ConfigureAwait(false);

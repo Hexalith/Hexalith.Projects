@@ -11,6 +11,7 @@ using System.Security.Claims;
 using Hexalith.EventStore.Client.Projections;
 using Hexalith.Projects.Authorization;
 using Hexalith.Projects.Context;
+using Hexalith.Projects.Server.Conversations;
 using Hexalith.Projects.Server.Queries;
 
 using Microsoft.AspNetCore.Builder;
@@ -30,7 +31,8 @@ internal static class ProjectContextQueryTestFactory
         IReadOnlyList<string>? callbackAudience = null,
         IProjectEventStoreAuthorizationValidator? eventStoreAuthorizationValidator = null,
         Action<ClaimsPrincipal>? configurePrincipal = null,
-        string? expectedAudience = "hexalith-eventstore")
+        string? expectedAudience = "hexalith-eventstore",
+        IProjectConversationMembershipDirectory? membership = null)
     {
         ProjectQueryEnvelopePrincipalBinding principalBinding = CreatePrincipalBinding(callbackAudience, configurePrincipal, expectedAudience);
         ProjectAuthorizationGate authorizationGate = new(
@@ -43,7 +45,7 @@ internal static class ProjectContextQueryTestFactory
             readModelStore,
             authorizationGate,
             principalBinding,
-            new ProjectContextInclusionPolicy(), new CurrentProjectConversationMembership(), new ProjectReadTestClock(ComputationTime));
+            new ProjectContextInclusionPolicy(), membership ?? new CurrentProjectConversationMembership(), new ProjectReadTestClock(ComputationTime));
     }
 
     /// <summary>Creates a production-shaped callback principal binding for query-handler tests.</summary>

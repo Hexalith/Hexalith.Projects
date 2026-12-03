@@ -271,6 +271,13 @@ public static class ProjectReadModelFolder
             return false;
         }
 
+        if (value is ProjectSetupUpdated updated
+            && (!ProjectCommandValidator.HasValidSetupEventBinding(updated)
+                || updated.ExpectedProjectVersion is { } expected && expected != sequence - 1))
+        {
+            return false;
+        }
+
         if (value is ProjectCreationAbandoned abandoned)
         {
             return IsValidAbandonedContent(abandoned, tenant, aggregate);

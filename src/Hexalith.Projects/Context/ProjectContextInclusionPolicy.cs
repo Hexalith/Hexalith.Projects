@@ -156,12 +156,17 @@ public sealed class ProjectContextInclusionPolicy
                 context);
         }
 
-        // Setup's explicit source exclusions apply to every read adapter using this policy.
-        ProjectContextAdmissionAssembler.ApplyExcludedSourceKinds(detail.Setup ?? ProjectSetup.Empty,
-            includedFiles, includedMemories, includedConversations, excluded, evaluations);
+        ProjectContextReference? singleFolder = includedFolder.FirstOrDefault();
+        if (!ProjectContextAdmissionAssembler.ApplySetupPolicy(detail.Setup ?? ProjectSetup.Empty, singleFolder,
+            includedFiles, includedMemories, includedConversations, excluded, evaluations, references,
+            authority.Freshness == ProjectContextFreshness.Fresh))
+        {
+            return new ProjectContextAssemblyResult(new ProjectContext(
+                detail.TenantId, detail.ProjectId, detail.Lifecycle, null, null, [], [], [], [],
+                ProjectContextAssemblyOutcome.Unavailable, context.Now, authority.Freshness), []);
+        }
 
         // Deterministic ordering across all output lists by (ReferenceKind, ReferenceId) Ordinal.
-        ProjectContextReference? singleFolder = includedFolder.FirstOrDefault();
         IReadOnlyList<ProjectContextReference> conversationsOut = SortRefs(includedConversations);
         IReadOnlyList<ProjectContextReference> filesOut = SortRefs(includedFiles);
         IReadOnlyList<ProjectContextReference> memoriesOut = SortRefs(includedMemories);

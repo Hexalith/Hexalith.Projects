@@ -1523,7 +1523,8 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             UserId: actorId,
             Extensions: new Dictionary<string, string>(StringComparer.Ordinal) { ["taskId"] = taskId });
 
-    private static void ApplyProjectSdkEvent(ProjectSdkState state, IEventPayload ev)
+    /// <summary>Replays a retained or SDK-owned Project event in the isolated writer.</summary>
+    internal static void ApplyProjectSdkEvent(ProjectSdkState state, IEventPayload ev)
     {
         switch (ev)
         {

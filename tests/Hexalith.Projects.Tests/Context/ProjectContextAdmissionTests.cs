@@ -179,7 +179,7 @@ public sealed class ProjectContextAdmissionTests
             component.Name == "References"
             && component.Included
             && component.Freshness == EvidenceFreshnessState.Current
-            && component.Reason == "optional-omission");
+            && component.Reason == "setup-policy-filtered");
         admission.Snapshot.RecoveryActions.ShouldBe([AdmissionRecoveryAction.None]);
     }
 

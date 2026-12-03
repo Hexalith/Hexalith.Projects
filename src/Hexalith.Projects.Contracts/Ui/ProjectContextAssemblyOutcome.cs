@@ -35,4 +35,7 @@ public enum ProjectContextAssemblyOutcome
 
     /// <summary>Tenant authority is missing, mismatched, disabled, malformed, or otherwise denied.</summary>
     Unauthorized,
+
+    /// <summary>Setup requires references for which current evidence is unavailable.</summary>
+    Unavailable,
 }

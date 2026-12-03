@@ -10,6 +10,7 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
 
+using Hexalith.Projects.Aggregates.Project;
 using Hexalith.Projects.Contracts.Events;
 using Hexalith.Projects.Contracts.Identifiers;
 using Hexalith.Projects.Contracts.Models;
@@ -155,6 +156,12 @@ public sealed record ProjectDetailProjection
                     break;
 
                 case ProjectSetupUpdated updated:
+                    if (!ProjectCommandValidator.HasValidSetupEventBinding(updated)
+                        || updated.ExpectedProjectVersion is { } expected && expected != envelope.Sequence - 1)
+                    {
+                        throw new InvalidOperationException("Invalid Setup projection event binding.");
+                    }
+
                     if (projects.TryGetValue(key, out ProjectDetailItem? setupDetail))
                     {
                         projects[key] = setupDetail with

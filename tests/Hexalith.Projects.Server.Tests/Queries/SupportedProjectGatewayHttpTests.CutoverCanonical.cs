@@ -88,7 +88,8 @@ public sealed partial class SupportedProjectGatewayHttpTests
                     ExplainContextSelectionResponse next = Read<ExplainContextSelectionResponse>(supported);
                     bool context = ContextCanonical(explanation.Context, next.Context, now, currentEmptySetup, out var left, out var right);
                     legacyCanonical = Canonical(new { Context = left, explanation.Evaluations });
-                    supportedCanonical = Canonical(new { Context = right, next.Evaluations });
+                    supportedCanonical = Canonical(new { Context = right,
+                        Evaluations = Hexalith.Projects.Context.ProjectContextSafeMetadata.RetainedEvaluations(null, next.Evaluations) });
                     return context && JsonElement.DeepEquals(legacyCanonical, supportedCanonical);
                 default:
                     ProjectResolution prior = Read<ProjectResolution>(legacy);
@@ -117,7 +118,12 @@ public sealed partial class SupportedProjectGatewayHttpTests
             setup = ProjectSetup.Empty;
         }
         left = Canonical(new { old.ProjectId, old.Lifecycle, Setup = setup, old.ProjectFolder, old.Conversations, old.FileReferences, old.MemoryReferences, old.Excluded });
-        right = Canonical(new { current.ProjectId, current.Lifecycle, current.Setup, current.ProjectFolder, current.Conversations, current.FileReferences, current.MemoryReferences, current.Excluded });
+        right = Canonical(new { current.ProjectId, current.Lifecycle, current.Setup, current.ProjectFolder, current.Conversations,
+            current.FileReferences, current.MemoryReferences, Excluded = current.Excluded.Select(row =>
+                row.FailedCheck == ProjectContextInclusionCheck.SetupReferencePolicy
+                    ? new ProjectContextExclusion(row.ReferenceKind, row.ReferenceId, row.ReferenceState, row.ReasonCode,
+                        ProjectContextInclusionCheck.ReferenceKindAllowlist, null)
+                    : row) });
         return valid && JsonElement.DeepEquals(left, right);
     }
 

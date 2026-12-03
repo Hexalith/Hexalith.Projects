@@ -47,6 +47,11 @@ public static class ProjectStateApply
                 $"Foreign project event in Apply: result code {ProjectResultCode.TenantMismatch}.");
         }
 
+        if (projectEvent is ProjectSetupUpdated setup && !ProjectCommandValidator.HasValidSetupEventBinding(setup))
+        {
+            throw new InvalidOperationException("Invalid Setup event task binding.");
+        }
+
         // Dedupe identical replays: if the same idempotency key and fingerprint are already recorded,
         // the event has already been applied; skipping prevents silent reapplication of state mutations.
         if (!string.IsNullOrWhiteSpace(projectEvent.IdempotencyKey)

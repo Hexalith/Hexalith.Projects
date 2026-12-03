@@ -57,7 +57,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
                 string? reason = component.GetProperty("reason").GetString();
                 if (name == "Project" && (!included || freshness != "Current" || reason != "current")) return false;
                 if (!unavailable && (!included || freshness != "Current" || reason != (name == "FirstResponseAuthorization" ? "envelope-authorized"
-                    : name == "References" && scenario == "partial" ? "optional-omission" : "current"))) return false;
+                    : name == "References" && scenario == "partial" ? "setup-policy-filtered" : "current"))) return false;
                 if (unavailable && name is "Folder" or "Setup" && (included || freshness != "Unavailable" || reason != (name == "Folder" ? "missing" : "unavailable"))) return false;
                 if (unavailable && name == "FirstResponseAuthorization")
                 {
@@ -82,7 +82,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
                     if (context.Setup is null || !context.Setup.ExcludedSourceKinds.SequenceEqual([ProjectContextSourceKind.Memory])
                         || context.MemoryReferences.Count != 0 || context.Excluded is not
                         [{ ReferenceKind: "memory", ReferenceId: "opaque-memory", ReferenceState: Hexalith.Projects.Contracts.Ui.ReferenceState.Excluded,
-                            FailedCheck: Hexalith.Projects.Contracts.Ui.ProjectContextInclusionCheck.ReferenceKindAllowlist, ReasonCode: null, Diagnostic: null }]) return false;
+                            FailedCheck: Hexalith.Projects.Contracts.Ui.ProjectContextInclusionCheck.SetupReferencePolicy, ReasonCode: null, Diagnostic: "setupPolicyFiltered" }]) return false;
                 }
             }
             if (unavailable)

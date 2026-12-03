@@ -15,6 +15,7 @@ using Hexalith.Projects.Contracts.Models;
 using Hexalith.Projects.Contracts.Ui;
 using Hexalith.Projects.Projections.ConversationStartSetup;
 using Hexalith.Projects.Projections.ProjectDetail;
+using Hexalith.Projects.Server.Queries;
 
 using Microsoft.AspNetCore.Http;
 
@@ -27,36 +28,9 @@ using Microsoft.AspNetCore.Http;
 /// <see cref="ProjectContext"/> (Story 3.1).
 /// </summary>
 /// <remarks>
-/// <para>
-/// The handler is a port of Story 3.2's <c>GetProjectContextAsync</c> with these subtractions:
-/// no <c>IProjectConversationDirectory</c> / <c>IProjectFolderDirectory</c> /
-/// <c>IProjectFileReferenceDirectory</c> / <c>IProjectMemoryDirectory</c> dependency; no
-/// conversation page fetch; no <c>ProjectContextConversationEvidenceMapper</c> invocation; no
-/// <c>using ConversationTenantId = ...</c> alias. The single change: the policy is invoked with
-/// <see cref="ProjectContextOperationKind.GetConversationStartSetup"/> and an EMPTY
-/// <see cref="ProjectContextReferenceEvidence"/> so it exercises ONLY its outer collapses
-/// (tenant-authority / project-visibility / project-lifecycle / freshness); the response body is
-/// the bounded <see cref="ConversationStartSetup"/> projected from <c>assembled.Context</c> via
-/// <see cref="ConversationStartSetupProjector.Project"/>.
-/// </para>
-/// <para>
-/// FR-20 fast-path guarantees by construction:
-/// (i) NO sibling ACL recheck on ANY request path — the handler signature has no sibling
-/// directory dependency, so a future regression that adds one will be caught structurally;
-/// (ii) NO conversation page fetch — the handler does not declare
-/// <c>IProjectConversationDirectory</c>;
-/// (iii) NO per-reference inventory on the response body — the projector reads only
-/// <c>ProjectContext.Setup</c> / <c>Lifecycle</c> / <c>ObservedAt</c> / <c>Freshness</c>.
-/// </para>
-/// <para>
-/// Carry-forward invariants from Story 3.2 / 3.3 / 3.4: safe-denial 404 collapse for
-/// <see cref="ProjectContextAssemblyOutcome.Unauthorized"/> /
-/// <see cref="ProjectContextAssemblyOutcome.ProjectUnavailable"/>; <c>Idempotency-Key</c> rejected
-/// on queries after authorization; strict <c>X-Hexalith-Freshness</c> validation; defensive
-/// null-collapse on missing <see cref="ProjectAuthorizationResult.TenantAccessResult"/>. The
-/// handler never duplicates any policy include/exclude / fail-closed-collapse / freshness-mapping
-/// decision.
-/// </para>
+/// Historical Setup keeps the fast path with no reference inventory. For typed policy, the retained
+/// adapter supplies linked Project evidence and verifies named Conversations individually, without
+/// fetching a page. Its response is still the bounded defaults and freshness contract.
 /// </remarks>
 public static partial class ProjectsDomainServiceEndpoints
 {
@@ -83,6 +57,18 @@ public static partial class ProjectsDomainServiceEndpoints
         var tenantAccessResult = prepared.TenantAccess!;
         DateTimeOffset now = timeProvider.GetUtcNow();
 
+        if (!ProjectContextConversationEvidenceResolver.FitsBudget(detail.Setup,
+            (long)detail.FileReferences.Count + detail.MemoryReferences.Count))
+        {
+            return ReadModelUnavailable(correlationId, null);
+        }
+
+        bool hasPolicy = detail.Setup?.ReferencePolicy is { Count: > 0 };
+        IReadOnlyList<ProjectContextConversationEvidence> conversations = hasPolicy
+            ? await ResolveLegacyConversationEvidenceAsync(detail.Setup, [], projectId, httpContext, tenantContext,
+                correlationId, now, cancellationToken).ConfigureAwait(false)
+            : [];
+
         ProjectContextAssemblyResult assembled = contextPolicy.Assemble(
             new ProjectContextAssemblyContext(
                 AuthoritativeTenantId: tenantContext.AuthoritativeTenantId,
@@ -95,10 +81,14 @@ public static partial class ProjectsDomainServiceEndpoints
             new ProjectContextProjectEvidence(detail),
             new ProjectContextTenantAccess(tenantAccessResult),
             new ProjectContextReferenceEvidence(
-                ProjectFolder: null,
-                FileReferences: Array.Empty<ProjectFileReference>(),
-                MemoryReferences: Array.Empty<ProjectMemoryReference>(),
-                Conversations: Array.Empty<ProjectContextConversationEvidence>()));
+                ProjectFolder: hasPolicy ? detail.ProjectFolder : null,
+                FileReferences: hasPolicy ? detail.FileReferences : [],
+                MemoryReferences: hasPolicy ? detail.MemoryReferences : [],
+                Conversations: conversations)
+            {
+                OwnerVerifiedConversationIds = hasPolicy
+                    ? conversations.Select(item => item.ConversationId).ToHashSet(StringComparer.Ordinal) : null,
+            });
 
         if (assembled.Context.AssemblyOutcome is ProjectContextAssemblyOutcome.Unauthorized
             or ProjectContextAssemblyOutcome.ProjectUnavailable)
@@ -106,8 +96,16 @@ public static partial class ProjectsDomainServiceEndpoints
             return SafeDenial(correlationId, null);
         }
 
+        if (hasPolicy && !await HasCurrentLegacyMembershipAsync(projectId, httpContext, tenantContext,
+            correlationId, cancellationToken).ConfigureAwait(false)) return ReadModelUnavailable(correlationId, null);
+
         if (await ConfirmLegacyContextDisclosureAsync(projectId, prepared.Authority!, httpContext, tenantContext,
             authorizationGate, correlationId, taskId, cancellationToken).ConfigureAwait(false) is { } authorityChanged) return authorityChanged;
+
+        if (assembled.Context.AssemblyOutcome == ProjectContextAssemblyOutcome.Unavailable)
+        {
+            return ReadModelUnavailable(correlationId, null);
+        }
 
         ConversationStartSetup body = ConversationStartSetupProjector.Project(assembled.Context);
 

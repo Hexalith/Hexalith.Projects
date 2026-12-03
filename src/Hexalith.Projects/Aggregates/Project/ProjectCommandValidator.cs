@@ -13,8 +13,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+
+using Hexalith.Projects.Context;
 
 using Hexalith.Projects.Contracts.Commands;
+using Hexalith.Projects.Contracts.Events;
 using Hexalith.Projects.Contracts.Models;
 
 /// <summary>
@@ -88,6 +92,12 @@ public static class ProjectCommandValidator
         "/",
         "..",
     ];
+
+    // Task-only guard. Apply after the existing text length and normalization checks so the
+    // patterns do not change legacy acceptance or fingerprint semantics.
+    private static readonly Regex TaskCredentialPattern = new(
+        @"\b(?:sk[-_](?:[a-z0-9]+[-_])*[a-z0-9]{12,}|gh[pousr]_[a-z0-9]{12,}|github_pat_[a-z0-9_]{12,}|xox[baprs]-[a-z0-9-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[a-z0-9_-]{20,}|Bearer\s+(?:[a-z0-9_.=+\-]*[0-9_.=+\-][a-z0-9_.=+\-]*|[a-z]{16,})|(?:BEGIN\s+(?:[a-z0-9]+\s+)*PRIVATE\s+KEY)|(?:PRIVATE\s+KEY\s*[:=]))|^Bearer\s+[a-z0-9_.=+\-]{8,}|(?:^|;)\s*(?:uid|user(?:\s*(?:id|name))?|pwd|pass|shared\s*access\s*key|account\s*key|client\s*secret)\s*=",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly JsonSerializerOptions CanonicalJsonOptions = new()
     {
@@ -170,7 +180,7 @@ public static class ProjectCommandValidator
         }
 
         ProjectSetup? sourceSetup = command.Setup;
-        if (sourceSetup is null)
+        if (sourceSetup is null || sourceSetup.ReferencePolicy is not null)
         {
             return ProjectCommandValidationResult.Rejected(ProjectResultCode.ValidationFailed, "setup");
         }
@@ -184,6 +194,47 @@ public static class ProjectCommandValidator
                 canonical,
                 ComputeUpdateProjectSetupFingerprint(useRawSetup ? setup : canonical));
     }
+
+    /// <summary>Validates and normalizes a task-only Setup intent using shared FR-19 validation.</summary>
+    /// <param name="setup">The Setup intent to validate.</param>
+    /// <returns>Canonical Setup, or null for unsupported or unsafe input.</returns>
+    public static ProjectSetup? NormalizeTaskSetup(ProjectSetup setup)
+    {
+        ArgumentNullException.ThrowIfNull(setup);
+        ProjectSetup snapshot = SnapshotSetup(setup);
+        ProjectSetup? canonical = CanonicalizeSetup(snapshot, ContainsFingerprintSeparator(snapshot), out _);
+        if (canonical is null || canonical.ExcludedSourceKinds.Contains(ProjectContextSourceKind.ProjectFolder)
+            || (canonical.ReferencePolicy?.Count ?? 0) >= ProjectContextReadLimits.MaxReferences
+            || canonical.Goals.Concat(canonical.UserInstructions).Any(TaskCredentialPattern.IsMatch))
+        {
+            return null;
+        }
+
+        return CanonicalizeSetup(canonical with
+        {
+            Goals = canonical.Goals.Select(static text => text.Normalize(NormalizationForm.FormC)).ToArray(),
+            UserInstructions = canonical.UserInstructions.Select(static text => text.Normalize(NormalizationForm.FormC)).ToArray(),
+        }, requireRawTextBounds: true, out _);
+    }
+
+    /// <summary>Tests exact Setup values, including the contents of all collections.</summary>
+    /// <param name="left">The first value.</param>
+    /// <param name="right">The second value.</param>
+    /// <returns>Whether both values are present and identical.</returns>
+    public static bool SetupValuesEqual(ProjectSetup? left, ProjectSetup? right)
+        => left is not null && right is not null
+            && left.Goals is not null && right.Goals is not null
+            && left.UserInstructions is not null && right.UserInstructions is not null
+            && left.PreferredSourceKinds is not null && right.PreferredSourceKinds is not null
+            && left.ExcludedSourceKinds is not null && right.ExcludedSourceKinds is not null
+            && left.Goals.SequenceEqual(right.Goals, StringComparer.Ordinal)
+            && left.UserInstructions.SequenceEqual(right.UserInstructions, StringComparer.Ordinal)
+            && left.PreferredSourceKinds.SequenceEqual(right.PreferredSourceKinds)
+            && left.ExcludedSourceKinds.SequenceEqual(right.ExcludedSourceKinds)
+            && Equals(left.ConversationStartDefaults, right.ConversationStartDefaults)
+            && (left.ReferencePolicy is null
+                ? right.ReferencePolicy is null
+                : right.ReferencePolicy is not null && left.ReferencePolicy.SequenceEqual(right.ReferencePolicy));
 
     /// <summary>
     /// Validates an <see cref="ArchiveProject"/> command and computes its canonical idempotency
@@ -743,6 +794,26 @@ public static class ProjectCommandValidator
     private static bool IsSafeOptionalMetadata(string? value, int maxLength)
         => string.IsNullOrWhiteSpace(value) || (value.Trim().Length <= maxLength && IsSafeMetadata(value));
 
+    /// <summary>Distinguishes unchanged historical Setup events from fully bound task commits.</summary>
+    internal static bool HasValidSetupEventBinding(ProjectSetupUpdated update)
+    {
+        if (update.TaskStepKey is null && update.ExpectedProjectVersion is null && update.CredentialKind is null
+            && update.Setup?.ReferencePolicy is null)
+        {
+            return true;
+        }
+
+        return update.Setup is { } setup && update.CredentialKind is { } kind && Enum.IsDefined(kind)
+            && update.ExpectedProjectVersion is >= 1 and < long.MaxValue
+            && IsSafePersistedEnvelopeIdentifier(update.TaskId)
+            && IsSafePersistedEnvelopeIdentifier(update.ActorPrincipalId)
+            && update.TaskStepKey == update.TaskId + "/step/1" && update.IdempotencyKey == update.TaskStepKey
+            && update.IdempotencyFingerprint is { Length: 71 } hash
+            && hash.StartsWith("sha256:", StringComparison.Ordinal)
+            && hash.Skip(7).All(static character => char.IsAsciiHexDigitLower(character))
+            && SetupValuesEqual(setup, NormalizeTaskSetup(setup));
+    }
+
     /// <summary>Validates persisted Setup with the canonical command-boundary rules.</summary>
     /// <param name="setup">The persisted Setup to validate.</param>
     /// <returns><see langword="true"/> when every bounded text and enum value is valid.</returns>
@@ -754,12 +825,7 @@ public static class ProjectCommandValidator
         }
 
         ProjectSetup? canonical = CanonicalizeSetup(setup, requireRawTextBounds: true, out _);
-        return canonical is not null
-            && setup.Goals.SequenceEqual(canonical.Goals, StringComparer.Ordinal)
-            && setup.UserInstructions.SequenceEqual(canonical.UserInstructions, StringComparer.Ordinal)
-            && setup.PreferredSourceKinds.SequenceEqual(canonical.PreferredSourceKinds)
-            && setup.ExcludedSourceKinds.SequenceEqual(canonical.ExcludedSourceKinds)
-            && Equals(setup.ConversationStartDefaults, canonical.ConversationStartDefaults);
+        return SetupValuesEqual(setup, canonical);
     }
 
     /// <summary>Validates persisted safe display metadata with the canonical command-boundary rules.</summary>
@@ -776,7 +842,7 @@ public static class ProjectCommandValidator
     /// <summary>Validates a persisted foreign reference identifier with the canonical command-boundary rules.</summary>
     /// <param name="value">The persisted reference identifier.</param>
     /// <returns><see langword="true"/> when the identifier is safe and bounded.</returns>
-    internal static bool IsSafePersistedReferenceIdentifier(string? value)
+    public static bool IsSafePersistedReferenceIdentifier(string? value)
         => value is not null
             && value.Length <= MaxReferenceIdentifierLength
             && string.Equals(value, value.Trim(), StringComparison.Ordinal)
@@ -866,12 +932,43 @@ public static class ProjectCommandValidator
             return null;
         }
 
-        return new ProjectSetup(
-            goals,
-            instructions,
-            preferred,
-            excluded,
-            setup.ConversationStartDefaults);
+        IReadOnlyList<ProjectSetupReferenceRule>? referencePolicy = null;
+        if (setup.ReferencePolicy is { } policy)
+        {
+            if (policy.Count >= ProjectContextReadLimits.MaxReferences)
+            {
+                rejectedField = "setup.referencePolicy";
+                return null;
+            }
+
+            HashSet<(ProjectContextSourceKind Kind, string Id)> observed = [];
+            List<ProjectSetupReferenceRule> rules = [];
+            foreach (ProjectSetupReferenceRule rule in policy)
+            {
+                if (rule is null || !Enum.IsDefined(rule.Kind) || !Enum.IsDefined(rule.Disposition)
+                    || !IsSafeReferenceIdentifier(rule.ReferenceId)
+                    || rule.Kind == ProjectContextSourceKind.ProjectFolder
+                        && rule.Disposition == ProjectSetupReferenceDisposition.Exclude
+                    || rule.Disposition != ProjectSetupReferenceDisposition.Exclude
+                        && rule.Kind != ProjectContextSourceKind.ProjectFolder && excluded.Contains(rule.Kind)
+                    || !observed.Add((rule.Kind, rule.ReferenceId.Trim())))
+                {
+                    rejectedField = "setup.referencePolicy";
+                    return null;
+                }
+
+                rules.Add(rule with { ReferenceId = rule.ReferenceId.Trim() });
+            }
+
+            referencePolicy = rules.Count == 0 ? null
+                : rules.OrderBy(static rule => rule.Kind)
+                    .ThenBy(static rule => rule.ReferenceId, StringComparer.Ordinal).ToArray();
+        }
+
+        return new ProjectSetup(goals, instructions, preferred, excluded, setup.ConversationStartDefaults)
+        {
+            ReferencePolicy = referencePolicy,
+        };
     }
 
     private static ProjectSetup SnapshotSetup(ProjectSetup setup)
@@ -886,7 +983,10 @@ public static class ProjectCommandValidator
             instructions is null ? null! : instructions.ToArray(),
             preferred is null ? null! : preferred.ToArray(),
             excluded is null ? null! : excluded.ToArray(),
-            setup.ConversationStartDefaults);
+            setup.ConversationStartDefaults)
+        {
+            ReferencePolicy = setup.ReferencePolicy?.ToArray(),
+        };
     }
 
     private static string[]? CanonicalizeTextList(

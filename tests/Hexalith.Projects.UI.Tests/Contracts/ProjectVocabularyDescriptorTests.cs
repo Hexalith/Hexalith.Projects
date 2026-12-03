@@ -67,6 +67,7 @@ public sealed class ProjectVocabularyDescriptorTests
             { ProjectContextAssemblyOutcome.Assembled, BadgeSlot.Success },
             { ProjectContextAssemblyOutcome.ProjectUnavailable, BadgeSlot.Neutral },
             { ProjectContextAssemblyOutcome.Unauthorized, BadgeSlot.Danger },
+            { ProjectContextAssemblyOutcome.Unavailable, BadgeSlot.Warning },
             { ProjectContextFreshness.Fresh, BadgeSlot.Success },
             { ProjectContextFreshness.Stale, BadgeSlot.Warning },
             { ProjectContextFreshness.Unavailable, BadgeSlot.Danger },
@@ -78,6 +79,7 @@ public sealed class ProjectVocabularyDescriptorTests
             { ProjectContextInclusionCheck.ReferenceLifecycle, BadgeSlot.Info },
             { ProjectContextInclusionCheck.ReferenceFreshness, BadgeSlot.Info },
             { ProjectContextInclusionCheck.ReferenceKindAllowlist, BadgeSlot.Info },
+            { ProjectContextInclusionCheck.SetupReferencePolicy, BadgeSlot.Info },
         };
 
     [Theory]

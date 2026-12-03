@@ -13,6 +13,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
+using Hexalith.Projects.Aggregates.Project;
 using Hexalith.Projects.Contracts.Events;
 using Hexalith.Projects.Contracts.Queries;
 using System.Text.Json;
@@ -68,8 +69,20 @@ public sealed record ProjectAuditTimelineProjection
                 continue;
             }
 
+            if (envelope.Event is ProjectSetupUpdated setup && !ProjectCommandValidator.HasValidSetupEventBinding(setup))
+            {
+                continue;
+            }
+
             ProjectAuditTimelineItem item = ToTimelineItem(envelope);
-            rows[item.AuditEventId] = item;
+            if (envelope.Event is ProjectSetupUpdated { TaskStepKey: not null })
+            {
+                _ = rows.TryAdd(item.AuditEventId, item);
+            }
+            else
+            {
+                rows[item.AuditEventId] = item;
+            }
         }
 
         return new ProjectAuditTimelineProjection(rows.ToFrozenDictionary(StringComparer.Ordinal));
@@ -134,14 +147,15 @@ public sealed record ProjectAuditTimelineProjection
             row.TenantId, row.ProjectId, row.ActorPrincipalId, row.OperationType,
             string.IsNullOrWhiteSpace(row.IdempotencyKey) ? row.AuditEventId : row.IdempotencyKey,
         })));
-        return new("audit_" + id, row.OperationType, outcome, row.OccurredAt);
+        return new("audit_" + id, row.OperationType, outcome, row.OccurredAt) { CredentialKind = row.CredentialKind };
     }
 
     /// <summary>Projects one committed mutation through the same allow-list as the retained journal.</summary>
     public static ProjectAuditFact? ToSupportedFact(ProjectProjectionEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(envelope);
-        return ToSupportedFact(ToTimelineItem(envelope));
+        return envelope.Event is ProjectSetupUpdated setup && !ProjectCommandValidator.HasValidSetupEventBinding(setup)
+            ? null : ToSupportedFact(ToTimelineItem(envelope));
     }
 
     private static ProjectAuditTimelineItem ToTimelineItem(ProjectProjectionEnvelope envelope)
@@ -171,7 +185,8 @@ public sealed record ProjectAuditTimelineProjection
                 abandoned.ReasonCode,
                 null,
                 null),
-            ProjectSetupUpdated updated => Item(envelope, updated, updated.ActorPrincipalId, "project.setup_updated", null, null, null, "Updated", null, null, null),
+            ProjectSetupUpdated updated => Item(envelope, updated, updated.ActorPrincipalId, "project.setup_updated", null, null, null, "Updated", null, null, null)
+                with { CredentialKind = updated.CredentialKind },
             ProjectArchived archived => Item(envelope, archived, archived.ActorPrincipalId, "project.archived", null, null, ProjectLifecycle.Active.ToString(), archived.Lifecycle.ToString(), null, null, null),
             ProjectRestored restored => Item(envelope, restored, restored.ActorPrincipalId, "project.restored", null, null, ProjectLifecycle.Archived.ToString(), restored.Lifecycle.ToString(), null, null, null),
             ProjectFolderCreationPending pending => Item(envelope, pending, pending.ActorPrincipalId, "project.folder_creation_pending", FolderReferenceKind, null, null, ReferenceState.Pending.ToString(), pending.ReasonCode, null, null),
@@ -225,6 +240,12 @@ public sealed record ProjectAuditTimelineProjection
         string? referenceKind,
         string? referenceId)
     {
+        if (envelope.Event is ProjectSetupUpdated { TaskStepKey: { } stepKey })
+        {
+            return "audit_" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                new[] { envelope.TenantId, envelope.Event.ProjectId, operationType, stepKey })));
+        }
+
         string material = string.Join(
             "|",
             envelope.TenantId,

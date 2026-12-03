@@ -20,6 +20,10 @@ using Hexalith.Projects.Contracts.Events;
 using Hexalith.Projects.Contracts.Identifiers;
 using Hexalith.Projects.Contracts.Ui;
 using Hexalith.Projects.SdkWriter.Commands;
+#if SUPPORTED_PROJECT_READ_SOURCE
+using Hexalith.Projects.Contracts.Models;
+using Hexalith.Projects.SdkWriter.Workflow;
+#endif
 
 using ContractArchiveProject = Hexalith.Projects.Contracts.Commands.ArchiveProject;
 using ContractConfirmProjectResolution = Hexalith.Projects.Contracts.Commands.ConfirmProjectResolution;
@@ -340,6 +344,55 @@ public sealed class ProjectSdkAggregate : EventStoreAggregate<ProjectSdkState>
 
         return ToDomainResult(ProjectAggregate.Handle(state?.DomainState ?? ProjectState.Empty, domainCommand, _timeProvider.GetUtcNow()));
     }
+
+#if SUPPORTED_PROJECT_READ_SOURCE
+    /// <summary>Qualifies a task-only Setup commit without admitting a discoverable legacy command.</summary>
+    internal DomainResult CommitTaskSetup(
+        ProjectSetupTaskBinding binding, ProjectSdkState state, string taskId, string taskStepKey, string requestDigest)
+    {
+        ProjectSetupTaskTarget target = binding.Target;
+        ProjectState current = state.DomainState;
+        if (current.TenantId != target.TenantId || current.ProjectId != target.ProjectId)
+        {
+            return DomainResult.NoOp();
+        }
+
+        string fingerprint = "sha256:" + requestDigest;
+        if (state.AppliedTaskSteps.ContainsKey(taskStepKey)
+            || state.Version != target.ExpectedProjectVersion
+            || current is not { IsCreated: true, Lifecycle: ProjectLifecycle.Active }
+            || current.ProjectFolder is not { ReferenceState: ReferenceState.Included } folder
+            || folder.FolderId != target.FolderId
+            || !Enum.IsDefined(binding.CredentialKind)
+            || !ProjectCommandValidator.SetupValuesEqual(binding.Setup, ProjectCommandValidator.NormalizeTaskSetup(binding.Setup))
+            || !ContainsAllLocalSetupReferences(current, binding.Setup))
+        {
+            // The workflow reconciles by the persisted task-step receipt. A refused CAS appends nothing.
+            return DomainResult.NoOp();
+        }
+
+        return DomainResult.Success([new ProjectSetupUpdated(
+            target.TenantId, target.ProjectId, binding.Setup, target.OriginalActorId,
+            taskId, taskId, taskStepKey, fingerprint, _timeProvider.GetUtcNow())
+        {
+            TaskStepKey = taskStepKey,
+            ExpectedProjectVersion = target.ExpectedProjectVersion,
+            CredentialKind = binding.CredentialKind,
+        }]);
+    }
+
+    /// <summary>Checks exact local membership without claiming authority over native Conversations membership.</summary>
+    internal static bool ContainsAllLocalSetupReferences(ProjectState state, ProjectSetup setup)
+        => setup.ReferencePolicy?.All(rule => rule.Kind switch
+        {
+            ProjectContextSourceKind.ProjectFolder => rule.ReferenceId == state.ProjectFolder?.FolderId,
+            ProjectContextSourceKind.FileReference => state.FileReferences.ContainsKey(rule.ReferenceId),
+            ProjectContextSourceKind.Memory => state.MemoryReferences.ContainsKey(rule.ReferenceId),
+            ProjectContextSourceKind.Conversation => true,
+            _ => false,
+        }) != false;
+
+#endif
 
     /// <summary>Handles retained v1 <c>UpdateProjectSetup</c>.</summary>
     /// <param name="command">The wire command.</param>

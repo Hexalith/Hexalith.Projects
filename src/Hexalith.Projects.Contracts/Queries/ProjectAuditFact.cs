@@ -9,4 +9,9 @@ namespace Hexalith.Projects.Contracts.Queries;
 /// <param name="ProjectCount">The Project count for a descriptive inspection.</param>
 /// <param name="FieldClass">The inspected class of fields.</param>
 public sealed record ProjectAuditFact(string AuditEventId, string Operation, string Outcome, DateTimeOffset OccurredAt,
-    string? ReceiptId = null, int? ProjectCount = null, string? FieldClass = null);
+    string? ReceiptId = null, int? ProjectCount = null, string? FieldClass = null)
+{
+    /// <summary>Gets the admitting credential kind on task-only Setup mutations.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Models.ProjectSetupCredentialKind? CredentialKind { get; init; }
+}

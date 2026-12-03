@@ -6,6 +6,7 @@
 namespace Hexalith.Projects.Contracts.Models;
 
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 /// <summary>
 /// Concrete v1 Project setup shape. It carries only bounded, metadata-safe conversation guidance and
@@ -24,6 +25,13 @@ public sealed record ProjectSetup(
     IReadOnlyList<ProjectContextSourceKind> ExcludedSourceKinds,
     ConversationStartDefaults? ConversationStartDefaults)
 {
+    /// <summary>
+    /// Gets the optional policy over existing references. Include and Required form an explicit
+    /// allowlist for optional sources when present. The Project Folder is always required.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ProjectSetupReferenceRule>? ReferencePolicy { get; init; }
+
     /// <summary>Gets an empty metadata-safe setup instance.</summary>
     public static ProjectSetup Empty { get; } = new([], [], [], [], null);
 }

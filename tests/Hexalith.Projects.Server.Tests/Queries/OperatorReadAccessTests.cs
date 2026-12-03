@@ -64,6 +64,28 @@ public sealed class OperatorReadAccessTests
     }
 
     [Fact]
+    public async Task GetOperatorDiagnosticsOmitsPrivateSetupPolicyAndTaskAuditKind()
+    {
+        const string configuredId = "private-operator-policy-id";
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            Goals = ["Retain the visible setup goal"],
+            ReferencePolicy = [new(ProjectContextSourceKind.Conversation, configuredId, ProjectSetupReferenceDisposition.Exclude)],
+        };
+        EndpointResult result = await InvokeAsync(auditRows:
+        [
+            AuditRow(TenantA, ProjectIdValue, "audit-setup", "project.setup_updated", null, null, 2)
+                with { CredentialKind = ProjectSetupCredentialKind.Interactive },
+        ], setup: setup).ConfigureAwait(true);
+        result.StatusCode.ShouldBe((int)HttpStatusCode.OK);
+        result.Body.ShouldContain("Retain the visible setup goal");
+        result.Body.ShouldContain("audit-setup");
+        result.Body.ShouldNotContain("referencePolicy");
+        result.Body.ShouldNotContain("credentialKind");
+        result.Body.ShouldNotContain(configuredId);
+    }
+
+    [Fact]
     public async Task GetOperatorDiagnostics_AuditLimitBoundsTimelineAfterAuthorization()
     {
         EndpointResult result = await InvokeAsync(
@@ -213,7 +235,8 @@ public sealed class OperatorReadAccessTests
         string? queryString = null,
         IReadOnlyList<KeyValuePair<string, string>>? headers = null,
         IReadOnlyList<ProjectAuditTimelineItem>? auditRows = null,
-        IProjectAuditTimelineReadModel? auditReadModelOverride = null)
+        IProjectAuditTimelineReadModel? auditReadModelOverride = null,
+        ProjectSetup? setup = null)
     {
         IProjectTenantAccessProjectionStore store = new InMemoryProjectTenantAccessProjectionStore();
         if (seedTenantAccess && !string.IsNullOrWhiteSpace(tenantId) && !string.IsNullOrWhiteSpace(principalId))
@@ -247,7 +270,8 @@ public sealed class OperatorReadAccessTests
             new TenantAccessAuthorizer(store, new FixedUtcClock(ObservedAt.AddMinutes(5)), new TenantAccessOptions()),
             new AllowingProjectEventStoreAuthorizationValidator(),
             new AllowingProjectDaprPolicyEvidenceProvider(),
-            new StubProjectDetailReadModel(ProjectDetail(projectDetailTenantId)));
+            new StubProjectDetailReadModel(setup is null ? ProjectDetail(projectDetailTenantId)
+                : ProjectDetail(projectDetailTenantId) with { Setup = setup }));
 
         IResult endpointResult = await ProjectsDomainServiceEndpoints.GetProjectOperatorDiagnosticsAsync(
             projectId,

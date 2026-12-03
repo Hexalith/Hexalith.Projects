@@ -12,6 +12,7 @@ using Hexalith.EventStore.Contracts.Identity;
 using Hexalith.Projects.Aggregates.Project;
 using Hexalith.Projects.Authorization;
 using Hexalith.Projects.Contracts.Identifiers;
+using Hexalith.Projects.Context;
 using Hexalith.Projects.Contracts.Models;
 using Hexalith.Projects.Contracts.Queries;
 using Hexalith.Projects.Contracts.Ui;
@@ -208,7 +209,14 @@ public sealed class ProjectReadQueryExecutor(
     }
 
     /// <summary>Executes an authenticated singleton read without context resolution or domain writes.</summary>
-    public async Task<QueryResult> GetAsync(QueryEnvelope query, CancellationToken cancellationToken)
+    public Task<QueryResult> GetAsync(QueryEnvelope query, CancellationToken cancellationToken)
+        => GetCoreAsync(query, includePrivateSetupPolicy: false, cancellationToken);
+
+    /// <summary>Confirms private Setup on the same authorized read path without exposing a wire route or request flag.</summary>
+    internal Task<QueryResult> GetSetupConfirmationAsync(QueryEnvelope query, CancellationToken cancellationToken)
+        => GetCoreAsync(query, includePrivateSetupPolicy: true, cancellationToken);
+
+    private async Task<QueryResult> GetCoreAsync(QueryEnvelope query, bool includePrivateSetupPolicy, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
         ProjectAuthorizationResult? scope = await AuthorizeScopeAsync(query, GetProjectQuery.QueryType, false, cancellationToken).ConfigureAwait(false);
@@ -260,7 +268,9 @@ public sealed class ProjectReadQueryExecutor(
             descriptive && valid && !quarantined ? detail.Description : null,
             detail.Lifecycle,
             valid ? detail.CreatedAt : default, valid ? detail.UpdatedAt : default,
-            descriptive && valid && !quarantined ? detail.Setup ?? ProjectSetup.Empty : null,
+            descriptive && valid && !quarantined
+                ? (includePrivateSetupPolicy ? detail.Setup : ProjectContextSafeMetadata.WithoutPrivatePolicy(detail.Setup)) ?? ProjectSetup.Empty
+                : null,
             descriptive && valid && !quarantined ? detail.SetupMetadata : null,
             !valid ? [] : quarantined ? QuarantineReferences(detail, folderState) : References(detail, descriptive, folderState, referencesValid),
             Snapshot(model, folderState));

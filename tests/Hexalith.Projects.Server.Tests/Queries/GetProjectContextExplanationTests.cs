@@ -53,6 +53,42 @@ public sealed class GetProjectContextExplanationTests
     private const string CorrelationIdValue = "corr_01HZ9K8YQ3W6V2N4R7T5P0X1XX";
 
     [Fact]
+    public async Task RetainedExplainMapsPolicyExclusionAndOmitsUnverifiedPolicyId()
+    {
+        const string privateMemory = MemoryRefId;
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            ReferencePolicy =
+            [
+                new(ProjectContextSourceKind.FileReference, FileRefId, ProjectSetupReferenceDisposition.Exclude),
+                new(ProjectContextSourceKind.Memory, privateMemory, ProjectSetupReferenceDisposition.Exclude),
+            ],
+        };
+        WebApplication app = await StartAppAsync("tenant-a", "principal-a", seedFileReference: true, seedMemoryReference: true,
+            memoryReferenceState: ReferenceState.Stale, setup: setup).ConfigureAwait(true);
+        try
+        {
+            using HttpClient client = new() { BaseAddress = new Uri(app.Urls.First()) };
+            using HttpResponseMessage response = await client.SendAsync(GetExplainRequest(), TestContext.Current.CancellationToken).ConfigureAwait(true);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+            body.ShouldNotContain("referencePolicy");
+            body.ShouldNotContain(privateMemory);
+            body.ShouldNotContain("SetupReferencePolicy");
+            body.ShouldNotContain("setupPolicyFiltered");
+            using JsonDocument document = JsonDocument.Parse(body);
+            JsonElement evaluation = document.RootElement.GetProperty("evaluations").EnumerateArray()
+                .Single(item => item.GetProperty("referenceId").GetString() == FileRefId);
+            evaluation.GetProperty("failedCheck").GetString().ShouldBe("ReferenceKindAllowlist");
+            evaluation.GetProperty("resultState").GetString().ShouldBe("Excluded");
+        }
+        finally
+        {
+            await StopAsync(app).ConfigureAwait(true);
+        }
+    }
+
+    [Fact]
     public async Task GetProjectContextExplanation_HappyPath_Returns200WithAssembledContextAndEvaluations()
     {
         WebApplication app = await StartAppAsync(
@@ -642,7 +678,8 @@ public sealed class GetProjectContextExplanationTests
         ReferenceState fileReferenceState = ReferenceState.Included,
         bool seedMemoryReference = false,
         ReferenceState memoryReferenceState = ReferenceState.Included,
-        string[]? extraFileIds = null)
+        string[]? extraFileIds = null,
+        ProjectSetup? setup = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = Environments.Development });
         builder.Configuration["urls"] = "http://127.0.0.1:0";
@@ -713,7 +750,7 @@ public sealed class GetProjectContextExplanationTests
             Name: "Context Project",
             Description: "metadata-only context",
             SetupMetadata: "metadata",
-            Setup: null,
+            Setup: setup,
             ProjectFolder: new ProjectFolderReference(
                 FolderId: projectFolderState == ReferenceState.Pending ? null : FolderIdValue,
                 DisplayName: "Context Folder",

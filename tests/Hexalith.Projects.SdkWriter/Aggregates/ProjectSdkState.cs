@@ -59,7 +59,16 @@ public sealed class ProjectSdkState
     public void Apply(ProjectSetupUpdated updated)
     {
         ArgumentNullException.ThrowIfNull(updated);
+        if (updated.ExpectedProjectVersion is { } expected && expected != Version)
+        {
+            throw new InvalidOperationException("Setup event expected version does not match the stream position.");
+        }
+
         ApplyProjectEvent(updated);
+        if (!string.IsNullOrWhiteSpace(updated.TaskStepKey))
+        {
+            _appliedTaskSteps[updated.TaskStepKey] = updated.IdempotencyFingerprint;
+        }
     }
 
     /// <summary>Applies a <see cref="ProjectFolderSet"/> event.</summary>

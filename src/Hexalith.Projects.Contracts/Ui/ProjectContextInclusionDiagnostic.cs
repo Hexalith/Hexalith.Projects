@@ -61,6 +61,9 @@ public static class ProjectContextInclusionDiagnostic
     /// <summary>Diagnostic: the upstream conversation was policy-redacted.</summary>
     public const string ReferenceRedacted = "referenceRedacted";
 
+    /// <summary>Diagnostic: an otherwise eligible reference was filtered by the current Setup.</summary>
+    public const string SetupPolicyFiltered = "setupPolicyFiltered";
+
     private static readonly IReadOnlyList<string> _values =
     [
         TenantMismatch,
@@ -76,6 +79,7 @@ public static class ProjectContextInclusionDiagnostic
         ProjectFolderPending,
         ReferenceAmbiguous,
         ReferenceRedacted,
+        SetupPolicyFiltered,
     ];
 
     /// <summary>Gets the closed list of allowed diagnostic strings (Ordinal, case-sensitive).</summary>

@@ -88,6 +88,7 @@ public static class ProjectVocabularyDescriptors
             // Safe-denial 404 surface: never signal existence by colour.
             [ProjectContextAssemblyOutcome.ProjectUnavailable] = BadgeSlot.Neutral,
             [ProjectContextAssemblyOutcome.Unauthorized] = BadgeSlot.Danger,
+            [ProjectContextAssemblyOutcome.Unavailable] = BadgeSlot.Warning,
         };
 
     private static readonly IReadOnlyDictionary<ProjectContextFreshness, BadgeSlot> _freshnessSlots =
@@ -109,6 +110,7 @@ public static class ProjectVocabularyDescriptors
             [ProjectContextInclusionCheck.ReferenceLifecycle] = BadgeSlot.Info,
             [ProjectContextInclusionCheck.ReferenceFreshness] = BadgeSlot.Info,
             [ProjectContextInclusionCheck.ReferenceKindAllowlist] = BadgeSlot.Info,
+            [ProjectContextInclusionCheck.SetupReferencePolicy] = BadgeSlot.Info,
         };
 
     /// <summary>

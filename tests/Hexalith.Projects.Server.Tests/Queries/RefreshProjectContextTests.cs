@@ -93,6 +93,79 @@ public sealed class RefreshProjectContextTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetainedRefreshChecksRequiredConversationOutsideFirstPageAndKeepsClosedWire(bool member)
+    {
+        const string outsidePage = "required-member-not-in-projection-page";
+        Story72ExactConversationMembership membership = new("tenant-a", ProjectIdValue, "principal-a",
+            member ? ["bound-conversation", outsidePage] : ["bound-conversation"]);
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            ExcludedSourceKinds = [ProjectContextSourceKind.Memory],
+            ReferencePolicy = [new(ProjectContextSourceKind.Conversation, outsidePage, ProjectSetupReferenceDisposition.Required)],
+        };
+        WebApplication app = await StartAppAsync("tenant-a", "principal-a", includeMemoryReference: true,
+            setup: setup, membership: membership).ConfigureAwait(true);
+        try
+        {
+            using HttpClient client = new() { BaseAddress = new Uri(app.Urls.First()) };
+            using HttpResponseMessage response = await client.SendAsync(RefreshContextRequest(), TestContext.Current.CancellationToken).ConfigureAwait(true);
+            response.StatusCode.ShouldBe(member ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable);
+            string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+            body.ShouldNotContain("referencePolicy");
+            body.ShouldNotContain("SetupReferencePolicy");
+            body.ShouldNotContain("setupPolicyFiltered");
+            body.ShouldNotContain(ConversationIdValue);
+            if (member)
+            {
+                using JsonDocument document = JsonDocument.Parse(body);
+                document.RootElement.GetProperty("conversations").EnumerateArray().ShouldHaveSingleItem()
+                    .GetProperty("referenceId").GetString().ShouldBe(outsidePage);
+                document.RootElement.GetProperty("excluded").EnumerateArray().ShouldContain(row =>
+                    row.GetProperty("failedCheck").GetString() == "ReferenceKindAllowlist");
+            }
+            else
+            {
+                body.ShouldNotContain(outsidePage);
+            }
+
+            membership.CheckedIds.ShouldContain(outsidePage);
+        }
+        finally
+        {
+            await StopAsync(app).ConfigureAwait(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(ProjectMemoryValidationOutcome.Accepted, HttpStatusCode.OK)]
+    [InlineData(ProjectMemoryValidationOutcome.Stale, HttpStatusCode.ServiceUnavailable)]
+    public async Task RetainedRefreshRequiresCurrentMemoryOwnerEvidence(ProjectMemoryValidationOutcome outcome, HttpStatusCode expected)
+    {
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            ReferencePolicy = [new(ProjectContextSourceKind.Memory, MemoryRefId, ProjectSetupReferenceDisposition.Required)],
+        };
+        WebApplication app = await StartAppAsync("tenant-a", "principal-a", includeMemoryReference: true,
+            memoryRecheckOutcome: outcome, setup: setup).ConfigureAwait(true);
+        try
+        {
+            using HttpClient client = new() { BaseAddress = new Uri(app.Urls.First()) };
+            using HttpResponseMessage response = await client.SendAsync(RefreshContextRequest(), TestContext.Current.CancellationToken).ConfigureAwait(true);
+            response.StatusCode.ShouldBe(expected);
+            string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+            body.ShouldNotContain("referencePolicy");
+            if (expected == HttpStatusCode.OK) body.ShouldContain(MemoryRefId);
+            else body.ShouldNotContain(MemoryRefId);
+        }
+        finally
+        {
+            await StopAsync(app).ConfigureAwait(true);
+        }
+    }
+
     [Fact]
     public async Task RefreshProjectContext_IdempotencyKeyPresent_ReturnsValidationProblem()
     {
@@ -728,13 +801,15 @@ public sealed class RefreshProjectContextTests
         IProjectConversationDirectory? conversationDirectoryOverride = null,
         IProjectTenantAccessProjectionStore? tenantAccessStoreOverride = null,
         IProjectFolderDirectory? folderDirectoryOverride = null,
-        IProjectMemoryDirectory? memoryDirectoryOverride = null)
+        IProjectMemoryDirectory? memoryDirectoryOverride = null,
+        ProjectSetup? setup = null,
+        IProjectConversationMembershipDirectory? membership = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = Environments.Development });
         builder.Configuration["urls"] = "http://127.0.0.1:0";
         builder.Services.AddProjectsServer();
         builder.Services.RemoveAll<Hexalith.Projects.Server.Conversations.IProjectConversationMembershipDirectory>();
-        builder.Services.AddSingleton<Hexalith.Projects.Server.Conversations.IProjectConversationMembershipDirectory, CurrentProjectConversationMembership>();
+        builder.Services.AddSingleton<IProjectConversationMembershipDirectory>(membership ?? new CurrentProjectConversationMembership());
         builder.Services.RemoveAll<IProjectEventStoreAuthorizationValidator>();
         builder.Services.AddSingleton<IProjectEventStoreAuthorizationValidator, AllowingProjectEventStoreAuthorizationValidator>();
         builder.Services.RemoveAll<IProjectDaprPolicyEvidenceProvider>();
@@ -801,7 +876,7 @@ public sealed class RefreshProjectContextTests
             Name: "Refresh Project",
             Description: "metadata-only context refresh",
             SetupMetadata: "metadata",
-            Setup: null,
+            Setup: setup,
             ProjectFolder: new ProjectFolderReference(
                 FolderId: projectFolderState == ReferenceState.Pending ? null : FolderIdValue,
                 DisplayName: "Context Folder",

@@ -39,7 +39,8 @@ public sealed record ConversationStartAdmissionSnapshot(
             snapshot.Components
                 .Where(component => component.Name is
                     "Project" or "Folder" or "Setup" or "FirstResponseAuthorization"
-                    || (snapshot.ResponseState == AdmissionResponseState.Partial && component.Name == "References"))
+                    || (component.Name == "References" && (snapshot.ResponseState == AdmissionResponseState.Partial
+                        || snapshot.ResponseState == AdmissionResponseState.Complete && component.Reason == "setup-policy-applied")))
                 .Select(static component => new ConversationStartComponent(
                     component.Name,
                     component.Included,

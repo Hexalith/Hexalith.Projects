@@ -18,6 +18,7 @@ using System.Threading.Tasks;
 
 using ConversationTenantId = Hexalith.Conversations.Contracts.Identifiers.TenantId;
 using ConversationId = Hexalith.Conversations.Contracts.Identifiers.ConversationId;
+using Hexalith.Projects.Context;
 using Hexalith.Projects.Contracts.Commands;
 using Hexalith.Projects.Contracts.Identifiers;
 using Hexalith.Projects.Contracts.Models;
@@ -770,7 +771,7 @@ public static partial class ProjectsDomainServiceEndpoints
                 detail.CreatedAt,
                 detail.UpdatedAt,
                 detail.SetupMetadata,
-                detail.Setup,
+                ProjectContextSafeMetadata.WithoutPrivatePolicy(detail.Setup),
                 new ContextActivationResponse(
                     detail.Lifecycle == ProjectLifecycle.Active,
                     detail.Lifecycle == ProjectLifecycle.Active ? null : "archived"),
@@ -845,7 +846,7 @@ public static partial class ProjectsDomainServiceEndpoints
                 detail.CreatedAt,
                 detail.UpdatedAt,
                 detail.SetupMetadata,
-                detail.Setup,
+                ProjectContextSafeMetadata.WithoutPrivatePolicy(detail.Setup),
                 new ProjectOperatorContextActivation(
                     detail.Lifecycle == ProjectLifecycle.Active,
                     detail.Lifecycle == ProjectLifecycle.Active ? null : "archived"),
@@ -1615,7 +1616,7 @@ public static partial class ProjectsDomainServiceEndpoints
             return ValidationProblem(correlationId, taskId, "body");
         }
 
-        if (body is null || !string.Equals(body.RequestSchemaVersion, "v1", StringComparison.Ordinal) || body.ProjectSetup is null)
+        if (body is null || !string.Equals(body.RequestSchemaVersion, "v1", StringComparison.Ordinal) || body.ProjectSetup is not { } setup)
         {
             return ValidationProblem(correlationId, taskId, body?.ProjectSetup is null ? "projectSetup" : "requestSchemaVersion");
         }
@@ -1623,7 +1624,8 @@ public static partial class ProjectsDomainServiceEndpoints
         UpdateProjectSetup command = new(
             tenantContext.AuthoritativeTenantId!,
             new ProjectId(projectId),
-            body.ProjectSetup,
+            new ProjectSetup(setup.Goals, setup.UserInstructions, setup.PreferredSourceKinds, setup.ExcludedSourceKinds,
+                setup.ConversationStartDefaults),
             tenantContext.PrincipalId!,
             correlationId!,
             taskId!,
@@ -2525,7 +2527,15 @@ public static partial class ProjectsDomainServiceEndpoints
 
     private sealed record UpdateProjectSetupHttpRequest(
         string? RequestSchemaVersion,
-        ProjectSetup? ProjectSetup);
+        RetainedProjectSetupHttpRequest? ProjectSetup);
+
+    // Keep the existing request shape closed even though the domain Setup can carry a private task policy.
+    private sealed record RetainedProjectSetupHttpRequest(
+        IReadOnlyList<string> Goals,
+        IReadOnlyList<string> UserInstructions,
+        IReadOnlyList<ProjectContextSourceKind> PreferredSourceKinds,
+        IReadOnlyList<ProjectContextSourceKind> ExcludedSourceKinds,
+        ConversationStartDefaults? ConversationStartDefaults);
 
     private sealed record ArchiveProjectHttpRequest(
         string? ArchiveIntent,

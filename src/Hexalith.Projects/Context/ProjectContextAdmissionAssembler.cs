@@ -53,6 +53,14 @@ public static class ProjectContextAdmissionAssembler
             return ProjectContextAdmission.SafeDenial(context.ProjectId);
         }
 
+        if (context.AssemblyOutcome == ProjectContextAssemblyOutcome.Unavailable)
+        {
+            return Unavailable(context.ProjectId, context.Lifecycle, asOf, projectVersion,
+                projectCurrent: true, folderIncluded: false, setupCurrent: false,
+                authorizationCurrent: !IsRequiredEvidenceStale(tenantAccess, context.Freshness),
+                ProjectContextUnavailableCause.MissingOrStaleRequiredContext);
+        }
+
         int candidateCount = CountCandidates(references);
         if (candidateCount > ProjectContextReadLimits.MaxReferences
             || HasDuplicateIdentities(references)
@@ -98,7 +106,9 @@ public static class ProjectContextAdmissionAssembler
                 ProjectContextUnavailableCause.CorruptionOrAuthorizationUncertainty);
         }
 
-        if (!ownerBackedTrustAvailable && references.Conversations.Count > 0)
+        if (!ownerBackedTrustAvailable && references.Conversations.Any(evidence =>
+            evidence.TrustSignal != ProjectConversationTrustSignal.Current
+            || references.OwnerVerifiedConversationIds?.Contains(evidence.ConversationId) != true))
         {
             return Unavailable(
                 context.ProjectId,
@@ -119,7 +129,11 @@ public static class ProjectContextAdmissionAssembler
         List<ProjectContextEvaluation> evaluations = [.. assembled.Evaluations];
 
         ProjectSetup setup = context.Setup ?? ProjectSetup.Empty;
-        ApplyExcludedSourceKinds(setup, files, memories, conversations, excluded, evaluations);
+        bool setupFiltered = evaluations.Any(static evaluation =>
+            evaluation.Diagnostic == ProjectContextInclusionDiagnostic.SetupPolicyFiltered);
+        string referencesReason = setupFiltered ? "setup-policy-filtered"
+            : setup.ReferencePolicy is { Count: > 0 } ? "setup-policy-applied"
+            : excluded.Count > 0 ? "optional-omission" : "current";
 
         files = SortRefs(files);
         memories = SortRefs(memories);
@@ -171,7 +185,7 @@ public static class ProjectContextAdmissionAssembler
                     setupCurrent: true,
                     authorizationCurrent: true,
                     referencesUsable: true,
-                    referencesReason: hasOptionalOmission ? "optional-omission" : "current"),
+                    referencesReason: referencesReason),
                 recovery));
     }
 
@@ -336,6 +350,83 @@ public static class ProjectContextAdmissionAssembler
         RelocateByKind(ConversationKind, excludedKinds, conversations, excluded, evaluations);
     }
 
+    /// <summary>Filters only independently included candidates and verifies the required subset.</summary>
+    internal static bool ApplySetupPolicy(
+        ProjectSetup setup,
+        ProjectContextReference? folder,
+        List<ProjectContextReference> files,
+        List<ProjectContextReference> memories,
+        List<ProjectContextReference> conversations,
+        List<ProjectContextExclusion> excluded,
+        List<ProjectContextEvaluation> evaluations,
+        ProjectContextReferenceEvidence evidence,
+        bool current)
+    {
+        ApplyExcludedSourceKinds(setup, files, memories, conversations, excluded, evaluations);
+        if (setup.ReferencePolicy is not { Count: > 0 } policy)
+        {
+            return true;
+        }
+
+        if (policy.Count >= ProjectContextReadLimits.MaxReferences)
+        {
+            return false;
+        }
+
+        Dictionary<(string Kind, string Id), ProjectSetupReferenceDisposition> rules = new(policy.Count);
+        foreach (ProjectSetupReferenceRule rule in policy)
+        {
+            if (rule is null || MapSourceKind(rule.Kind) is not { } kind || string.IsNullOrWhiteSpace(rule.ReferenceId)
+                || !Enum.IsDefined(rule.Disposition) || !rules.TryAdd((kind, rule.ReferenceId), rule.Disposition))
+            {
+                return false;
+            }
+        }
+
+        bool hasAllowlist = rules.Any(static rule => rule.Key.Kind != FolderKind
+            && rule.Value is ProjectSetupReferenceDisposition.Include or ProjectSetupReferenceDisposition.Required);
+
+        Filter(files);
+        Filter(memories);
+        Filter(conversations);
+
+        HashSet<(string, string)> included = files.Concat(memories).Concat(conversations)
+            .Select(static reference => (reference.ReferenceKind, reference.ReferenceId)).ToHashSet();
+        if (folder is not null)
+        {
+            included.Add((folder.ReferenceKind, folder.ReferenceId));
+        }
+
+        return rules.All(rule => rule.Value != ProjectSetupReferenceDisposition.Required
+            || current && included.Contains(rule.Key) && HasCurrentOwnerProof(rule.Key.Kind, rule.Key.Id));
+
+        bool HasCurrentOwnerProof(string kind, string id) => kind switch
+        {
+            FolderKind => true, // The authorized mandatory Project Folder is an existing required component.
+            ConversationKind => evidence.OwnerVerifiedConversationIds?.Contains(id) == true,
+            FileKind => evidence.OwnerVerifiedFileIds?.Contains(id) == true,
+            MemoryKind => evidence.OwnerVerifiedMemoryIds?.Contains(id) == true,
+            _ => false,
+        };
+
+        void Filter(List<ProjectContextReference> references)
+        {
+            for (int i = references.Count - 1; i >= 0; i--)
+            {
+                ProjectContextReference reference = references[i];
+                bool named = rules.TryGetValue((reference.ReferenceKind, reference.ReferenceId), out ProjectSetupReferenceDisposition disposition);
+                if (named ? disposition != ProjectSetupReferenceDisposition.Exclude : !hasAllowlist)
+                {
+                    continue;
+                }
+
+                references.RemoveAt(i);
+                Exclude(reference, ReferenceState.Excluded, ProjectContextInclusionCheck.SetupReferencePolicy,
+                    ProjectContextInclusionDiagnostic.SetupPolicyFiltered, excluded, evaluations);
+            }
+        }
+    }
+
     private static void RelocateByKind(
         string kind,
         HashSet<string> excludedKinds,
@@ -354,8 +445,8 @@ public static class ProjectContextAdmissionAssembler
             Exclude(
                 reference,
                 ReferenceState.Excluded,
-                ProjectContextInclusionCheck.ReferenceKindAllowlist,
-                diagnostic: null,
+                ProjectContextInclusionCheck.SetupReferencePolicy,
+                ProjectContextInclusionDiagnostic.SetupPolicyFiltered,
                 excluded,
                 evaluations);
         }

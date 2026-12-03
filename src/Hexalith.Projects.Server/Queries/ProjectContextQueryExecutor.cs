@@ -16,6 +16,7 @@ using Hexalith.Projects.Aggregates.Project;
 using Hexalith.Projects.Authorization;
 using Hexalith.Projects.Context;
 using Hexalith.Projects.Contracts.Models;
+using Hexalith.Projects.Contracts.Queries;
 using Hexalith.Projects.Contracts.Ui;
 using Hexalith.Projects.Projections.ProjectDetail;
 using Hexalith.Projects.Server.Projections.ConversationStartSetup;
@@ -166,7 +167,9 @@ public sealed class ProjectContextQueryExecutor(
             return ProjectContextAdmission.SafeDenial(projectId);
         }
 
-        if (HasTooManyCandidates(detail) || HasTooManyCandidates(finalDetail))
+        if (HasTooManyCandidates(detail) || HasTooManyCandidates(finalDetail)
+            || !ProjectContextConversationEvidenceResolver.FitsBudget(finalDetail.Setup,
+                (long)(finalDetail.FileReferences?.Count ?? 0) + (finalDetail.MemoryReferences?.Count ?? 0)))
         {
             return ProjectContextAdmissionAssembler.Unavailable(
                 projectId,
@@ -217,6 +220,17 @@ public sealed class ProjectContextQueryExecutor(
         bool currentMembership = !string.IsNullOrWhiteSpace(conversationId) && membership is not null
             && await membership.IsCurrentMemberAsync(query.TenantId, projectId, conversationId,
                 query.OriginalActorId ?? query.UserId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<ProjectContextConversationEvidence> conversations = currentMembership
+            ? await ProjectContextConversationEvidenceResolver.ResolveAsync(detail.Setup, [], conversationId, membership,
+                query.TenantId, projectId, query.OriginalActorId ?? query.UserId, query.CorrelationId, asOf, cancellationToken)
+                .ConfigureAwait(false)
+            : [];
+        if (currentMembership && detail.Setup?.ReferencePolicy?.Any(static rule => rule.Kind == ProjectContextSourceKind.Conversation) == true)
+        {
+            currentMembership = await membership!.IsCurrentMemberAsync(query.TenantId, projectId, conversationId!,
+                query.OriginalActorId ?? query.UserId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
+        }
+
         if (!_principalBinding.TryBind(query, out _)) return ProjectContextAdmission.SafeDenial(projectId);
         ProjectAuthorizationResult disclosure = await _authorizationGate.AuthorizeSupportedReadAsync(projectId,
             tenantContext, httpContext, query.CorrelationId, taskId: null, LoadDetailAsync, cancellationToken).ConfigureAwait(false);
@@ -240,11 +254,10 @@ public sealed class ProjectContextQueryExecutor(
         }
 
         asOf = (timeProvider ?? TimeProvider.System).GetUtcNow();
-        ProjectContextReferenceEvidence references = new(
-            detail.ProjectFolder,
-            detail.FileReferences,
-            detail.MemoryReferences,
-            Conversations: []);
+        ProjectContextReferenceEvidence references = new(detail.ProjectFolder, detail.FileReferences, detail.MemoryReferences, conversations)
+        {
+            OwnerVerifiedConversationIds = conversations.Select(item => item.ConversationId).ToHashSet(StringComparer.Ordinal),
+        };
         return ProjectContextSafeMetadata.Sanitize(_inclusionPolicy.AssembleAdmission(
             new ProjectContextAssemblyContext(
                 query.TenantId,
@@ -351,6 +364,7 @@ public sealed class ProjectContextQueryExecutor(
             && SequencesEqual(initial.UserInstructions, final.UserInstructions)
             && SequencesEqual(initial.PreferredSourceKinds, final.PreferredSourceKinds)
             && SequencesEqual(initial.ExcludedSourceKinds, final.ExcludedSourceKinds)
+            && SequencesEqual(initial.ReferencePolicy, final.ReferencePolicy)
             && EqualityComparer<ConversationStartDefaults?>.Default.Equals(
                 initial.ConversationStartDefaults,
                 final.ConversationStartDefaults);

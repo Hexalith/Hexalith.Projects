@@ -6,6 +6,7 @@
 namespace Hexalith.Projects.Contracts.Events;
 
 using System;
+using System.Text.Json.Serialization;
 
 using Hexalith.Projects.Contracts.Models;
 
@@ -30,4 +31,17 @@ public sealed record ProjectSetupUpdated(
     string TaskId,
     string IdempotencyKey,
     string IdempotencyFingerprint,
-    DateTimeOffset OccurredAt) : IProjectEvent;
+    DateTimeOffset OccurredAt) : IProjectEvent
+{
+    /// <summary>Gets the deterministic task-step key, absent on historical updates.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TaskStepKey { get; init; }
+
+    /// <summary>Gets the expected pre-commit Project stream version, absent on historical updates.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ExpectedProjectVersion { get; init; }
+
+    /// <summary>Gets the admitting credential kind, absent on historical updates.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProjectSetupCredentialKind? CredentialKind { get; init; }
+}
