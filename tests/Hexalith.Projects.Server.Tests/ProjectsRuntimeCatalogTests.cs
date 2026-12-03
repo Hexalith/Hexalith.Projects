@@ -155,6 +155,62 @@ public sealed class ProjectsRuntimeCatalogTests
         }).Build();
     }
 
+    /// <summary>Binds compiled route admission to the executable identity and required manifest POST grants.</summary>
+    [Fact]
+    public void CompiledCatalogReceiversMatchManifestComposition()
+    {
+        using var manifest = JsonDocument.Parse(File.ReadAllBytes(
+            Path.Combine(AppContext.BaseDirectory, "hexalith.module-manifest.v2.json")));
+        var module = manifest.RootElement.GetProperty("modules").EnumerateArray().Single();
+        var identity = module.GetProperty("identity");
+        string domainName = ProjectsServerModule.DomainName;
+        identity.GetProperty("moduleId").GetString().ShouldBe(domainName);
+        var domain = module.GetProperty("surfaces").GetProperty("interfaces").EnumerateArray()
+            .Single(item => item.GetProperty("name").GetString() == domainName + "-domain");
+        domain.GetProperty("server").GetString().ShouldBe("domain");
+        domain.GetProperty("protocol").GetString().ShouldBe("http");
+        domain.GetProperty("routePrefix").GetString().ShouldBe("/");
+        domain.GetProperty("exposure").GetString().ShouldBe("internal-only");
+        domain.GetProperty("surfaceClass").GetString().ShouldBe("service");
+        domain.GetProperty("authorization").GetProperty("policy").GetString().ShouldBe(EventStoreDomainServicePolicies.AnyWorkload);
+        var server = identity.GetProperty("servers").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == domain.GetProperty("server").GetString());
+        server.GetProperty("enabled").GetBoolean().ShouldBeTrue();
+        server.GetProperty("required").GetBoolean().ShouldBeTrue();
+        string? appId = server.GetProperty("appId").GetString();
+        // Composition names the executable resource with its Dapr app ID.
+        server.GetProperty("resourceId").GetString().ShouldBe(appId);
+
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.AddProjectsDomainService();
+        using WebApplication app = builder.Build();
+        app.UseEventStoreDomainService();
+
+        var declarations = CompiledRouteCatalogDeclarations.Read([typeof(ProjectsRuntimeCatalogDeclarations).Assembly]);
+        declarations.ShouldAllBe(route => route.Domain == domainName);
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints);
+        var targets = DevelopmentDomainRouteCatalog.Targets(app.Services, endpoints, declarations);
+        var receiverMethods = ProjectsRuntimeCatalogDeclarations.ReceiverMethods;
+        receiverMethods.Keys.Order(StringComparer.Ordinal)
+            .ShouldBe(targets.Select(target => target.RouteId).Order(StringComparer.Ordinal));
+
+        const string caller = EventStoreDomainServiceSecurityExtensions.DefaultCaller;
+        domain.GetProperty("callers").EnumerateArray().Select(item => item.GetString()).ShouldBe(new[] { caller });
+        // Typed receivers need coverage. The exact SDK grant check separately covers auxiliary callbacks.
+        var postPaths = domain.GetProperty("invocationRules").EnumerateArray()
+            .Where(rule => rule.GetProperty("caller").GetString() == caller
+                && rule.GetProperty("verbs").EnumerateArray().Any(verb => verb.GetString() == HttpMethods.Post))
+            .Select(rule => rule.GetProperty("path").GetString())
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (RouteCatalogEntry target in targets)
+        {
+            target.AppId.ShouldBe(appId, $"Dapr app for {target.RouteId}");
+            receiverMethods[target.RouteId].ShouldBe(target.Method, $"SDK receiver for {target.RouteId}");
+            postPaths.ShouldContain("/" + target.Method, $"Manifest POST grant for {target.RouteId}");
+        }
+    }
+
     /// <summary>Checks the manifest POST grants against the actual restricted SDK receiver.</summary>
     [Fact]
     public async Task ManifestGrantsMatchTheRestrictedSdkReceiver()

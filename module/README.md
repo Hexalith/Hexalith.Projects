@@ -2,7 +2,17 @@
 
 `hexalith.module-manifest.v2.json` declares the existing Projects executable domain server. It is a normal owner declaration using the supported v2 schema, independent of Story 6.4 verification. The root `projects` module identity lets public Builds `prepare-build` generate a mapping containing `Hexalith.Projects` and its declared direct references. Builds owns the generated mapping and imports.
 
-The declaration inventories the internal EventStore workload surface of the Projects executable.
+## Route catalog authority
+
+[ProjectsRuntimeCatalogDeclarations](../src/Hexalith.Projects.Contracts/Routing/ProjectsRuntimeCatalogDeclarations.cs) in the compiled Projects Contracts assembly is the only inventory for typed runtime operation admission. It supplies command, query and projection declarations, typed schemas and receiver methods. The manifest binds the executable's composition identity (`projects` module, `domain` server, `projects` Dapr app and `projects-domain` interface) and the finite transport grants for EventStore. Its callback entries describe transport, not individual typed operations. Many typed operations share one SDK receiver, and auxiliary grants such as replay, reconcile and rebuild do not add typed operations.
+
+[ProjectsRuntimeCatalogTests](../tests/Hexalith.Projects.Server.Tests/ProjectsRuntimeCatalogTests.cs) verifies the agreement in three directions.
+
+- `CompiledOwnerMatchesActualProcessorQueriesAndProjectionReceivers` checks the compiled declarations against installed handlers and SDK endpoints.
+- `CompiledCatalogReceiversMatchManifestComposition` checks the module, domain and receiver identities against the compiled declarations and SDK targets. Every typed receiver must have an exact POST grant from EventStore on the bound interface.
+- `ManifestGrantsMatchTheRestrictedSdkReceiver` checks the exact admitted SDK grant set, including auxiliary callbacks. [OrdinaryRunModeCompositionTests](../tests/Hexalith.Projects.Integration.Tests/OrdinaryRunModeCompositionTests.cs) also checks composition grants against the manifest.
+
+For future replacement or retirement of the Projects-owned development catalog and composition, [AD-25](../_bmad-output/planning-artifacts/architecture/architecture-projects-2026-07-15/ARCHITECTURE-SPINE.md#ad-25--adopted-local-execution-uses-a-platform-development-composition-runner) governs the proof. [DW-63](../_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md) remains the historical SDK host qualification record. It does not replace AD-25's retirement gates.
 
 ## Contract provenance
 

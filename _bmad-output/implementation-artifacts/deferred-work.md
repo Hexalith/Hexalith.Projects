@@ -1043,7 +1043,8 @@ source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-s
 reason: Route-catalog authority is split between ProjectsRuntimeCatalogDeclarations and the module manifest with no reconciling check, and the development catalog's retirement owner (DW-63 or AD-25) is contradictory. DW-95 covers callback grants only.
 removal_condition: One source is named the authority, and a test fails when the other disagrees with it.
 gate: none
-status: open
+status: done 2026-12-03
+resolution: Compiled Projects Contracts own typed operation admission. The module manifest binds executable identity and finite transport grants. The catalog test verifies matching module, domain, app, interface and SDK receiver identities plus the required EventStore POST grants. DW-95 retains the exact auxiliary-grant check and AD-25 owns replacement and retirement proof. All 23 package-mode catalog tests passed, and seven manifest drift controls were rejected.
 
 ### DW-110: Move the extra types out of the multi-type Server files.
 
