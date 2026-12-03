@@ -119,7 +119,11 @@ public static class IsolatedLiveE2EFixtureProfile
             .WithEnvironment("Authentication__WorkloadAuthority__KeyId", isolation)
             .WithEnvironment("Authentication__WorkloadAuthority__SigningCertificatePath", Value("CertificatePath"))
             .WithEnvironment("Authentication__WorkloadAuthority__SigningCertificatePassword", certificatePassword);
-        var (state, pubsub) = builder.AddProjectsSharedDaprComponents(Required(configuration, "Dapr:RedisHost"));
+        string redisHost = Required(configuration, "Dapr:RedisHost");
+        var (state, pubsub) = builder.AddProjectsSharedDaprComponents(redisHost);
+        var conversationStartStore = builder.AddDaprComponent("projects-conversation-start-setup", "state.redis")
+            .WithMetadata("redisHost", redisHost)
+            .WithMetadata("keyPrefix", "name");
         foreach (var resource in new[] { gateway, tenants, projects, workers })
         {
             string name = resource.Resource.Name;
@@ -154,6 +158,7 @@ public static class IsolatedLiveE2EFixtureProfile
                         PlacementHostAddress = Required(configuration, "Dapr:PlacementHostAddress"),
                         SchedulerHostAddress = Required(configuration, "Dapr:SchedulerHostAddress"),
                     }).WithReference(state).WithReference(pubsub);
+                    if (name == ProjectsAspireModule.ProjectsAppId) _ = sidecar.WithReference(conversationStartStore);
                     sidecar.Resource.Annotations.Add(new EnvironmentCallbackAnnotation(context => context.EnvironmentVariables["NAMESPACE"] = isolation));
                 });
         }

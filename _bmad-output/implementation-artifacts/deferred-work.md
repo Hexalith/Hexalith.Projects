@@ -1918,6 +1918,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Qualify Conversation-start projection persistence in the isolated browser topology.
   evidence: The browser fixture grants named projection callbacks but attaches only the shared state and pub/sub components. The pre-migration fixture had the same gap. Bind the named Conversation-start store to Projects in that fixture and observe its persisted result after admitted delivery.
+  status: done 2026-12-03
+  resolution: The isolated AppHost binds the named Redis setup store only to Projects. Authenticated create and archive delivery persisted the expected row at source sequence 3 with matching timestamps and lifecycle, SHA-256 ae9cbe9ad5278c886f1815e413e79d76208127e75dd1672c60045bbf7bd69946. The live proof used a temporary correction to the Builds source mapper. Twelve AppHost profile tests and 29 catalog guards passed. The later browser smoke failed its separate protected-detail assertion.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Diagnose intermittent Folder owner unavailability during fresh paging after full Project replay.

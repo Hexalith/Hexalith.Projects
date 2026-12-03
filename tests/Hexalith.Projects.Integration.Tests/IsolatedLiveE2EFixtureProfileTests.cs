@@ -9,7 +9,13 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 
+using global::Aspire.Hosting.ApplicationModel;
+
+using CommunityToolkit.Aspire.Hosting.Dapr;
+
 using Hexalith.Projects.AppHost;
+using Hexalith.Projects.Aspire;
+using Hexalith.Projects.Server.Projections.ConversationStartSetup;
 
 using Microsoft.Extensions.Configuration;
 
@@ -95,7 +101,7 @@ public sealed class IsolatedLiveE2EFixtureProfileTests : IDisposable
     }
 
 #if SUPPORTED_PROJECT_READ_SOURCE
-    /// <summary>Checks the callback grants and receipt-key scope emitted by the actual isolated compatibility AppHost profile.</summary>
+    /// <summary>Checks callback grants, receipt-key scope and Conversation-start store ownership in the isolated compatibility AppHost.</summary>
     [Fact]
     public async Task IsolatedAppHostComposesManifestCallbackGrantsAsync()
     {
@@ -137,6 +143,14 @@ public sealed class IsolatedLiveE2EFixtureProfileTests : IDisposable
 
         await OrdinaryRunModeCompositionTests.VerifyProjectsCallbackGrantsAsync(builder).ConfigureAwait(true);
         await OrdinaryRunModeCompositionTests.VerifyHumanAuthorityReceiptKeyScopeAsync(builder, _values[Prefix + "ReceiptKey"]!).ConfigureAwait(true);
+
+        IDaprComponentResource store = builder.Resources.OfType<IDaprComponentResource>()
+            .Where(resource => resource.Name == ConversationStartSetupProjectionHandler.StoreName).ShouldHaveSingleItem();
+        store.Type.ShouldBe("state.redis");
+        builder.Resources.Where(resource => resource.Annotations.OfType<DaprSidecarAnnotation>()
+            .SelectMany(annotation => annotation.Sidecar.Annotations.OfType<DaprComponentReferenceAnnotation>())
+            .Any(reference => ReferenceEquals(reference.Component, store)))
+            .ShouldHaveSingleItem().Name.ShouldBe(ProjectsAspireModule.ProjectsAppId);
     }
 #endif
 
