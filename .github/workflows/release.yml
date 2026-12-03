@@ -159,6 +159,73 @@ jobs:
         with:
           platform-revision: ${{ steps.g6-platform.outputs.revision }}
           diagnostics: ${{ env.G6_OUTPUT }}/source-mapping
+      - name: Restore effective G-6 package graphs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapping_workspace="${RUNNER_TEMP}/conversations-source-mapping"
+          mapping_diagnostics="${G6_OUTPUT}/source-mapping"
+          mkdir -p "$mapping_diagnostics"
+          mapping_json="${mapping_diagnostics}/conversations.json"
+          mapping_env="${mapping_diagnostics}/conversations.env"
+          mapping_builds_root="${PWD}/references/Hexalith.Builds"
+          mapping_assembly="${mapping_builds_root}/src/libraries/Hexalith.Builds.Module.Cli/bin/Release/net11.0/Hexalith.Builds.Module.Cli.dll"
+          rm -rf "$mapping_workspace"
+          mapping_status=0
+          (
+            cd "$mapping_builds_root" || exit "$?"
+            dotnet build src/libraries/Hexalith.Builds.Module.Cli/Hexalith.Builds.Module.Cli.csproj \
+              --configuration Release -m:1 /nr:false
+          ) > "${mapping_diagnostics}/build.stdout.log" 2> "${mapping_diagnostics}/build.stderr.log" || mapping_status=$?
+          if (( mapping_status != 0 )); then
+            cat "${mapping_diagnostics}/build.stdout.log" "${mapping_diagnostics}/build.stderr.log"
+            exit "$mapping_status"
+          fi
+          mapping_status=0
+          (
+            cd references/Hexalith.Conversations || exit "$?"
+            dotnet "$mapping_assembly" \
+              prepare-build \
+              --manifest module/hexalith.module-manifest.v2.json \
+              --mode source \
+              --workspace "$mapping_workspace" \
+              --output json
+          ) > "$mapping_json" 2> "${mapping_diagnostics}/prepare.stderr.log" || mapping_status=$?
+          if (( mapping_status != 0 )); then
+            cat "${mapping_diagnostics}/prepare.stderr.log"
+            exit "$mapping_status"
+          fi
+          python3 - "$mapping_json" "$mapping_env" <<'PY'
+          import json
+          import sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          if data.get("status") != "prepared":
+              raise SystemExit("Conversations source mapping was not prepared")
+          environment = data["buildPreparation"]["environment"]
+          with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as handle:
+              for key in sorted(environment):
+                  value = environment[key]
+                  if not isinstance(value, str) or any(ord(character) < 32 for character in value):
+                      raise SystemExit(f"invalid mapping environment value for {key}")
+                  handle.write(f"{key}={value}\n")
+          PY
+          mapping_args=()
+          while IFS= read -r assignment || [ -n "$assignment" ]; do
+            mapping_args+=("$assignment")
+          done < "$mapping_env"
+          while IFS= read -r project; do
+            # Jérôme Piquot, 2026-10-03: “Unset CI in restore (Recommended)”.
+            # This dedicated Debug source proof retains the normal package-only CI guard.
+            if [[ "$project" == references/Hexalith.Conversations/* ]]; then
+              env -u CI "${mapping_args[@]}" dotnet restore "$project" -p:UseHexalithProjectReferences=true
+            elif [[ "$project" == references/Hexalith.McpCli/* ]]; then
+              env -u CI bash tools/qualification/g6_mcpcli_dotnet.sh restore "$project" -p:UseHexalithProjectReferences=true -p:HexalithConversationsFromSource=false
+            else
+              # Conversations source projects require their own mapping. Keep that module on
+              # packages while the rest of this source graph is restored.
+              env -u CI dotnet restore "$project" -p:UseHexalithProjectReferences=true -p:HexalithConversationsFromSource=false
+            fi
+          done < <(jq -r '.resolvedProjects[]' tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json)
       - name: Run fresh exact-source G-6 qualifier
         run: >-
           python3 tools/qualification/run_g6_current.py
