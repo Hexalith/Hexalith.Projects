@@ -1938,6 +1938,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Settle whether the Projects executable needs the human authority receipt signing key in its declared secrets.
   evidence: Review finding B8, unverified. All three AppHost profiles pass Authentication__HumanAuthorityReceipt__SigningKey to Projects, but module/hexalith.module-manifest.v2.json integration.secrets lists only APP_API_TOKEN, WorkloadIssuer:ClientSecret and BoundStreamRead:PrivateKey. A grep finds the key read by the EventStore gateway (CommandsController) and no Projects Server source. Settle it by checking whether the Projects executable or its SDK reads the key; if it does, a deployment built from the declaration lacks it (medium), otherwise remove the Projects environment entry.
+  status: done 2026-12-03
+  resolution: Projects does not sign or verify human authority receipts. EventStore signs for the Folders audience. Projects-owned ordinary, isolated, supported-read and package fixture compositions retain the key only on the gateway and the actual Folders verifier. The manifest correctly omits this key from Projects. Five Debug/source AppHost model cases, both actual Release package AppHost model cases and the package credential smoke passed. The package fixture Release build passed with no warnings or errors. PlatformLocalProfile remains an independently owned binding.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Verify that Durable Task rows written before the failure count existed load and resume under the new candidate.

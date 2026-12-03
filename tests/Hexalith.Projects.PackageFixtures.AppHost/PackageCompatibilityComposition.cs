@@ -99,6 +99,7 @@ public static class PackageCompatibilityComposition
             => builder.AddParameter("isolated-fixture-" + name, () => Value(key), secret: true);
         var certificatePassword = Secret("certificate-password", "CertificatePassword");
         var receipt = Secret("receipt", "ReceiptKey");
+        _ = gateway.WithEnvironment("Authentication__HumanAuthorityReceipt__SigningKey", receipt);
         var authority = builder.AddPrebuiltProject("live-fixture-authority", new global::Projects.Hexalith_Projects_PackageFixtures().ProjectPath, withHttps: true)
             .WithArgs("--authority")
             .WithEnvironment("Kestrel__Certificates__Default__Path", Value("CertificatePath"))
@@ -137,7 +138,6 @@ public static class PackageCompatibilityComposition
                 .WithEnvironment("Authentication__WorkloadJwtBearer__RequireHttpsMetadata", "true")
                 .WithEnvironment("Authentication__WorkloadJwtBearer__SigningKey", string.Empty)
                 .WithEnvironment("Authentication__WorkloadJwtBearer__AllowedAlgorithms__0", "RS256")
-                .WithEnvironment("Authentication__HumanAuthorityReceipt__SigningKey", receipt)
                 .WithDaprSidecar(sidecar =>
                 {
                     _ = sidecar.WithOptions(new DaprSidecarOptions

@@ -20,7 +20,7 @@ public sealed class SupportedProjectReadTopologyTests : IDisposable
 {
     private readonly List<string> _directories = [];
 #if SUPPORTED_PROJECT_READ_SOURCE
-    /// <summary>Checks the grants emitted by the actual supported-read AppHost profile.</summary>
+    /// <summary>Checks the callback grants and receipt-key scope emitted by the actual supported-read AppHost profile.</summary>
     [Fact]
     public async Task SupportedReadAppHostComposesManifestCallbackGrantsAsync()
     {
@@ -33,6 +33,7 @@ public sealed class SupportedProjectReadTopologyTests : IDisposable
         await using var lifetime = builder.ConfigureAwait(true);
 
         await OrdinaryRunModeCompositionTests.VerifyProjectsCallbackGrantsAsync(builder).ConfigureAwait(true);
+        await OrdinaryRunModeCompositionTests.VerifyHumanAuthorityReceiptKeyScopeAsync(builder, inputs["Projects:SupportedReads:ReceiptKey"]!, foldersVerify: true).ConfigureAwait(true);
     }
 #endif
 

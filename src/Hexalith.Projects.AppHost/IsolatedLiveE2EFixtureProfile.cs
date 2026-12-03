@@ -106,6 +106,7 @@ public static class IsolatedLiveE2EFixtureProfile
             => builder.AddParameter("isolated-fixture-" + name, () => Value(key), secret: true);
         var certificatePassword = Secret("certificate-password", "CertificatePassword");
         var receipt = Secret("receipt", "ReceiptKey");
+        _ = gateway.WithEnvironment("Authentication__HumanAuthorityReceipt__SigningKey", receipt);
         var authority = builder.AddDotnetProject("live-fixture-authority", new global::Projects.Hexalith_Projects_ReadAuthority().ProjectPath)
             .WithHttpsEndpoint(name: "https").WithHttpEndpoint(name: "http").WithHttpHealthCheck("/alive")
             .WithEnvironment("Kestrel__Certificates__Default__Path", Value("CertificatePath"))
@@ -141,7 +142,6 @@ public static class IsolatedLiveE2EFixtureProfile
                 .WithEnvironment("Authentication__WorkloadJwtBearer__RequireHttpsMetadata", "true")
                 .WithEnvironment("Authentication__WorkloadJwtBearer__SigningKey", string.Empty)
                 .WithEnvironment("Authentication__WorkloadJwtBearer__AllowedAlgorithms__0", "RS256")
-                .WithEnvironment("Authentication__HumanAuthorityReceipt__SigningKey", receipt)
                 .WithDaprSidecar(sidecar =>
                 {
                     _ = sidecar.WithOptions(new DaprSidecarOptions

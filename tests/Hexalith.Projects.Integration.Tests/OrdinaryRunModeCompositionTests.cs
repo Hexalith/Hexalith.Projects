@@ -152,9 +152,7 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
         ownerKeys.Distinct().Count().ShouldBe(2);
         gatewayEnvironment.Keys.Where(static key => key.StartsWith("Authentication__BoundStreamRead__PublicKeys__", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal).ShouldBe(["Authentication__BoundStreamRead__PublicKeys__projects", "Authentication__BoundStreamRead__PublicKeys__tenants"]);
-        ParameterResource receipt = gatewayEnvironment["Authentication__HumanAuthorityReceipt__SigningKey"].ShouldBeOfType<ParameterResource>();
-        receipt.Secret.ShouldBeTrue();
-        projectsEnvironment["Authentication__HumanAuthorityReceipt__SigningKey"].ShouldBeSameAs(receipt);
+        await VerifyHumanAuthorityReceiptKeyScopeAsync(builder, inputs[Prefix + "Workload:HumanAuthorityReceiptSigningKey"]!).ConfigureAwait(true);
         projectsEnvironment["Projects__DevelopmentRouteCatalog__Enabled"].ShouldBe("true");
         IDaprSidecarResource sidecar = projects.Annotations.OfType<DaprSidecarAnnotation>().Single().Sidecar;
         sidecar.Annotations.OfType<DaprComponentReferenceAnnotation>()
@@ -267,6 +265,27 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
     {
         var environment = await EnvironmentAsync(Resource(builder, "projects"), builder.ExecutionContext).ConfigureAwait(true);
         Grants(environment).ShouldBe(ManifestCallbacks());
+    }
+
+    /// <summary>Checks that only the EventStore signer and, when present, the real Folders verifier get the receipt key.</summary>
+    internal static async Task VerifyHumanAuthorityReceiptKeyScopeAsync(IDistributedApplicationTestingBuilder builder, string expectedKey, bool foldersVerify = false)
+    {
+        const string key = "Authentication__HumanAuthorityReceipt__SigningKey";
+        var gatewayEnvironment = await EnvironmentAsync(Resource(builder, "eventstore"), builder.ExecutionContext).ConfigureAwait(true);
+        ParameterResource receipt = gatewayEnvironment[key].ShouldBeOfType<ParameterResource>();
+        receipt.Secret.ShouldBeTrue();
+        string? value = await receipt.GetValueAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+        string.Equals(value, expectedKey, StringComparison.Ordinal).ShouldBeTrue();
+
+        IResource? folders = foldersVerify ? Resource(builder, "folders") : null;
+        foreach (var resource in builder.Resources.OfType<DotnetProjectResource>().Where(static resource => resource.Name != "eventstore"))
+        {
+            var environment = await EnvironmentAsync(resource, builder.ExecutionContext).ConfigureAwait(true);
+            if (ReferenceEquals(resource, folders))
+                environment[key].ShouldBeSameAs(receipt);
+            else
+                environment.Keys.ShouldNotContain(key, resource.Name);
+        }
     }
 
     /// <summary>Completes the private model's Dapr discovery configuration for catalog composition.</summary>

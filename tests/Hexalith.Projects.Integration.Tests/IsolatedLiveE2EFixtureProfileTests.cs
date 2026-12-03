@@ -95,7 +95,7 @@ public sealed class IsolatedLiveE2EFixtureProfileTests : IDisposable
     }
 
 #if SUPPORTED_PROJECT_READ_SOURCE
-    /// <summary>Checks the grants emitted by the actual isolated compatibility AppHost profile.</summary>
+    /// <summary>Checks the callback grants and receipt-key scope emitted by the actual isolated compatibility AppHost profile.</summary>
     [Fact]
     public async Task IsolatedAppHostComposesManifestCallbackGrantsAsync()
     {
@@ -136,6 +136,7 @@ public sealed class IsolatedLiveE2EFixtureProfileTests : IDisposable
         await using var lifetime = builder.ConfigureAwait(true);
 
         await OrdinaryRunModeCompositionTests.VerifyProjectsCallbackGrantsAsync(builder).ConfigureAwait(true);
+        await OrdinaryRunModeCompositionTests.VerifyHumanAuthorityReceiptKeyScopeAsync(builder, _values[Prefix + "ReceiptKey"]!).ConfigureAwait(true);
     }
 #endif
 

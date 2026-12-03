@@ -178,8 +178,7 @@ public static class PackageActualOwnerComposition
                 .WithEnvironment("Authentication__WorkloadJwtBearer__Issuer", issuer)
                 .WithEnvironment("Authentication__WorkloadJwtBearer__Audience", name)
                 .WithEnvironment("Authentication__WorkloadJwtBearer__AllowedAlgorithms__0", "RS256")
-                .WithEnvironment("Authentication__WorkloadJwtBearer__RequireHttpsMetadata", "true")
-                .WithEnvironment("Authentication__HumanAuthorityReceipt__SigningKey", receipt);
+                .WithEnvironment("Authentication__WorkloadJwtBearer__RequireHttpsMetadata", "true");
             _ = resource.WithDaprSidecar(sidecar =>
             {
                 _ = sidecar.WithOptions(new DaprSidecarOptions
@@ -232,6 +231,8 @@ public static class PackageActualOwnerComposition
             .WithEnvironment("Folders__TenantAccess__MutationFreshnessBudget", OrdinaryTenantAccessFreshnessBudget)
             .WithEnvironment("Folders__TenantAccess__DiagnosticStalenessBudget", OrdinaryTenantAccessFreshnessBudget);
         _ = eventStore.WithEnvironment("Authentication__HumanAuthorityReceipt__SigningKey", receipt);
+        // The Folders domain host verifies human receipts issued by EventStore.
+        _ = folders.WithEnvironment("Authentication__HumanAuthorityReceipt__SigningKey", receipt);
         _ = projects.WithEnvironment("Authentication__BoundStreamRead__PrivateKey", ownerKey)
             .WithEnvironment("EventStore__OwnerQueries__OperationTimeout", "00:00:03");
         ConfigureClient(eventStore, "eventstore", eventStoreSecret);

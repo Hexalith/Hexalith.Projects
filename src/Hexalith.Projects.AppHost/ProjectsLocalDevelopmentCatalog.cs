@@ -129,7 +129,6 @@ internal static class ProjectsLocalDevelopmentCatalog
         string receiptKey = GetRequired("HumanAuthorityReceiptSigningKey");
         var receiptSigningKey = builder.AddParameter("projects-catalog-human-authority-receipt-key", () => receiptKey, secret: true);
         _ = gateway.WithEnvironment("Authentication__HumanAuthorityReceipt__SigningKey", receiptSigningKey);
-        _ = projects.WithEnvironment("Authentication__HumanAuthorityReceipt__SigningKey", receiptSigningKey);
         foreach (var resource in new[] { gateway, projects, tenants })
         {
             _ = resource.WithEnvironment("Authentication__WorkloadJwtBearer__Authority", authority)

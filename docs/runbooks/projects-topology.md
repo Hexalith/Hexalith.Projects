@@ -286,6 +286,10 @@ Tenant access projection. A committed catalog alone does not prove that the subs
 The [DW-114 qualification](../../_bmad-output/implementation-artifacts/spec-dw-114-use-platform-workload-enrollment.md#verification)
 verified the persisted worker projection with only the three catalog receivers.
 
+The EventStore gateway signs human command receipts. The Projects-owned AppHost and package
+fixtures do not pass its signing key to the Projects receiver. The real-owner read fixtures also
+pass the key to the Folders domain host because it verifies those receipts.
+
 ## Health and Readiness
 
 Discover endpoints from the live resource graph; do not copy a prior run's assigned ports:

@@ -8,6 +8,13 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 
+#if !DEBUG
+using global::Aspire.Hosting;
+using global::Aspire.Hosting.ApplicationModel;
+using global::Aspire.Hosting.Dotnet;
+using global::Aspire.Hosting.Testing;
+#endif
+
 using Hexalith.Projects.PackageFixtures;
 using Hexalith.EventStore.Client.Gateway;
 using Hexalith.EventStore.Contracts.Streams;
@@ -20,33 +27,14 @@ using Shouldly;
 
 using Xunit;
 
-/// <summary>Preflights actual private credential issuance and every native public-user surface without AppHost or containers.</summary>
+/// <summary>Preflights private credentials, public-user surfaces, and package composition without starting AppHost resources or containers.</summary>
 public sealed class PackageCredentialMatrixTests
 {
     /// <summary>Runs native input preparation, real local HTTPS/OIDC issuance, signature checks, token selection and owned cleanup.</summary>
     [Fact]
     public async Task NativeAuthorityPreservesBootstrapAndReaderIdentitiesAndSeparateWorkloadTrust()
     {
-        string? isolation = null;
-        async Task<string> DockerAsync(string[] arguments, CancellationToken cancellation)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            switch (arguments[0])
-            {
-                case "create":
-                    string id = new('a', 64);
-                    string file = arguments[Array.IndexOf(arguments, "--cidfile") + 1];
-                    await File.WriteAllTextAsync(file, id, cancellation).ConfigureAwait(true);
-                    return id;
-                case "inspect": return arguments.Contains("{{json .NetworkSettings.Ports}}", StringComparer.Ordinal)
-                    ? "{\"6379/tcp\":[{\"HostIp\":\"127.0.0.1\",\"HostPort\":\"43190\"}]}"
-                    : JsonSerializer.Serialize(new Dictionary<string, string> { ["hexalith.projects-package-fixtures"] = isolation! });
-                case "start": case "rm": case "ps": return string.Empty;
-                default: throw new InvalidOperationException("The offline credential preflight may not start a product backend.");
-            }
-        }
-        FixtureScratch scratch = new(true, DockerAsync);
-        isolation = scratch.Isolation;
+        FixtureScratch scratch = CreateOfflineScratch(actualOwners: true);
         string directory = scratch.Directory;
         await using (scratch.ConfigureAwait(true))
         {
@@ -155,6 +143,49 @@ public sealed class PackageCredentialMatrixTests
         Directory.Exists(directory).ShouldBeFalse();
     }
 
+#if !DEBUG
+    /// <summary>Resolves the real package AppHost model in both modes without launching its resources.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PackageAppHostScopesHumanAuthorityReceiptSigningKeyAsync(bool actualOwners)
+    {
+        FixtureScratch scratch = CreateOfflineScratch(actualOwners);
+        await using var scratchCleanup = scratch.ConfigureAwait(true);
+        FixtureInputs inputs = new(scratch, TestRepositoryRoot.Find(), actualOwners, "main");
+        await using var inputCleanup = inputs.ConfigureAwait(true);
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        await inputs.PrepareAsync(cancellationToken);
+        string configurationFile = scratch.File("configuration.json");
+        using JsonDocument configuration = JsonDocument.Parse(await File.ReadAllBytesAsync(configurationFile, cancellationToken));
+        string expectedKey = configuration.RootElement.GetProperty("Projects").GetProperty("PackageFixtures").GetProperty("ReceiptKey").GetString()!;
+        Type entryPoint = typeof(PackageHost.PackageActualOwnerComposition).Assembly.GetType("Program", throwOnError: true)!;
+        try
+        {
+            var builder = await DistributedApplicationTestingBuilder.CreateAsync(entryPoint, [], (_, settings) =>
+            {
+                settings.EnvironmentName = "Development";
+                settings.DisableDefaults = true;
+                settings.Configuration ??= new ConfigurationManager();
+                settings.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [PackageHost.PackageCompatibilityComposition.EnabledConfigurationKey] = "true",
+                    [PackageHost.PackageActualOwnerComposition.ConfigurationFileKey] = configurationFile,
+                });
+            }, cancellationToken);
+            await using var lifetime = builder.ConfigureAwait(true);
+            DotnetProjectResource folders = builder.Resources.OfType<DotnetProjectResource>().Single(resource => resource.Name == "folders");
+            Path.GetFileName(folders.GetProjectMetadata().ProjectPath)
+                .ShouldBe(actualOwners ? "Hexalith.Folders.Server.csproj" : "Hexalith.Projects.E2E.Fixtures.csproj");
+            await OrdinaryRunModeCompositionTests.VerifyHumanAuthorityReceiptKeyScopeAsync(builder, expectedKey, foldersVerify: actualOwners);
+        }
+        finally
+        {
+            OrdinaryRunModeCompositionTests.DeleteFixtureDaprWorkspace(scratch.Directory);
+        }
+    }
+#endif
+
     /// <summary>Agent, ordinary operator, inspected operator and quarantine administrator keep the original principal and distinct grants.</summary>
     [Theory]
     [InlineData(true, false, false, "agent", "ProjectUser")]
@@ -188,5 +219,30 @@ public sealed class PackageCredentialMatrixTests
         administrator.ShouldContain(claim => claim.Type == "global_admin" && claim.Value == "true");
         administrator.ShouldContain(claim => claim.Type == "eventstore:permission" && claim.Value == "tenants:create");
         administrator.Where(claim => claim.Type == "eventstore:tenant").Select(claim => claim.Value).ShouldBe(["primary"]);
+    }
+
+    private static FixtureScratch CreateOfflineScratch(bool actualOwners)
+    {
+        string? isolation = null;
+        async Task<string> DockerAsync(string[] arguments, CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            switch (arguments[0])
+            {
+                case "create":
+                    string id = new('a', 64);
+                    string file = arguments[Array.IndexOf(arguments, "--cidfile") + 1];
+                    await File.WriteAllTextAsync(file, id, cancellation).ConfigureAwait(true);
+                    return id;
+                case "inspect": return arguments.Contains("{{json .NetworkSettings.Ports}}", StringComparer.Ordinal)
+                    ? "{\"6379/tcp\":[{\"HostIp\":\"127.0.0.1\",\"HostPort\":\"43190\"}]}"
+                    : JsonSerializer.Serialize(new Dictionary<string, string> { ["hexalith.projects-package-fixtures"] = isolation! });
+                case "start": case "rm": case "ps": return string.Empty;
+                default: throw new InvalidOperationException("The offline package tests may not start a product backend.");
+            }
+        }
+        FixtureScratch scratch = new(actualOwners, DockerAsync);
+        isolation = scratch.Isolation;
+        return scratch;
     }
 }
