@@ -956,7 +956,8 @@ source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-s
 reason: Dapr runtime 1.19.2 fixes ETag and first-write enforcement on the Redis, PostgreSQL and in-memory stores, plus three CVEs. Evidence for AD-15 serialization, AD-17 fencing and the AD-35 claim must run on 1.19.2 or later unless the owner records an explicit risk acceptance on each affected evidence row; 1.19.1 results do not qualify those invariants. The Builds catalog already sets HexalithDaprRuntimeVersion to 1.19.2.
 removal_condition: G-6 qualifies on runtime 1.19.2 or later and the accepted Hexalith.CiCd proposal moves CI to it, or the owner records a risk acceptance on each affected evidence row.
 gate: Story 7.1 claim-race proof; 7-17-cut-over-project-writes-to-the-sdk-writer
-status: open
+status: done 2026-12-03
+resolution: Hexalith.CiCd approved and delivered runtime 1.19.2 in Projects `0e4522a139861a581cfa54676ca09566f210352f`. Hosted G-6 qualified `78718eb986195774975e1c1badb3377d21abd40b` on observed daprd 1.19.2 with all 33 support cases, the real PostgreSQL two-sidecar stop/restart case and owned-resource cleanup passing. The closure applies to the runtime adoption and exact qualified source, not a later checkout or any story or release gate. [Owner delivery and hosted evidence](spec-dw-101-verify-dapr-1192-qualification.md).
 
 ### DW-102: Remove the preview audit and task-status Contracts decorations and enforce the AD-29 inventory with a reflection test.
 
