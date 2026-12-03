@@ -626,7 +626,7 @@ def source_manifest() -> dict[str, str]:
     repositories = [ROOT, *(path for path in (ROOT / "references").iterdir() if (path / ".git").exists())]
     for repository in repositories:
         paths = execute(["git", "-C", str(repository), "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
-                         "src", "tests", "Props", "tools/qualification", "DaprSelfHostedMtls.cs", "DaprSelfHostedMtlsSubscriber.cs", "module/hexalith.module-manifest.v2.json", "hexalith-platform.json", "*.props", "*.targets", "*.slnx", "global.json", "nuget.config", "AGENTS.md", ".editorconfig", ".gitattributes"]).split("\0")
+                         "src", "tests", "Props", "tools/qualification", "scripts/prepare-projects-source.sh", "DaprSelfHostedMtls.cs", "DaprSelfHostedMtlsSubscriber.cs", "module/hexalith.module-manifest.v2.json", "hexalith-platform.json", "*.props", "*.targets", "*.slnx", "global.json", "nuget.config", "AGENTS.md", ".editorconfig", ".gitattributes"]).split("\0")
         for relative in sorted(set(paths)):
             path = repository / relative
             if relative and path.is_file():
@@ -2577,10 +2577,11 @@ def _main() -> int:
         for key in mapping_keys:
             env.pop(key, None)
         env["HexalithBuildsRoot"] = str(ROOT / "references/Hexalith.Builds")
-        mapping = json.loads(run(["dotnet", "run", "--project",
-            str(ROOT / "references/Hexalith.Builds/src/libraries/Hexalith.Builds.Module.Cli/Hexalith.Builds.Module.Cli.csproj"),
-            "--", "prepare-build", "--manifest", "module/hexalith.module-manifest.v2.json",
-            "--mode", "source", "--workspace", str(private / "source-mapping"), "--output", "json"]))
+        mapping_workspace = private / "source-mapping"
+        mapping_workspace.mkdir(mode=0o700)
+        mapping = json.loads(run(["bash", "-c",
+            'source "$1" && projects_prepare_source "$2" "$3" && cat "$3/preparation.json"',
+            "projects-source-mapping", str(ROOT / "scripts/prepare-projects-source.sh"), str(ROOT), str(mapping_workspace)]))
         selected = mapping.get("buildPreparation", {}).get("environment")
         if (mapping.get("status") != "prepared" or not isinstance(selected, dict) or set(selected) != mapping_keys
                 or selected.get("Configuration") != "Debug"

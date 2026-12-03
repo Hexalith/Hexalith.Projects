@@ -28,6 +28,9 @@ The current Keycloak helper has no data volume, so the old container's identity 
 recreation. Do not restart that instance with the upgraded AppHost until its data has been preserved.
 From the Projects root, prepare the Platform-selected Debug source mapping in Bash.
 This requires PowerShell 7 (`pwsh`) to build the mapper and `jq` to read its output.
+The helper builds a temporary copy of the exact Builds mapper revision that fixes
+per-item checkout resolution. It does not change the Projects Builds gitlink,
+release tool pins, or Platform-selected source and package catalog.
 Keep the mapping directory until the AppHost has stopped. Aspire uses the mapped
 checkout when you run `aspire run` or start the host in the background.
 
