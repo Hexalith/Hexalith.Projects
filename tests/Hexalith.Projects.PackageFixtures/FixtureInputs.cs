@@ -62,12 +62,25 @@ internal sealed class FixtureInputs(FixtureScratch scratch, string root, bool ac
         exit 124
         """;
 
-    internal async Task PrepareAsync(CancellationToken cancellationToken)
+    internal Task PrepareAsync(CancellationToken cancellationToken)
+        => PrepareCoreAsync(offlineModel: false, cancellationToken);
+
+    /// <summary>Prepares the ordinary actual-owner model without listening on its configured loopback coordinates.</summary>
+    internal Task PrepareOfflineActualOwnerModelAsync(CancellationToken cancellationToken)
+    {
+        if (!actualOwners || scenario != "main") throw new InvalidOperationException("Offline model inputs require the ordinary actual-owner profile.");
+        return PrepareCoreAsync(offlineModel: true, cancellationToken);
+    }
+
+    private async Task PrepareCoreAsync(bool offlineModel, CancellationToken cancellationToken)
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Private package inputs require Linux.");
         using RSA key = RSA.Create(2048);
-        using RSA nativeUserKey = RSA.Create(2048);
-        await scratch.WriteAsync("native-user.pem", nativeUserKey.ExportPkcs8PrivateKeyPem(), cancellationToken).ConfigureAwait(false);
+        if (!offlineModel)
+        {
+            using RSA nativeUserKey = RSA.Create(2048);
+            await scratch.WriteAsync("native-user.pem", nativeUserKey.ExportPkcs8PrivateKeyPem(), cancellationToken).ConfigureAwait(false);
+        }
         foreach (string name in new[] { "invocation", "owner-source" })
         {
             Directory.CreateDirectory(scratch.File(name));
@@ -86,6 +99,17 @@ internal sealed class FixtureInputs(FixtureScratch scratch, string root, bool ac
         await System.IO.File.WriteAllBytesAsync(scratch.File("certificate.pfx"), certificate.Export(X509ContentType.Pfx, certificatePassword), cancellationToken).ConfigureAwait(false);
         if (!OperatingSystem.IsWindows())
             System.IO.File.SetUnixFileMode(scratch.File("certificate.pfx"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        if (offlineModel)
+        {
+            // AppHost model construction validates configuration but never connects to these endpoints.
+            const string modelOrigin = "https://127.0.0.1:43191";
+            Authority = modelOrigin + "/realms/hexalith";
+            Redis = "127.0.0.1:43190";
+            Subjects.Add("actor-1", "actor-1");
+            Subjects.Add("foreign-actor", "foreign-actor");
+            await WriteConfigurationAsync(modelOrigin, certificatePassword, offlineModel, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         JsonObject realm = JsonNode.Parse(await System.IO.File.ReadAllTextAsync(Path.Combine(root,
             "src/Hexalith.Projects.AppHost/KeycloakRealms/hexalith-realm.json"), cancellationToken).ConfigureAwait(false))!.AsObject();
         JsonArray originalClients = realm["clients"]!.AsArray();
@@ -175,6 +199,11 @@ internal sealed class FixtureInputs(FixtureScratch scratch, string root, bool ac
         RedisContainer = await scratch.ContainerAsync("redis", ["-p", "127.0.0.1::6379", "redis:6"], cancellationToken).ConfigureAwait(false);
         int redisPort = await scratch.OwnedPublishedPortAsync(RedisContainer, "6379/tcp", cancellationToken).ConfigureAwait(false);
         Redis = "127.0.0.1:" + redisPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await WriteConfigurationAsync(origin, certificatePassword, offlineModel, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task WriteConfigurationAsync(string origin, string certificatePassword, bool offlineModel, CancellationToken cancellationToken)
+    {
         await scratch.WriteAsync("discovery.json", JsonSerializer.Serialize(new { apiVersion = "dapr.io/v1alpha1", kind = "Configuration",
             metadata = new { name = scratch.Isolation }, spec = new { accessControl = new { defaultAction = "deny", trustDomain = "public" },
                 nameResolution = new { component = "sqlite", version = "v1", configuration = new { connectionString = scratch.File("discovery.sqlite") } } } }), cancellationToken).ConfigureAwait(false);
@@ -197,8 +226,9 @@ internal sealed class FixtureInputs(FixtureScratch scratch, string root, bool ac
             OwnerPrivateKey = Convert.ToBase64String(owner.ExportPkcs8PrivateKey()), OwnerPublicKey = Convert.ToBase64String(owner.ExportSubjectPublicKeyInfo()),
             TenantOwnerPrivateKey = Convert.ToBase64String(tenantOwner.ExportPkcs8PrivateKey()), TenantOwnerPublicKey = Convert.ToBase64String(tenantOwner.ExportSubjectPublicKeyInfo()) };
         await scratch.WriteAsync("configuration.json", JsonSerializer.Serialize(new { EnableKeycloak = false, KeycloakPersistent = false,
-            Projects = new { PackageFixtures = fixture }, Dapr = new { RedisHost = Redis, PlacementHostAddress = "127.0.0.1:" + Port(),
-                SchedulerHostAddress = "127.0.0.1:" + Port() } }), cancellationToken).ConfigureAwait(false);
+            Projects = new { PackageFixtures = fixture }, Dapr = new { RedisHost = Redis,
+                PlacementHostAddress = offlineModel ? "127.0.0.1:43192" : "127.0.0.1:" + Port(),
+                SchedulerHostAddress = offlineModel ? "127.0.0.1:43193" : "127.0.0.1:" + Port() } }), cancellationToken).ConfigureAwait(false);
     }
 
     internal HttpClientHandler CreateHttpHandler()

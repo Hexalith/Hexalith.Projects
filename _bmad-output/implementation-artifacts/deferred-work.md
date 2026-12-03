@@ -1999,6 +1999,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host-2.md`
   summary: Update `PackageActualOwnerInfrastructure.Add` to load `Hexalith.Folders.Contracts.dll` for `folderOwner` (keeping an adapter-bearing Folders assembly for `folderAdapters`) and add a test validating its declared Folders artifacts against `CompiledRouteCatalogDeclarations.Read`.
   evidence: Review findings BH-1 and VG-1 (pre-verified, pre-existing from Folders `v2.2.1` `bf60ba51`). `tests/Hexalith.Projects.PackageFixtures.AppHost/PackageActualOwnerInfrastructure.cs:65-66` still loads `Hexalith.Folders.Server.dll` for `folderOwner`, which throws `RouteCatalogUnavailableException` under `Projects:PackageFixtures:Mode=actual-owner`, and neither `PackageOwnerArtifactSelectionTests` nor `PackageOwnerMetadataTests` executes `PackageActualOwnerInfrastructure.Add`.
+  status: done 2026-12-03
+  resolution: The actual-owner AppHost model test verifies the existing Folders Contracts and separate EventStoreExtensions assembly binding, matches declaration digests against the emitted catalog, and resolves every exact declaration to the Folders receiver and method. The focused package-mode build and all 13 native cases passed with the temporary EventStore 5.8.0 override. See [BH-1 and VG-1](spec-dw-63-package-folders-catalog-assemblies.md).
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host-2.md`
   summary: Diagnose the transient `full-replay` startup flake where `SupportedProjectReadDistributedFixture.MetadataAsync` fails with `The real protected query catalog is unavailable.`.

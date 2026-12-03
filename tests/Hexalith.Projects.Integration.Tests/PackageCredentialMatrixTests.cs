@@ -9,10 +9,16 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 #if !DEBUG
+using System.Reflection;
+
 using global::Aspire.Hosting;
 using global::Aspire.Hosting.ApplicationModel;
 using global::Aspire.Hosting.Dotnet;
 using global::Aspire.Hosting.Testing;
+
+using Hexalith.EventStore.Contracts.Routing;
+using Hexalith.EventStore.DomainService;
+using Hexalith.EventStore.ServiceDefaults.Routing;
 #endif
 
 using Hexalith.Projects.PackageFixtures;
@@ -159,20 +165,9 @@ public sealed class PackageCredentialMatrixTests
         string configurationFile = scratch.File("configuration.json");
         using JsonDocument configuration = JsonDocument.Parse(await File.ReadAllBytesAsync(configurationFile, cancellationToken));
         string expectedKey = configuration.RootElement.GetProperty("Projects").GetProperty("PackageFixtures").GetProperty("ReceiptKey").GetString()!;
-        Type entryPoint = typeof(PackageHost.PackageActualOwnerComposition).Assembly.GetType("Program", throwOnError: true)!;
         try
         {
-            var builder = await DistributedApplicationTestingBuilder.CreateAsync(entryPoint, [], (_, settings) =>
-            {
-                settings.EnvironmentName = "Development";
-                settings.DisableDefaults = true;
-                settings.Configuration ??= new ConfigurationManager();
-                settings.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    [PackageHost.PackageCompatibilityComposition.EnabledConfigurationKey] = "true",
-                    [PackageHost.PackageActualOwnerComposition.ConfigurationFileKey] = configurationFile,
-                });
-            }, cancellationToken);
+            var builder = await CreateOfflineAppHostAsync(configurationFile, cancellationToken).ConfigureAwait(true);
             await using var lifetime = builder.ConfigureAwait(true);
             DotnetProjectResource folders = builder.Resources.OfType<DotnetProjectResource>().Single(resource => resource.Name == "folders");
             Path.GetFileName(folders.GetProjectMetadata().ProjectPath)
@@ -183,6 +178,104 @@ public sealed class PackageCredentialMatrixTests
         {
             OrdinaryRunModeCompositionTests.DeleteFixtureDaprWorkspace(scratch.Directory);
         }
+    }
+
+    /// <summary>The actual package composition binds Folders Contracts and a separate adapter to the gateway.</summary>
+    [Fact]
+    public async Task ActualOwnerPackageAppHostEnrollsFoldersContractsAndAdaptersAsync()
+    {
+        const string bootstrap = "EventStore__RouteCatalog__DevelopmentBootstrap__";
+        const string owners = bootstrap + "OwnerAssemblies__";
+        const string adapters = bootstrap + "AdapterAssemblies__";
+        FixtureScratch scratch = new(actualOwners: true, docker: static (arguments, cancellationToken) =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return arguments[0] == "ps" ? Task.FromResult(string.Empty)
+                : throw new InvalidOperationException("The package model test must not start or adopt any containers.");
+        });
+        await using var scratchCleanup = scratch.ConfigureAwait(true);
+        FixtureInputs inputs = new(scratch, TestRepositoryRoot.Find(), true, "main");
+        await using var inputCleanup = inputs.ConfigureAwait(true);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        CancellationToken cancellationToken = timeout.Token;
+        await inputs.PrepareOfflineActualOwnerModelAsync(cancellationToken).ConfigureAwait(true);
+
+        try
+        {
+            var builder = await CreateOfflineAppHostAsync(scratch.File("configuration.json"), cancellationToken).ConfigureAwait(true);
+            await using var lifetime = builder.ConfigureAwait(true);
+            DotnetProjectResource gateway = builder.Resources.OfType<DotnetProjectResource>().Single(resource => resource.Name == "eventstore");
+            DotnetProjectResource folders = builder.Resources.OfType<DotnetProjectResource>().Single(resource => resource.Name == "folders");
+            var environment = new EnvironmentCallbackContext(builder.ExecutionContext, gateway, new Dictionary<string, object>(), cancellationToken);
+            foreach (EnvironmentCallbackAnnotation annotation in gateway.Annotations.OfType<EnvironmentCallbackAnnotation>())
+            {
+                await annotation.Callback(environment).WaitAsync(cancellationToken).ConfigureAwait(true);
+            }
+
+            var variables = environment.EnvironmentVariables;
+            var foldersOwner = variables.Where(variable => variable.Key.StartsWith(owners, StringComparison.Ordinal)
+                    && variable.Value is string path && Path.GetFileName(path) == "Hexalith.Folders.Contracts.dll")
+                .ShouldHaveSingleItem();
+            string contractsPath = foldersOwner.Value.ShouldBeOfType<string>();
+            string adaptersPath = variables[adapters + foldersOwner.Key[owners.Length..]].ShouldBeOfType<string>();
+            string ownerOutput = Path.GetDirectoryName(contractsPath)!;
+            string releaseRoot = Path.Combine(Path.GetDirectoryName(folders.GetProjectMetadata().ProjectPath)!, "bin", "Release");
+            Path.GetFullPath(contractsPath).ShouldStartWith(Path.GetFullPath(releaseRoot) + Path.DirectorySeparatorChar);
+            adaptersPath.ShouldBe(Path.Combine(ownerOutput, "Hexalith.Folders.EventStoreExtensions.dll"));
+
+            var loadContext = new PackageHost.PackageOwnerLoadContext(Path.Combine(ownerOutput, "Hexalith.Folders.Server.dll"));
+            Assembly contracts = loadContext.LoadOwner(contractsPath);
+            Assembly adapterAssembly = loadContext.LoadOwner(adaptersPath);
+            adapterAssembly.GetCustomAttributes<RouteCatalogAdapterSourceAttribute>().ShouldHaveSingleItem();
+            IReadOnlyList<RouteContractDeclaration> declarations = CompiledRouteCatalogDeclarations.Read([contracts]);
+            declarations.ShouldNotBeEmpty();
+
+            string catalogPath = variables[bootstrap + "CatalogPath"].ShouldBeOfType<string>();
+            string rootDigest = variables[bootstrap + "RootDigest"].ShouldBeOfType<string>();
+            var snapshot = new CommittedRouteCatalogSnapshot(
+                await File.ReadAllBytesAsync(catalogPath, cancellationToken).ConfigureAwait(true), rootDigest, epoch: 1);
+            snapshot.Envelope.Declarations.Where(declaration => declaration.Domain == "folders")
+                .Select(RouteCatalogCodec.ComputeDeclarationDigest).Order(StringComparer.Ordinal)
+                .ShouldBe(declarations.Select(RouteCatalogCodec.ComputeDeclarationDigest).Order(StringComparer.Ordinal));
+            foreach (RouteContractDeclaration expected in declarations)
+            {
+                string discriminator = (expected.Kind == "projection" ? expected.ProjectionType : expected.MessageType).ShouldNotBeNull();
+                discriminator.ShouldNotBe("*", expected.RouteId);
+                (RouteContractDeclaration resolved, RouteCatalogEntry target) = snapshot.Resolve(expected.Kind, inputs.Tenant, expected.Domain, discriminator);
+                resolved.RouteId.ShouldBe(expected.RouteId);
+                target.AppId.ShouldBe(folders.Name, expected.RouteId);
+                string receiverMethod = expected.Kind switch
+                {
+                    "command" => "process",
+                    "query" => "query",
+                    "projection" when expected.ProjectionType == "folders" => "project",
+                    "projection" when expected.ProjectionType == "operational-status" => "project/v2",
+                    _ => throw new InvalidOperationException("The published Folders declaration has no expected receiver method: " + expected.RouteId),
+                };
+                target.Method.ShouldBe(receiverMethod, expected.RouteId);
+            }
+        }
+        finally
+        {
+            OrdinaryRunModeCompositionTests.DeleteFixtureDaprWorkspace(scratch.Directory);
+        }
+    }
+
+    private static Task<IDistributedApplicationTestingBuilder> CreateOfflineAppHostAsync(string configurationFile, CancellationToken cancellationToken)
+    {
+        Type entryPoint = typeof(PackageHost.PackageActualOwnerComposition).Assembly.GetType("Program", throwOnError: true)!;
+        return DistributedApplicationTestingBuilder.CreateAsync(entryPoint, [], (_, settings) =>
+        {
+            settings.EnvironmentName = "Development";
+            settings.DisableDefaults = true;
+            settings.Configuration ??= new ConfigurationManager();
+            settings.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [PackageHost.PackageCompatibilityComposition.EnabledConfigurationKey] = "true",
+                [PackageHost.PackageActualOwnerComposition.ConfigurationFileKey] = configurationFile,
+            });
+        }, cancellationToken);
     }
 #endif
 
