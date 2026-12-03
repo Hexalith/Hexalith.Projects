@@ -1972,6 +1972,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Verify type-specific identity validation for typed rejection events during Projects replay.
   evidence: ValidateReplayRejection checks Tenant and Project when supplied, so an object with neither can advance replay for ProjectSetupUpdateRejected. Preserve rejection formats with genuinely optional identity. P2-BH9 and P2-EC5.
+  status: done 2026-12-03
+  resolution: Replay now rejects missing, malformed, duplicate or wrong-stream identities for typed rejection events, preserving genuine optional identities. A valid rejection advances the sequence without changing the reconstructed Project. See [P2-BH9 and P2-EC5](spec-p2-bh9-validate-replay-rejection-identity.md).
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Use the same committed declaration for source-pinned candidate and published package validation.

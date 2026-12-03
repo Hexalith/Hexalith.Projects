@@ -145,7 +145,7 @@ public sealed class ProjectsDomainProcessor(
             {
                 if (ProjectRejectionEventTypes.Contains(item.EventTypeName))
                 {
-                    ValidateReplayRejection(item.Payload, identity);
+                    ValidateReplayRejection(item, identity);
                 }
                 else
                 {
@@ -174,29 +174,59 @@ public sealed class ProjectsDomainProcessor(
                 "The replay request has incomplete Project history.", lastAppliedSequenceNumber: lastApplied);
     }
 
-    private static void ValidateReplayRejection(byte[] payload, ProjectIdentity identity)
+    private static void ValidateReplayRejection(ReplayEventEnvelope item, ProjectIdentity identity)
     {
-        using JsonDocument document = JsonDocument.Parse(payload);
+        using JsonDocument document = JsonDocument.Parse(item.Payload);
         if (document.RootElement.ValueKind != JsonValueKind.Object)
         {
             throw new JsonException("The Project rejection payload must be a JSON object.");
         }
 
+        // ChatBot rejection is reason-only. Creation rejection can have no Project ID yet.
+        bool requiresTenant = item.EventTypeName != typeof(ProjectChatBotAuthorityRejected).FullName;
+        bool requiresProject = requiresTenant && item.EventTypeName != typeof(ProjectCreationRejected).FullName;
+        JsonElement tenant = default;
+        JsonElement project = default;
         foreach (JsonProperty property in document.RootElement.EnumerateObject())
         {
-            if (property.Name.Equals("tenantId", StringComparison.OrdinalIgnoreCase)
-                && (property.Value.ValueKind != JsonValueKind.String || !string.Equals(property.Value.GetString(), identity.TenantId, StringComparison.Ordinal)))
+            if (property.Name.Equals("tenantId", StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException("The Project rejection belongs to a different Tenant.");
-            }
+                if (tenant.ValueKind != JsonValueKind.Undefined)
+                {
+                    throw new JsonException("The Project rejection contains duplicate Tenant identity.");
+                }
 
-            if (property.Name.Equals("projectId", StringComparison.OrdinalIgnoreCase)
-                && property.Value.ValueKind != JsonValueKind.Null
-                && (property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() != identity.ProjectId.Value))
+                tenant = property.Value;
+            }
+            else if (property.Name.Equals("projectId", StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException("The Project rejection belongs to a different Project.");
+                if (project.ValueKind != JsonValueKind.Undefined)
+                {
+                    throw new JsonException("The Project rejection contains duplicate Project identity.");
+                }
+
+                project = property.Value;
             }
         }
+
+        if (((requiresTenant || tenant.ValueKind != JsonValueKind.Undefined) && !IsIdentifier(tenant))
+            || ((requiresProject || project.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)) && !IsIdentifier(project)))
+        {
+            throw new JsonException("The Project rejection payload has missing or malformed stream identity.");
+        }
+
+        if (tenant.ValueKind == JsonValueKind.String && tenant.GetString() != identity.TenantId)
+        {
+            throw new InvalidOperationException("The Project rejection belongs to a different Tenant.");
+        }
+
+        if (project.ValueKind == JsonValueKind.String && project.GetString() != identity.ProjectId.Value)
+        {
+            throw new InvalidOperationException("The Project rejection belongs to a different Project.");
+        }
+
+        static bool IsIdentifier(JsonElement value)
+            => value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString());
     }
 
     /// <inheritdoc/>
