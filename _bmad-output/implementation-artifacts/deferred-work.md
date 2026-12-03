@@ -692,7 +692,8 @@ origin: moved out of Story 6.4 by sprint-change-proposal-2026-11-01-close-story-
 location: references/Hexalith.Builds Module CLI test suite
 source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-01-close-story-6-4.md
 reason: Full local qualification fails PublicCommandWritesResolvedMappingIntoEnginePlanAsync(test, null) with HXR021 at its five-second readiness bound and shows intermittent port-bind/file-lock failures, while hosted qualification passes. Also apply or drop the prepared, unapplied hidden-file robustness patch recorded under _bmad-output/implementation-artifacts/evidence/6-4-advisory-resolution-20261021/producer-publication-verification-20261031/. Owner: Hexalith.Builds. Gates Builds qualification only.
-status: open
+status: done 2026-12-03
+resolution: Builds 918ed9cde652cc52ee6fe631df3f0a9ef87f9082 removes the reproduced bind race by keeping one OS-assigned loopback socket for the cutover HTTP fixture. The earlier 4eefeca45df0e11eee584c58723cdd84b6319c34 supplies the readiness and hidden-file fixes. All 62 focused cases and all three hidden inventory controls passed, including the original six public mapping cases. This does not claim a green standalone Platform-dependent suite.
 
 ### DW-76: Restore green Projects main CI after the 2026-11-01 submodule sync.
 
@@ -1723,6 +1724,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `spec-tenant-api-query-budget-2026-11-02.md`
   summary: Qualify and bound response-body consumption in the shared gateway transport independently of the HTTP resilience header deadline.
   evidence: The unchanged SDK SendAsync/ReadFromJsonAsync path buffers or reads response content after the standard resilience handler returns response headers, with the caller token and the inherited infinite HttpClient timeout. A delayed-content handler plus caller cancellation controls should establish an explicit owning body bound without weakening native proof or transport ownership. This behavior predates the scoped API attempt correction.
+  status: done 2026-12-03
+  resolution: EventStore 5e095995e9bcfa87799678a9830f7debecc1fcce bounds query response consumption separately from headers and preserves finite client timeouts, the byte cap, caller cancellation, and existing error classification. All 181 focused gateway tests passed.
 
 - source_spec: `spec-tenant-domain-invocation-budget-2026-11-01.md`
   resolution: 2026-11-02; upstream Tenants ca93fe19847d3535353c8b4850497350aaba47d3 aligns deploy/dapr/resiliency.yaml tenantsInvocation and deploy/source-authority-settings.example.json gateway invocation with30seconds, with SourceAuthorityInvocationBudgetTests and configuration controls. Preserved by fast-forward. Its exact main CI41366387993 passes all six enabled jobs including both published SDK profiles and authenticated live routes. This resolves the earlier standalone policy follow-up; the separate first REST source-profile failure remains open under the API query budget spec.
@@ -1730,6 +1733,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `spec-native-query-admin-transport-budget-2026-11-02.md`
   summary: Bound native-query response-body consumption independently of the standard resilience header deadline.
   evidence: Blind1 and independent Edge1 reproduce a stalled body beyond a shortened standard total; baselinea825 already used the global standard client with infinite HttpClient.Timeout and unchanged SendAsync/ReadFromJsonAsync caller-token buffering. The scoped named30/30 client retains this preexisting body behavior; AdminApi keeps its independent outer30s timeout. A future owning body deadline needs delayed-content/caller controls while retaining payload bounds, proof and ambiguity semantics.
+  status: done 2026-12-03
+  resolution: EventStore dadfbccd04bf273ab5bdcd0554da1ed4729d5cf6 bounds body consumption in the actual named native invoker with its configured invocation budget. The body does not retry and original caller cancellation, payload caps, catalog proof, and safe failure mapping are preserved. All 34 focused native query tests passed.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-list-and-open-projects-through-supported-authenticated-paths.md`
   summary: Enroll the isolated Story 6.1 supported-read Development lane in the current EventStore route catalog before persisted acceptance.
@@ -1948,6 +1953,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Verify that Durable Task rows written before the failure count existed load and resume under the new candidate.
   evidence: Review finding VG-4 (pre-verified). DurableTaskProgress adds a persisted attempt count (Attempts) with new IsConsistent rules, and every test writes rows with the new types, so no fixture reads old-format JSON such as a WaitingForDependency row with a pending step. Belongs with the EventStore G-1 rollback item in references/Hexalith.EventStore/docs/architecture/g1-durable-task-scope-decision.md.
+  status: done 2026-12-03
+  resolution: EventStore 783ec11917b4f4c455a032c2896431d815fb81ed restores an unmodified pre-budget row through a real Redis and Dapr restart. The replacement worker fences the previous lease and recovers the committed owner receipt without a duplicate effect, reaching Succeeded at fence 2. All 83 focused lifecycle tests and eight native cases passed.
 
 ## Deferred from: DW-63 live requalification
 
@@ -1963,6 +1970,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Add EventStore tests for the domain-service invoker's safe-denial gate.
   evidence: Review finding BHC-7 (medium, pre-existing). `DaprDomainServiceInvoker` raises `DomainServiceSafeDenialException` only for domain `folders`, statuses 401, 403, 404 or 503, and the exact `X-Hexalith-Authorization-Denial: v1` header. No EventStore test references that header.
+  status: done 2026-12-03
+  resolution: EventStore 3249a3be425894b541cdd802f4737f69d817e163 covers exact Folders status and response-header admission, near misses, unread failure bodies, and unchanged successful responses. All 74 invoker tests passed, including 21 new cases.
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Retire the Folders host's `FoldersDomainServiceSafeDenialExceptionHandler` once Folders consumes an EventStore release with the shared handler.
   evidence: Review finding BHC-9 (medium). `references/Hexalith.Folders/src/Hexalith.Folders.EventStore/Program.cs:22` registers the Folders copy before `AddEventStore()`, so it handles denials in that host. The two copies already differ in their aborted-response guard and serializer path. Folders builds against released EventStore 5.6.0, which lacks the shared handler.
