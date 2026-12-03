@@ -278,6 +278,14 @@ The stable Dapr app IDs are `eventstore`, `tenants`, `projects`, and `projects-w
 component names are `statestore` and `pubsub`. Redis is a Dapr component backend in this topology;
 Projects code must not access Redis directly.
 
+In ordinary Debug run mode, only `eventstore`, `projects`, and `tenants` receive route-catalog
+bootstrap and invocation grants. The `projects-workers` sidecar stays attached to `pubsub`
+and consumes `system.tenants.events` without joining the catalog. If Tenant membership does
+not reach Projects after bootstrap, check the worker sidecar, topic delivery, and persisted
+Tenant access projection. A committed catalog alone does not prove that the subscriber ran.
+The [DW-114 qualification](../../_bmad-output/implementation-artifacts/spec-dw-114-use-platform-workload-enrollment.md#verification)
+verified the persisted worker projection with only the three catalog receivers.
+
 ## Health and Readiness
 
 Discover endpoints from the live resource graph; do not copy a prior run's assigned ports:
