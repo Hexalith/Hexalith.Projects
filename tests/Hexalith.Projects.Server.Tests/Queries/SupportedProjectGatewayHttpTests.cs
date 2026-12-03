@@ -416,7 +416,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
             await StatusAsync(client, Open(new GetProjectQuery(), "project-b"), HttpStatusCode.NotFound);
         }
         transport.OwnerResponseOverride = null;
-        foreach (HttpStatusCode status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.NotFound })
+        foreach (HttpStatusCode status in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable })
         {
             transport.OwnerStatusOverride = status;
             ProjectListPage ownerFailure = await ReadAsync<ProjectListPage>(client, List(new()));
@@ -424,6 +424,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
             ownerFailure.Snapshot.ResponseState.ShouldBe(status == HttpStatusCode.NotFound ? AdmissionResponseState.Complete : AdmissionResponseState.Unavailable);
         }
         transport.OwnerStatusOverride = null;
+        (await ReadAsync<ProjectListPage>(client, List(new()))).Items.Single().ProjectId.ShouldBe("project-b");
         IConfiguration signing = projects.Services.GetRequiredService<IConfiguration>();
         string? originalKey = signing["Authentication:BoundStreamRead:PrivateKey"];
         signing["Authentication:BoundStreamRead:PrivateKey"] = null;
@@ -492,20 +493,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         });
         GatewayFixtureCatalogComposition.AddProjectsReceiver(builder, catalogTenant, includeAdvisoryQueries: true,
             () => new GatewayFixtureLoopbackHandler(routes));
-        // Owner fault injection is scoped to individual comparison cells.
-        builder.Services.AddHttpClient(nameof(Hexalith.Conversations.Client.IConversationClient))
-            .ConfigureAdditionalHttpMessageHandlers(static (handlers, _) =>
-            {
-                foreach (var resilience in handlers.OfType<Microsoft.Extensions.Http.Resilience.ResilienceHandler>().ToArray())
-                {
-                    handlers.Remove(resilience);
-                }
-            })
-            .ConfigurePrimaryHttpMessageHandler(() => new GatewayFixtureLoopbackHandler(routes));
-        builder.Services.AddHttpClient("projects-retained-folder-v1-reads")
-            .ConfigurePrimaryHttpMessageHandler(() => new GatewayFixtureLoopbackHandler(routes));
-        builder.Services.AddHttpClient(nameof(Hexalith.Folders.Client.Generated.IClient))
-            .ConfigurePrimaryHttpMessageHandler(() => new GatewayFixtureLoopbackHandler(routes));
+        GatewayFixtureOwnerHttpClients.Configure(builder.Services, () => new GatewayFixtureLoopbackHandler(routes));
         builder.Services.AddSingleton<ProjectMcpCliReadStore>(sp => new(sp.GetRequiredService<DaprReadModelStore>()));
         builder.Services.RemoveAll<IReadModelStore>();
         builder.Services.AddSingleton<IReadModelStore>(sp => sp.GetRequiredService<ProjectMcpCliReadStore>());

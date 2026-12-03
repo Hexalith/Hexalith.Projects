@@ -879,7 +879,8 @@ location: tests/Hexalith.Projects.Server.Tests/Queries/SupportedProjectGatewayHt
 source_spec: _bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md
 reason: Review finding EC-16, unverified. SDK service defaults add standard resilience to every HTTP client, and the comparison fixture strips it only from IConversationClient, so an injected Folder or owner fault could be retried or open a shared circuit across comparison cells. The 77-cell run passed twice. Settle it by checking whether any cutover cell injects a Folder or owner fault through a client that keeps SDK resilience. Medium if confirmed. Owner: Projects maintainer.
 removal_condition: Every faulted client in the comparison fixture runs without SDK resilience, or no cell injects faults through one, and the result is recorded.
-status: open
+status: done 2026-12-03
+resolution: Unavailable comparison cells inject transport faults into the retained Folder, generated Folder, Conversation and default delegated-owner clients. The fixture removes resilience only from those four pipelines. Package-mode tests verify one attempt, recovery on the next request and preserved retry for the unrelated command client. The mapped Debug/source build passed and the authenticated HTTP suite passed all three tests, including all 77 cutover cells, using the same dependency roots with an invocation-only Memories guard correction.
 
 ### DW-95: Keep manifest callback grants aligned with SDK receivers and composition grants.
 
