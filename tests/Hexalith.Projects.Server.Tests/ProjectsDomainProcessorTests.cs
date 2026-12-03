@@ -109,6 +109,8 @@ public sealed class ProjectsDomainProcessorTests
         AggregateReconstructionResult incomplete = await processor.ReplayAsync(request with { Events = [replayEvents[0]] },
             TestContext.Current.CancellationToken).ConfigureAwait(true);
         incomplete.Status.ShouldBe(AggregateReconstructionStatus.Failed);
+        incomplete.ErrorCategory.ShouldBe(AggregateReconstructionErrorCategory.Conflict);
+        incomplete.LastAppliedSequenceNumber.ShouldBe(1L);
         incomplete.StateJson.ShouldBeNull();
 
         var rejection = replayEvents[0] with

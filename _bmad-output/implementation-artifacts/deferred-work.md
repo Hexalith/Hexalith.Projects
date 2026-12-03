@@ -1988,6 +1988,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Assert the committed prefix sequence when DW-63 Projects replay returns a truncated failure.
   evidence: The truncated callback branch returns LastAppliedSequenceNumber from the valid prefix, but existing assertions cover failed status and null state. Removing the lastApplied argument still passes those assertions. P2-VG3.
+  status: done 2026-12-03
+  resolution: The processor regression now requires a conflict result with last applied sequence 1 and no state for a two-event history truncated after its valid first event. See [P2-VG3](spec-p2-vg3-pin-truncated-replay-prefix.md).
 
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host-2.md`
