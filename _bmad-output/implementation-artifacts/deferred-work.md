@@ -1930,6 +1930,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Cover the advisory original-admin-flag refusal in the package-mode CI lane.
   evidence: ProjectAdvisoryQueryExecutor.cs:72 refuses an SDK-normalized envelope whose original administrator flag was true. Its only test, SupportedProjectAuthorityHttpTests.AdvisoryQueryRefusesAnUnverifiedBoundAdministratorFlag, compiles only with HEXALITH_SOURCE_FIXTURE. VerifiedQueryCaller has a private constructor, so a package-mode test needs an SDK test seam or a package-mode caller-bound host harness.
+  status: done 2026-12-03
+  resolution: Package-mode Server.Tests now exercises the real SDK /query endpoint, normalization and Projects HTTP response policy. An originally true, unverified admin flag returns 400 InvalidEnvelope with no payload, owner calls, discovery reads or writes even after the SDK clears it. The original-false control returns a candidate. All 156 package-mode advisory tests passed, and a disposable normalized-only mutation failed the refusal test as expected.
 
 ## Deferred from: code review of spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md and the 7.1-P2 EventStore G-1 slice (2026-11-25)
 
