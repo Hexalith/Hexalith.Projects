@@ -15,7 +15,8 @@ using Hexalith.Projects.Contracts.Queries;
 using Hexalith.Projects.Contracts.Ui;
 
 /// <summary>
-/// Maps a pure allowlist assembly onto AD-32 usability without re-deciding include/exclude verdicts.
+/// Maps allowlist results onto AD-32 usability. Supported admission may withhold a configured reference
+/// without current owner evidence, without changing the retained assembly's verdicts.
 /// </summary>
 public static class ProjectContextAdmissionAssembler
 {
@@ -129,9 +130,48 @@ public static class ProjectContextAdmissionAssembler
         List<ProjectContextEvaluation> evaluations = [.. assembled.Evaluations];
 
         ProjectSetup setup = context.Setup ?? ProjectSetup.Empty;
+        // A configured Include requests existing evidence. It does not prove that the caller can see the reference.
+        // Keep only an aggregate omission when the exact reference cannot be admitted with current owner evidence.
+        HashSet<(string Kind, string Id)> unverifiedOptional = [];
+        if (setup.ReferencePolicy is { Count: > 0 } policy)
+        {
+            HashSet<(string Kind, string Id)> included = files.Concat(memories).Concat(conversations)
+                .Select(reference => (reference.ReferenceKind, reference.ReferenceId)).ToHashSet();
+            if (context.ProjectFolder is { } folder)
+            {
+                included.Add((folder.ReferenceKind, folder.ReferenceId));
+            }
+
+            foreach (ProjectSetupReferenceRule rule in policy)
+            {
+                if (rule is { Disposition: ProjectSetupReferenceDisposition.Include }
+                    && MapSourceKind(rule.Kind) is { } kind
+                    && (!included.Contains((kind, rule.ReferenceId)) || !HasCurrentOwnerProof(references, kind, rule.ReferenceId)))
+                {
+                    unverifiedOptional.Add((kind, rule.ReferenceId));
+                }
+            }
+        }
+
+        if (unverifiedOptional.Count > 0)
+        {
+            files.RemoveAll(reference => unverifiedOptional.Contains((reference.ReferenceKind, reference.ReferenceId)));
+            memories.RemoveAll(reference => unverifiedOptional.Contains((reference.ReferenceKind, reference.ReferenceId)));
+            conversations.RemoveAll(reference => unverifiedOptional.Contains((reference.ReferenceKind, reference.ReferenceId)));
+            excluded.RemoveAll(reference => unverifiedOptional.Contains((reference.ReferenceKind, reference.ReferenceId)));
+            evaluations.RemoveAll(reference => unverifiedOptional.Contains((reference.ReferenceKind, reference.ReferenceId)));
+            setup = setup with
+            {
+                ReferencePolicy = setup.ReferencePolicy!
+                    .Where(rule => !unverifiedOptional.Contains((MapSourceKind(rule.Kind) ?? string.Empty, rule.ReferenceId)))
+                    .ToArray(),
+            };
+        }
+
         bool setupFiltered = evaluations.Any(static evaluation =>
             evaluation.Diagnostic == ProjectContextInclusionDiagnostic.SetupPolicyFiltered);
-        string referencesReason = setupFiltered ? "setup-policy-filtered"
+        string referencesReason = unverifiedOptional.Count > 0 ? "optional-omission"
+            : setupFiltered ? "setup-policy-filtered"
             : setup.ReferencePolicy is { Count: > 0 } ? "setup-policy-applied"
             : excluded.Count > 0 ? "optional-omission" : "current";
 
@@ -156,12 +196,12 @@ public static class ProjectContextAdmissionAssembler
                 RequiredReferenceCause(assembled.Evaluations));
         }
 
-        bool hasOptionalOmission = excluded.Count > 0;
+        bool hasOptionalOmission = excluded.Count > 0 || unverifiedOptional.Count > 0;
         AdmissionResponseState responseState = hasOptionalOmission
             ? AdmissionResponseState.Partial
             : AdmissionResponseState.Complete;
         IReadOnlyList<string> recovery = hasOptionalOmission
-            ? PartialRecoveryActions(excluded)
+            ? PartialRecoveryActions(excluded, unverifiedOptional.Count > 0)
             : [AdmissionRecoveryAction.None];
 
         return new ProjectContextAdmission(
@@ -398,16 +438,7 @@ public static class ProjectContextAdmissionAssembler
         }
 
         return rules.All(rule => rule.Value != ProjectSetupReferenceDisposition.Required
-            || current && included.Contains(rule.Key) && HasCurrentOwnerProof(rule.Key.Kind, rule.Key.Id));
-
-        bool HasCurrentOwnerProof(string kind, string id) => kind switch
-        {
-            FolderKind => true, // The authorized mandatory Project Folder is an existing required component.
-            ConversationKind => evidence.OwnerVerifiedConversationIds?.Contains(id) == true,
-            FileKind => evidence.OwnerVerifiedFileIds?.Contains(id) == true,
-            MemoryKind => evidence.OwnerVerifiedMemoryIds?.Contains(id) == true,
-            _ => false,
-        };
+            || current && included.Contains(rule.Key) && HasCurrentOwnerProof(evidence, rule.Key.Kind, rule.Key.Id));
 
         void Filter(List<ProjectContextReference> references)
         {
@@ -426,6 +457,15 @@ public static class ProjectContextAdmissionAssembler
             }
         }
     }
+
+    private static bool HasCurrentOwnerProof(ProjectContextReferenceEvidence evidence, string kind, string id) => kind switch
+    {
+        FolderKind => true, // The authorized mandatory Project Folder is an existing required component.
+        ConversationKind => evidence.OwnerVerifiedConversationIds?.Contains(id) == true,
+        FileKind => evidence.OwnerVerifiedFileIds?.Contains(id) == true,
+        MemoryKind => evidence.OwnerVerifiedMemoryIds?.Contains(id) == true,
+        _ => false,
+    };
 
     private static void RelocateByKind(
         string kind,
@@ -484,9 +524,14 @@ public static class ProjectContextAdmissionAssembler
             reference.ObservedAt));
     }
 
-    private static IReadOnlyList<string> PartialRecoveryActions(List<ProjectContextExclusion> excluded)
+    private static IReadOnlyList<string> PartialRecoveryActions(List<ProjectContextExclusion> excluded, bool unverifiedOptional)
     {
         HashSet<string> selected = new(StringComparer.Ordinal);
+        if (unverifiedOptional)
+        {
+            selected.Add(AdmissionRecoveryAction.RefreshContext);
+        }
+
         for (int index = 0; index < excluded.Count; index++)
         {
             string? action = excluded[index].ReferenceState switch

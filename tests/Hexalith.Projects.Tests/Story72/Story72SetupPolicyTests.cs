@@ -111,6 +111,81 @@ public sealed class Story72SetupPolicyTests
         policy.AssembleAdmission(Context(), new(detail), TenantAccess(), verified, 11, DefaultNow).Setup.ShouldNotBeNull();
     }
 
+    [Fact]
+    public void OptionalConfiguredFileAndMemoryAreOmittedWithoutCurrentOwnerProof()
+    {
+        const string fileId = "configured-file-no-proof";
+        const string memoryId = "configured-memory-no-proof";
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            ReferencePolicy =
+            [
+                new(ProjectContextSourceKind.FileReference, fileId, ProjectSetupReferenceDisposition.Include),
+                new(ProjectContextSourceKind.Memory, memoryId, ProjectSetupReferenceDisposition.Include),
+            ],
+        };
+        ProjectContextProjectEvidence project = new(Project().Detail! with { Setup = setup });
+        ProjectContextReferenceEvidence projected = new(WithFolder().ProjectFolder, WithFile(fileId: fileId).FileReferences,
+            WithMemory(memoryId: memoryId).MemoryReferences, []);
+        ProjectContextInclusionPolicy policy = new();
+        ProjectContextAdmission partial = policy.AssembleAdmission(Context(), project, TenantAccess(), projected, 11, DefaultNow);
+        partial.Snapshot.ResponseState.ShouldBe(AdmissionResponseState.Partial);
+        partial.Snapshot.Components.Single(component => component.Name == "References").Reason.ShouldBe("optional-omission");
+        partial.Snapshot.RecoveryActions.ShouldBe([AdmissionRecoveryAction.RefreshContext]);
+        partial.Snapshot.ProjectVersion.ShouldBe(11);
+        partial.FileReferences.ShouldBeEmpty();
+        partial.MemoryReferences.ShouldBeEmpty();
+        partial.Excluded.ShouldBeEmpty();
+        string payload = JsonSerializer.Serialize(partial.ToExplanation(), JsonSerializerOptions.Web);
+        payload.ShouldNotContain(fileId);
+        payload.ShouldNotContain(memoryId);
+
+        ProjectContextReferenceEvidence verified = projected with
+        {
+            OwnerVerifiedFileIds = new HashSet<string>(StringComparer.Ordinal) { fileId },
+            OwnerVerifiedMemoryIds = new HashSet<string>(StringComparer.Ordinal) { memoryId },
+        };
+        ProjectContextAdmission complete = policy.AssembleAdmission(Context(), project, TenantAccess(), verified, 11, DefaultNow);
+        complete.Snapshot.ResponseState.ShouldBe(AdmissionResponseState.Complete);
+        complete.Snapshot.Components.Single(component => component.Name == "References").Reason.ShouldBe("setup-policy-applied");
+        complete.FileReferences.ShouldHaveSingleItem().ReferenceId.ShouldBe(fileId);
+        complete.MemoryReferences.ShouldHaveSingleItem().ReferenceId.ShouldBe(memoryId);
+
+        ProjectContext retained = policy.Assemble(Context(), project, TenantAccess(), projected).Context;
+        retained.FileReferences.ShouldHaveSingleItem().ReferenceId.ShouldBe(fileId);
+        retained.MemoryReferences.ShouldHaveSingleItem().ReferenceId.ShouldBe(memoryId);
+    }
+
+    [Fact]
+    public void OptionalOmissionsAreKindScopedAndPreserveUnrelatedRecoveryAdvice()
+    {
+        const string sharedId = "shared-reference";
+        const string pendingId = "pending-memory";
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            ReferencePolicy =
+            [
+                new(ProjectContextSourceKind.FileReference, sharedId, ProjectSetupReferenceDisposition.Include),
+                new(ProjectContextSourceKind.Memory, sharedId, ProjectSetupReferenceDisposition.Include),
+            ],
+        };
+        ProjectContextReferenceEvidence evidence = new(
+            WithFolder().ProjectFolder, WithFile(fileId: sharedId).FileReferences,
+            [.. WithMemory(ReferenceState.Pending, sharedId).MemoryReferences, .. WithMemory(ReferenceState.Pending, pendingId).MemoryReferences], [])
+        {
+            OwnerVerifiedFileIds = new HashSet<string>(StringComparer.Ordinal) { sharedId },
+        };
+        ProjectContextAdmission result = new ProjectContextInclusionPolicy().AssembleAdmission(
+            Context(), new(Project().Detail! with { Setup = setup }), TenantAccess(), evidence, 11, DefaultNow);
+        result.Snapshot.ResponseState.ShouldBe(AdmissionResponseState.Partial);
+        result.Snapshot.Components.Single(component => component.Name == "References").Reason.ShouldBe("optional-omission");
+        result.Snapshot.RecoveryActions.ShouldBe([AdmissionRecoveryAction.RefreshContext, AdmissionRecoveryAction.PollTask]);
+        result.FileReferences.ShouldHaveSingleItem().ReferenceId.ShouldBe(sharedId);
+        result.MemoryReferences.ShouldBeEmpty();
+        result.Evaluations.Where(item => item.ReferenceId == sharedId).ShouldHaveSingleItem().ReferenceKind.ShouldBe("file");
+        result.Excluded.ShouldHaveSingleItem().ReferenceId.ShouldBe(pendingId);
+    }
+
     [Theory]
     [InlineData("sk-proj-syntheticCredentialOnly12345")]
     [InlineData("ghp_syntheticCredentialOnly12345")]

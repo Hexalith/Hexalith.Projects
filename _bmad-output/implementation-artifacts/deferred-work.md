@@ -2025,3 +2025,5 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`
   summary: Qualify an aggregate safe omission reason for optional configured references without owner proof.
   evidence: An unverified optional Include must never disclose its configured ID. The governed context lane should prove an aggregate omission can be represented without that disclosure. Review L1-BH-8.
+  status: done 2026-12-03
+  resolution: Supported admission omits unproven optional references and reports `Partial` with the existing `optional-omission` reason and context-refresh action. It removes the unproven identity from reference and diagnostic collections. Exact owner evidence still admits an eligible reference. This verifies the isolated SDK behavior, not production release acceptance. See [L1-BH-8](spec-l1-bh8-report-safe-reference-omissions.md).

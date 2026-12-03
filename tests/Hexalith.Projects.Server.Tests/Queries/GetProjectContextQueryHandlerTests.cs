@@ -115,6 +115,44 @@ public sealed class GetProjectContextQueryHandlerTests
         owner.CheckedIds.ShouldBe(["bound-conversation", "not-authorized-conversation", "bound-conversation"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OptionalConfiguredConversationRequiresExactOwnerProof(bool confirmed)
+    {
+        const string configuredId = "configured-optional-conversation";
+        Story72ExactConversationMembership owner = new(TenantId, ProjectId, "actor-1",
+            confirmed ? ["bound-conversation", configuredId] : ["bound-conversation"]);
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            ReferencePolicy = [new(ProjectContextSourceKind.Conversation, configuredId, ProjectSetupReferenceDisposition.Include)],
+        };
+        var handler = await CreateHandlerAsync(Detail(hasFolder: true) with { Setup = setup }, membership: owner);
+        QueryResult result = await handler.ExecuteAsync(Query(), TestContext.Current.CancellationToken);
+        ProjectContextReadResponse response = Deserialize(result);
+        response.Snapshot.ResponseState.ShouldBe(confirmed ? AdmissionResponseState.Complete : AdmissionResponseState.Partial);
+        response.Snapshot.Components.Single(component => component.Name == "References").Reason.ShouldBe(
+            confirmed ? "setup-policy-applied" : "optional-omission");
+        response.Snapshot.RecoveryActions.ShouldBe([confirmed ? AdmissionRecoveryAction.None : AdmissionRecoveryAction.RefreshContext]);
+        response.Snapshot.ProjectVersion.ShouldBe(4);
+        response.ProjectFolder.ShouldNotBeNull();
+        response.Setup.ShouldNotBeNull();
+        response.Excluded.ShouldBeEmpty();
+        string payload = System.Text.Encoding.UTF8.GetString(result.PayloadBytes!);
+        payload.ShouldNotContain("referencePolicy");
+        if (confirmed)
+        {
+            response.Conversations.ShouldHaveSingleItem().ReferenceId.ShouldBe(configuredId);
+        }
+        else
+        {
+            response.Conversations.ShouldBeEmpty();
+            payload.ShouldNotContain(configuredId);
+        }
+
+        owner.CheckedIds.ShouldBe(["bound-conversation", configuredId, "bound-conversation"]);
+    }
+
     [Fact]
     public async Task RequestedMemberRevokedDuringNamedLookupsWithholdsAllContext()
     {

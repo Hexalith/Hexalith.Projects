@@ -139,6 +139,26 @@ public sealed class GetConversationStartSetupQueryHandlerTests
     }
 
     [Fact]
+    public async Task OptionalConfiguredConversationIsReportedOnlyAsAnAggregateOmission()
+    {
+        const string configuredId = "configured-optional-conversation";
+        Story72ExactConversationMembership owner = new(TenantId, ProjectId, "actor-1", "bound-conversation");
+        ProjectSetup setup = ProjectSetup.Empty with
+        {
+            ReferencePolicy = [new(ProjectContextSourceKind.Conversation, configuredId, ProjectSetupReferenceDisposition.Include)],
+        };
+        var handler = await CreateHandlerAsync(Detail(ProjectLifecycle.Active, setup, hasFolder: true), membership: owner);
+        QueryResult result = await handler.ExecuteAsync(Query(), TestContext.Current.CancellationToken);
+        result.Success.ShouldBeTrue();
+        ConversationStartSetupResponse response = JsonSerializer.Deserialize<ConversationStartSetupResponse>(result.PayloadBytes!, JsonOptions)!;
+        response.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Partial);
+        response.Snapshot.Components.Single(component => component.Name == "References").Reason.ShouldBe("optional-omission");
+        response.Snapshot.RecoveryActions.ShouldBe([AdmissionRecoveryAction.RefreshContext]);
+        response.Setup.ShouldNotBeNull();
+        System.Text.Encoding.UTF8.GetString(result.PayloadBytes!).ShouldNotContain(configuredId);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ArchivedProject_ReturnsSafeDenial()
     {
         GetConversationStartSetupQueryHandler handler = await CreateHandlerAsync(
