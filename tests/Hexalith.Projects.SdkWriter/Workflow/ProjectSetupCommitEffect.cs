@@ -44,6 +44,11 @@ internal sealed class ProjectSetupCommitEffect(
         }
 
         ProjectSdkState state = ProjectSetupUpdateWorkflow.FoldStream(stream);
+        if (!ProjectSetupUpdateWorkflow.MetadataMatches(state, binding))
+        {
+            return (DurableTaskEffectLookup.Rejected, null);
+        }
+
         DomainResult result = aggregate.CommitTaskSetup(binding, state, step.Task.TaskId, step.Key, step.Task.RequestSha256);
         if (!result.IsSuccess || result.Events.Count != 1)
         {
@@ -89,6 +94,10 @@ internal sealed class ProjectSetupCommitEffect(
             : (outcome, receipt);
     }
 
+    /// <summary>Formats the content-free append receipt for the exact committed version.</summary>
+    internal static string ReceiptFor(long version)
+        => "setup-committed:v" + version.ToString(CultureInfo.InvariantCulture);
+
     private (DurableTaskEffectLookup, string?) Verify(DurableTaskEffectStep step, StoredEventStream stream)
     {
         ProjectSetupTaskTarget target = binding.Target;
@@ -110,7 +119,7 @@ internal sealed class ProjectSetupCommitEffect(
             && committed.ExpectedProjectVersion == target.ExpectedProjectVersion && committed.CredentialKind == binding.CredentialKind
             && committed.IdempotencyKey == step.Key && committed.IdempotencyFingerprint == "sha256:" + step.Task.RequestSha256
             && ProjectCommandValidator.SetupValuesEqual(committed.Setup, binding.Setup)
-            ? (DurableTaskEffectLookup.Committed, "setup-committed:v" + item.SequenceNumber.ToString(CultureInfo.InvariantCulture))
+            ? (DurableTaskEffectLookup.Committed, ReceiptFor(item.SequenceNumber))
             : (DurableTaskEffectLookup.Unresolved, null);
     }
 }

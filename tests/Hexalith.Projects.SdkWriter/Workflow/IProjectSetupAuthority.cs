@@ -14,6 +14,11 @@ public interface IProjectSetupAuthority
     ValueTask<ActorAuthorityStatus> CheckCommitAsync(
         ProjectSetupTaskTarget target, string taskId, string stepKey, CancellationToken cancellationToken);
 
+    /// <summary>Checks current Tenant, Project and Folder read authority for the committed original actor, without an HTTP identity.</summary>
+    ValueTask<ActorAuthorityStatus> CheckReadAsync(
+        ProjectSetupTaskTarget target, string taskId, string stepKey, long fence, string requestSha256,
+        CancellationToken cancellationToken);
+
     /// <summary>Checks current native membership with Conversations, scoped to the same Tenant, Project, and original actor.</summary>
     ValueTask<ActorAuthorityStatus> CheckConversationMembershipAsync(
         ProjectSetupTaskTarget target, string conversationId, CancellationToken cancellationToken);

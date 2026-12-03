@@ -10,6 +10,7 @@ using System.Text.Json.Nodes;
 using Hexalith.EventStore.Client.Projections;
 using Hexalith.EventStore.DomainService.DurableTasks;
 using Hexalith.Projects.SdkWriter.Aggregates;
+using Hexalith.Projects.SetupCompletion;
 
 /// <summary>Isolated adapter for the platform admission row and its published read-model batch protocol.</summary>
 internal sealed class ProjectSetupCommitFence(IReadModelStore store, string storeName, TimeProvider clock)
@@ -20,20 +21,33 @@ internal sealed class ProjectSetupCommitFence(IReadModelStore store, string stor
     /// <summary>Captures the exact lease after awaited authority checks and later compares its ETag with the stream ETag.</summary>
     internal async Task<ReadModelBatchOperation?> ReadGuardAsync(
         DurableTaskEffectStep step, string leaseOwner, CancellationToken cancellationToken)
+        => await ReadGuardCoreAsync(step, leaseOwner, null, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Verifies the read attempt against the committed intent and the active step-two fence.</summary>
+    internal async Task<bool> IsReadCurrentAsync(
+        DurableTaskEffectStep step, string leaseOwner, ProjectSetupReadRequest request, CancellationToken cancellationToken)
+        => await ReadGuardCoreAsync(step, leaseOwner, request, cancellationToken).ConfigureAwait(false) is not null;
+
+    private async Task<ReadModelBatchOperation?> ReadGuardCoreAsync(
+        DurableTaskEffectStep step, string leaseOwner, ProjectSetupReadRequest? request, CancellationToken cancellationToken)
     {
         string key = ProjectSetupUpdateWorkflow.AdmissionKey(step.Task.Scope);
         ReadModelEntry<JsonObject> entry = await store.GetAsync<JsonObject>(storeName, key, cancellationToken)
             .ConfigureAwait(false);
         if (entry.Value?["task"]?.Deserialize<CommittedDurableTaskAdmission>(JsonSerializerOptions.Web) != step.Task
-            || ProjectSetupUpdateWorkflow.ReadBinding(entry.Value, step.Task.Scope, step.Task.RequestSha256) is null
+            || ProjectSetupUpdateWorkflow.ReadBinding(entry.Value, step.Task.Scope, step.Task.RequestSha256) is not { } binding
             || entry.Value?["execution"] is not JsonObject execution
             || execution["fence"]?.GetValue<long>() != step.Fence
             || execution["owner"]?.GetValue<string>() != leaseOwner
             || execution["expiresAt"]?.GetValue<DateTimeOffset>() is not { } expiration || expiration <= clock.GetUtcNow()
             || execution["progress"]?.Deserialize<DurableTaskProgress>(JsonSerializerOptions.Web) is not
                 { Status: DurableTaskStatus.Running, EffectPending: true, IrreversibleStep: 1, Attempts: > 0 } progress
-            || progress.Checkpoint != 0
-            || step.Number != 1 || step.Key != step.Task.TaskId + "/step/1"
+            || progress.Checkpoint != (request is null ? 0 : 1)
+            || (request is null
+                ? step.Number != 1 || step.Key != step.Task.TaskId + "/step/1"
+                : step.Number != 2 || step.Key != step.Task.TaskId + "/step/2"
+                    || progress.Receipts[0] != ProjectSetupCommitEffect.ReceiptFor(binding.Target.ExpectedProjectVersion + 1)
+                    || !ProjectSetupConfirmReadEffect.MatchesRequest(request, binding, step))
             || string.IsNullOrEmpty(entry.ETag))
         {
             return null;

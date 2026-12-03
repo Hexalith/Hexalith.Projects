@@ -19,6 +19,7 @@ using Hexalith.Projects.Contracts.Ui;
 using Hexalith.Projects.Projections.ProjectDetail;
 using Hexalith.Projects.Projections.ProjectReads;
 using Hexalith.Projects.Server.Folders;
+using Hexalith.Projects.SetupCompletion;
 
 /// <summary>Read-only, authorization-first list/open assembly over supported persisted models.</summary>
 public sealed class ProjectReadQueryExecutor(
@@ -210,13 +211,111 @@ public sealed class ProjectReadQueryExecutor(
 
     /// <summary>Executes an authenticated singleton read without context resolution or domain writes.</summary>
     public Task<QueryResult> GetAsync(QueryEnvelope query, CancellationToken cancellationToken)
-        => GetCoreAsync(query, includePrivateSetupPolicy: false, cancellationToken);
+        => GetCoreAsync(query, cancellationToken);
 
-    /// <summary>Confirms private Setup on the same authorized read path without exposing a wire route or request flag.</summary>
-    internal Task<QueryResult> GetSetupConfirmationAsync(QueryEnvelope query, CancellationToken cancellationToken)
-        => GetCoreAsync(query, includePrivateSetupPolicy: true, cancellationToken);
+    /// <summary>Confirms persisted Setup for an authorized, fenced task without an HTTP identity or public payload.</summary>
+    internal async Task<ProjectSetupReadResult> GetSetupConfirmationAsync(
+        ProjectSetupReadRequest request,
+        Func<ProjectSetupReadRequest, CancellationToken, ValueTask<ProjectSetupReadOutcome>> authorize,
+        CancellationToken cancellationToken)
+    {
+        ProjectSetupReadScope scope = request.Scope;
+        if (!SafeIdentity(scope.TenantId, scope.ProjectId)
+            || scope.ExpectedProjectVersion is < 1 or long.MaxValue || scope.Fence <= 0
+            || scope.StepKey != scope.TaskId + "/step/2")
+        {
+            return new(ProjectSetupReadOutcome.WrongScope);
+        }
 
-    private async Task<QueryResult> GetCoreAsync(QueryEnvelope query, bool includePrivateSetupPolicy, CancellationToken cancellationToken)
+        try
+        {
+            ProjectSetupReadOutcome authority = await authorize(request, cancellationToken).ConfigureAwait(false);
+            if (authority != ProjectSetupReadOutcome.Confirmed)
+            {
+                return new(authority);
+            }
+
+            ReadModelEntry<ProjectReadModel> entry = await EntryAsync(scope.TenantId, scope.ProjectId, cancellationToken).ConfigureAwait(false);
+            if (entry.Value is not { } model || string.IsNullOrEmpty(entry.ETag))
+            {
+                return new(ProjectSetupReadOutcome.Stale);
+            }
+
+            if (model.TenantId != scope.TenantId || model.ProjectId != scope.ProjectId
+                || model.Detail is { } scopedDetail
+                    && (scopedDetail.TenantId != scope.TenantId || scopedDetail.ProjectId != scope.ProjectId))
+            {
+                return new(ProjectSetupReadOutcome.WrongScope);
+            }
+
+            long version = scope.ExpectedProjectVersion + 1;
+            if (model.Freshness != EvidenceFreshnessState.Current || !ValidObservation(model)
+                || model.GlobalPosition <= 0 || model.Sequence < version)
+            {
+                return new(ProjectSetupReadOutcome.Stale);
+            }
+
+            if (model.Sequence > version)
+            {
+                return new(ProjectSetupReadOutcome.LaterVersion);
+            }
+
+            if (model.IsCreationAbandoned || model.Detail is not { Lifecycle: ProjectLifecycle.Active } detail
+                || detail.ProjectFolder is not { ReferenceState: ReferenceState.Included, FolderId: not null })
+            {
+                return new(ProjectSetupReadOutcome.Denied);
+            }
+
+            if (detail.ProjectFolder.FolderId != scope.FolderId)
+            {
+                return new(ProjectSetupReadOutcome.WrongScope);
+            }
+
+            if (detail.Sequence != version)
+            {
+                return new(ProjectSetupReadOutcome.Stale);
+            }
+
+            authority = await authorize(request, cancellationToken).ConfigureAwait(false);
+            if (authority != ProjectSetupReadOutcome.Confirmed)
+            {
+                return new(authority);
+            }
+
+            ReadModelEntry<ProjectReadModel> after = await EntryAsync(scope.TenantId, scope.ProjectId, cancellationToken).ConfigureAwait(false);
+            if (entry.ETag != after.ETag || !SameModel(model, after.Value))
+            {
+                return new(ProjectSetupReadOutcome.Stale);
+            }
+
+            if (!ProjectCommandValidator.SetupValuesEqual(
+                detail.Setup is { } setup ? setup with { ReferencePolicy = null } : null,
+                request.Setup with { ReferencePolicy = null }))
+            {
+                return new(ProjectSetupReadOutcome.SetupMismatch);
+            }
+
+            if (!ProjectCommandValidator.SetupValuesEqual(detail.Setup, request.Setup))
+            {
+                return new(ProjectSetupReadOutcome.ReferencePolicyMismatch);
+            }
+
+            if (ProjectSetupReadRequest.HashMetadataReference(detail.SetupMetadata) != request.MetadataReferenceSha256)
+            {
+                return new(ProjectSetupReadOutcome.MetadataMismatch);
+            }
+
+            return ProjectPersistedDetailValidator.IsHeaderValid(detail)
+                ? new(ProjectSetupReadOutcome.Confirmed, scope)
+                : new(ProjectSetupReadOutcome.Stale);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new(ProjectSetupReadOutcome.Unavailable);
+        }
+    }
+
+    private async Task<QueryResult> GetCoreAsync(QueryEnvelope query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
         ProjectAuthorizationResult? scope = await AuthorizeScopeAsync(query, GetProjectQuery.QueryType, false, cancellationToken).ConfigureAwait(false);
@@ -269,7 +368,7 @@ public sealed class ProjectReadQueryExecutor(
             detail.Lifecycle,
             valid ? detail.CreatedAt : default, valid ? detail.UpdatedAt : default,
             descriptive && valid && !quarantined
-                ? (includePrivateSetupPolicy ? detail.Setup : ProjectContextSafeMetadata.WithoutPrivatePolicy(detail.Setup)) ?? ProjectSetup.Empty
+                ? ProjectContextSafeMetadata.WithoutPrivatePolicy(detail.Setup) ?? ProjectSetup.Empty
                 : null,
             descriptive && valid && !quarantined ? detail.SetupMetadata : null,
             !valid ? [] : quarantined ? QuarantineReferences(detail, folderState) : References(detail, descriptive, folderState, referencesValid),

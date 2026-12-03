@@ -15,6 +15,7 @@ using Hexalith.Projects.SdkWriter.Admission;
 using Hexalith.Projects.SdkWriter.Aggregates;
 using Hexalith.Projects.SdkWriter.Storage;
 using Hexalith.Projects.Server;
+using Hexalith.Projects.SetupCompletion;
 
 /// <summary>Isolated SDK qualification of the task-only Setup update. It does not expose a production route.</summary>
 public sealed class ProjectSetupUpdateWorkflow
@@ -44,6 +45,7 @@ public sealed class ProjectSetupUpdateWorkflow
     private readonly DurableTaskExecution _execution;
     private readonly ProjectSetupCommitFence _commitFence;
     private readonly Func<CancellationToken, Task>? _afterAppend;
+    private readonly Func<CancellationToken, Task>? _afterReadReceipt;
 
     /// <summary>Builds the isolated writer against platform task storage and separately supplied authority and read seams.</summary>
     /// <param name="store">The shared platform store.</param>
@@ -54,10 +56,11 @@ public sealed class ProjectSetupUpdateWorkflow
     /// <param name="read">The supported authorized Project read for completion.</param>
     /// <param name="clock">The UTC clock used for platform worker leases.</param>
     /// <param name="afterAppend">An optional fixture interruption after CAS and before acknowledgement.</param>
-    public ProjectSetupUpdateWorkflow(
+    /// <param name="afterReadReceipt">An optional fixture interruption after the read receipt is persisted and before success.</param>
+    internal ProjectSetupUpdateWorkflow(
         IReadModelStore store, string storeName, ReadModelBackedEventStore streams, ProjectSdkAggregate aggregate,
         IProjectSetupAuthority authority, ProjectSetupReadConfirmation read, TimeProvider clock,
-        Func<CancellationToken, Task>? afterAppend = null)
+        Func<CancellationToken, Task>? afterAppend = null, Func<CancellationToken, Task>? afterReadReceipt = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         ArgumentException.ThrowIfNullOrWhiteSpace(storeName);
@@ -68,6 +71,7 @@ public sealed class ProjectSetupUpdateWorkflow
         _read = read ?? throw new ArgumentNullException(nameof(read));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _afterAppend = afterAppend;
+        _afterReadReceipt = afterReadReceipt;
         // Only the trusted worker sees this reader. New admissions always use a separate current-authority instance.
         _trustedTasks = new(new ProjectSetupTaskStore(store), storeName, new ProjectSetupAdmissionAuthorizer(async (scope, digest, ct) =>
             await ReadBindingAsync(scope, digest, ct).ConfigureAwait(false) is not null), clock);
@@ -128,7 +132,8 @@ public sealed class ProjectSetupUpdateWorkflow
                 return await FindRetryAsync(caller, scope, request, cancellationToken).ConfigureAwait(false) ?? Conflict("stale_project_version");
             }
 
-            ProjectSetupTaskBinding binding = new(target, request.Setup, caller.CredentialKind, request.MetadataClassification);
+            ProjectSetupTaskBinding binding = new(target, request.Setup, caller.CredentialKind, request.MetadataClassification,
+                ProjectSetupReadRequest.HashMetadataReference(state.DomainState.SetupMetadata));
             ActorAuthorityStatus references = await CheckReferencesAsync(_authority, state, binding, cancellationToken).ConfigureAwait(false);
             if (references != ActorAuthorityStatus.Allowed)
             {
@@ -154,7 +159,9 @@ public sealed class ProjectSetupUpdateWorkflow
                     _streams, target.TenantId, target.ProjectId, ct).ConfigureAwait(false);
                 if (current.Version == target.ExpectedProjectVersion)
                 {
-                    lastReferences = await CheckReferencesAsync(_authority, currentState, binding, ct).ConfigureAwait(false);
+                    lastReferences = MetadataMatches(currentState, binding)
+                        ? await CheckReferencesAsync(_authority, currentState, binding, ct).ConfigureAwait(false)
+                        : ActorAuthorityStatus.Denied;
                 }
 
                 lastAuthority = await _authority.CheckAdmissionAsync(caller, target, ct).ConfigureAwait(false);
@@ -188,25 +195,31 @@ public sealed class ProjectSetupUpdateWorkflow
     /// <param name="cancellationToken">The worker cancellation token.</param>
     /// <returns>The current safe result. Admission alone cannot report completion.</returns>
     public async Task<ProjectSetupTaskResult> RunWorkerAsync(string taskId, CancellationToken cancellationToken = default)
+        => (await RunWorkerWithReadOutcomeAsync(taskId, cancellationToken).ConfigureAwait(false)).Result;
+
+    /// <summary>Exposes the attempted read disposition to the isolated runner without changing public task status.</summary>
+    internal async Task<(ProjectSetupTaskResult Result, ProjectSetupReadOutcome? ReadOutcome)> RunWorkerWithReadOutcomeAsync(
+        string taskId, CancellationToken cancellationToken)
     {
+        ProjectSetupConfirmReadEffect? confirmation = null;
         try
         {
             var retired = await _commitFence.RecoverExpiredBatchAsync(taskId, cancellationToken).ConfigureAwait(false);
             DurableTaskSnapshot? snapshot = await ReadTrustedStatusAsync(taskId, cancellationToken).ConfigureAwait(false);
             if (snapshot is null)
             {
-                return Denied();
+                return (Denied(), null);
             }
 
             if (snapshot.Progress.IsTerminal || snapshot.Progress.NeedsAttention)
             {
-                return Result(snapshot);
+                return (Result(snapshot), null);
             }
 
             ProjectSetupTaskBinding? binding = await ReadBindingAsync(snapshot.Task.Scope, snapshot.Task.RequestSha256, cancellationToken).ConfigureAwait(false);
             if (binding is null)
             {
-                return Unavailable();
+                return (Unavailable(), confirmation?.Outcome);
             }
 
             DurableTaskLease? lease = await _execution.TryAcquireAsync(snapshot.Task, cancellationToken).ConfigureAwait(false);
@@ -218,15 +231,32 @@ public sealed class ProjectSetupUpdateWorkflow
                 }
 
                 ProjectSetupCommitEffect commit = new(_streams, _aggregate, _authority, binding, _commitFence, lease.Owner, _afterAppend);
-                if (await _execution.RunIrreversibleStepAsync(lease, 1, commit, cancellationToken).ConfigureAwait(false) is not null
-                    && await _execution.RunStepAsync(lease, 2, new ProjectSetupConfirmReadEffect(_read, binding), cancellationToken)
-                        .ConfigureAwait(false) is not null)
+                long committedVersion = binding.Target.ExpectedProjectVersion + 1;
+                string? appendReceipt = await _execution.RunIrreversibleStepAsync(lease, 1, commit, cancellationToken).ConfigureAwait(false);
+                if (appendReceipt is not null)
                 {
-                    await _execution.CompleteAsync(lease, DurableTaskStatus.Succeeded, cancellationToken).ConfigureAwait(false);
+                    confirmation = new(_read, binding, _commitFence, lease.Owner, _authority);
+                    string? receipt = await _execution.RunStepAsync(lease, 2, confirmation, cancellationToken).ConfigureAwait(false);
+                    if (receipt is not null)
+                    {
+                        if (appendReceipt != ProjectSetupCommitEffect.ReceiptFor(committedVersion)
+                            || !ProjectSetupConfirmReadEffect.IsReceipt(receipt, committedVersion, lease.Fence))
+                        {
+                            return await FailInvalidReceiptAsync(lease, cancellationToken).ConfigureAwait(false);
+                        }
+
+                        // RunStepAsync has completed the fenced CAS for checkpoint 2 before this terminal CAS.
+                        if (_afterReadReceipt is not null)
+                        {
+                            await _afterReadReceipt(cancellationToken).ConfigureAwait(false);
+                        }
+
+                        await _execution.CompleteAsync(lease, DurableTaskStatus.Succeeded, cancellationToken).ConfigureAwait(false);
+                    }
                 }
             }
 
-            return await ResultAsync(taskId, cancellationToken).ConfigureAwait(false);
+            return (await ResultAsync(taskId, cancellationToken).ConfigureAwait(false), confirmation?.Outcome);
         }
         catch (Exception exception) when (IsDependencyFailure(exception, cancellationToken))
         {
@@ -234,11 +264,11 @@ public sealed class ProjectSetupUpdateWorkflow
             // stream before resubmitting. Never pass a raw dependency exception to the scheduler.
             try
             {
-                return await ResultAsync(taskId, cancellationToken).ConfigureAwait(false);
+                return (await ResultAsync(taskId, cancellationToken).ConfigureAwait(false), confirmation?.Outcome);
             }
             catch (Exception statusException) when (IsDependencyFailure(statusException, cancellationToken))
             {
-                return Unavailable();
+                return (Unavailable(), confirmation?.Outcome);
             }
         }
     }
@@ -310,6 +340,11 @@ public sealed class ProjectSetupUpdateWorkflow
 
         return state.Version == stream.Version ? state : throw new InvalidOperationException("Setup stream version does not match its contents.");
     }
+
+    /// <summary>Checks the opaque, unchanged metadata reference against the value bound at admission.</summary>
+    internal static bool MetadataMatches(ProjectSdkState state, ProjectSetupTaskBinding binding)
+        => state.DomainState is { } project
+            && ProjectSetupReadRequest.HashMetadataReference(project.SetupMetadata) == binding.MetadataReferenceSha256;
 
     /// <summary>Validates existing local references and verifies native membership independently through Conversations.</summary>
     internal static async ValueTask<ActorAuthorityStatus> CheckReferencesAsync(
@@ -387,8 +422,16 @@ public sealed class ProjectSetupUpdateWorkflow
     internal static ProjectSetupTaskBinding? ReadBinding(JsonObject? row, DurableTaskScope scope, string digest)
     {
         ProjectSetupTaskBinding? binding = row?[IntentProperty]?.Deserialize<ProjectSetupTaskBinding>(JsonSerializerOptions.Web);
-        return binding is not null && binding.Target.TenantId == scope.TenantId && binding.Target.OriginalActorId == scope.ActorId
+        return binding is { MetadataReferenceSha256.Length: 64 } && binding.Target.TenantId == scope.TenantId && binding.Target.OriginalActorId == scope.ActorId
             && BindingDigest(binding) == digest ? binding : null;
+    }
+
+    private async Task<(ProjectSetupTaskResult, ProjectSetupReadOutcome?)> FailInvalidReceiptAsync(
+        DurableTaskLease lease, CancellationToken cancellationToken)
+    {
+        // A committed but unrecognized receipt cannot be retried by the platform and is not proof.
+        await _execution.CompleteAsync(lease, DurableTaskStatus.Failed, cancellationToken).ConfigureAwait(false);
+        return (await ResultAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false), ProjectSetupReadOutcome.WrongScope);
     }
 
     private async Task<ProjectSetupTaskResult> ResultAsync(string taskId, CancellationToken cancellationToken)

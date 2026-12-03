@@ -1,13 +1,15 @@
 #if SUPPORTED_PROJECT_READ_SOURCE
 namespace Hexalith.Projects.SdkWriter.Workflow;
 
-using Hexalith.Projects.Contracts.Queries;
+using Hexalith.Projects.SetupCompletion;
 
-/// <summary>Executes the supported authorized Project read under the original task binding.</summary>
-/// <param name="target">The authorized original actor and target.</param>
-/// <param name="taskId">The task whose read is being confirmed.</param>
-/// <param name="cancellationToken">The cancellation token.</param>
-/// <returns>The authorized result, or null when no authorized proof could be read.</returns>
-public delegate Task<GetProjectResponse?> ProjectSetupReadConfirmation(
-    ProjectSetupTaskTarget target, string taskId, CancellationToken cancellationToken);
+/// <summary>Executes the internal authorized read with an exact committed-intent and lease check.</summary>
+/// <param name="request">The expected values and read attempt recovered from committed admission.</param>
+/// <param name="authorize">Verifies persisted binding, active fence and current original-actor authority.</param>
+/// <param name="cancellationToken">The worker cancellation token.</param>
+/// <returns>Content-free proof or the internal refusal reason.</returns>
+internal delegate Task<ProjectSetupReadResult> ProjectSetupReadConfirmation(
+    ProjectSetupReadRequest request,
+    Func<ProjectSetupReadRequest, CancellationToken, ValueTask<ProjectSetupReadOutcome>> authorize,
+    CancellationToken cancellationToken);
 #endif

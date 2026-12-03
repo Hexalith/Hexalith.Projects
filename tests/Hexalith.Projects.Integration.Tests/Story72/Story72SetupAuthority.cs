@@ -7,6 +7,8 @@ using Hexalith.Projects.SdkWriter.Workflow;
 
 internal sealed class Story72SetupAuthority(string tenant, string project, string folder, string actor) : IProjectSetupAuthority
 {
+    public bool CanRead { get; set; } = true;
+    public List<(ProjectSetupTaskTarget Target, string TaskId, string StepKey, long Fence, string Hash)> ReadChecks { get; } = [];
     public bool CanManage { get; set; } = true;
     public bool CommitUnavailable { get; set; }
     public bool CanDelegate { get; set; } = true;
@@ -14,6 +16,7 @@ internal sealed class Story72SetupAuthority(string tenant, string project, strin
     public Func<int, ActorAuthorityStatus>? NativeOverride { get; set; }
     public Func<int, ActorAuthorityStatus>? AdmissionOverride { get; set; }
     public Func<CancellationToken, Task>? BeforeCommitDecision { get; set; }
+    public Func<CancellationToken, Task>? BeforeReadDecision { get; set; }
     public int NativeChecks;
     public int AdmissionChecks;
     public int CommitChecks;
@@ -49,6 +52,20 @@ internal sealed class Story72SetupAuthority(string tenant, string project, strin
 
         return CanManage && Matches(target) && stepKey == taskId + "/step/1"
             ? ActorAuthorityStatus.Allowed : ActorAuthorityStatus.Denied;
+    }
+
+    public async ValueTask<ActorAuthorityStatus> CheckReadAsync(
+        ProjectSetupTaskTarget target, string taskId, string stepKey, long fence, string requestSha256,
+        CancellationToken cancellationToken)
+    {
+        ReadChecks.Add((target, taskId, stepKey, fence, requestSha256));
+        if (BeforeReadDecision is not null)
+        {
+            await BeforeReadDecision(cancellationToken).ConfigureAwait(false);
+        }
+
+        return CanRead && Matches(target) && stepKey == taskId + "/step/2"
+            && fence > 0 && requestSha256.Length == 64 ? ActorAuthorityStatus.Allowed : ActorAuthorityStatus.Denied;
     }
 
     public ValueTask<ActorAuthorityStatus> CheckConversationMembershipAsync(

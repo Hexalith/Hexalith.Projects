@@ -5,6 +5,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Hexalith.Projects.Tests" />
     <InternalsVisibleTo Include="Hexalith.Projects.SdkWriter" />
+    <InternalsVisibleTo Include="Hexalith.Projects.Server" />
+    <InternalsVisibleTo Include="Hexalith.Projects.Integration.Tests" Condition="'$(UseHexalithProjectReferences)' == 'true'" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Hexalith.Projects.Contracts\Hexalith.Projects.Contracts.csproj" />

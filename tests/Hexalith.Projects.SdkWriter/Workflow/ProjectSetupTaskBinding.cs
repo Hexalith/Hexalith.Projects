@@ -7,7 +7,9 @@ using Hexalith.Projects.Contracts.Models;
 /// <param name="Target">The original actor, Tenant, and target binding.</param>
 /// <param name="Setup">Normalized descriptive Setup needed by a later worker.</param>
 /// <param name="CredentialKind">The original admitting credential kind, with no credential material.</param>
-/// <param name="MetadataClassification">The validated supplied classification, if any.</param>
+/// <param name="MetadataClassification">Admission-only classification retained for the idempotency binding, not a projected value.</param>
+/// <param name="MetadataReferenceSha256">Digest of the opaque, unchanged reference at the expected stream version.</param>
 internal sealed record ProjectSetupTaskBinding(
-    ProjectSetupTaskTarget Target, ProjectSetup Setup, ProjectSetupCredentialKind CredentialKind, string? MetadataClassification);
+    ProjectSetupTaskTarget Target, ProjectSetup Setup, ProjectSetupCredentialKind CredentialKind, string? MetadataClassification,
+    string MetadataReferenceSha256);
 #endif
