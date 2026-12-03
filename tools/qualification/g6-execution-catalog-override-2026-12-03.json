@@ -1,0 +1,10 @@
+{
+  "schema": "hexalith.g6-execution-catalog-override.v1",
+  "builds_revision": "b25188c36e607bf5827d43ca0dfb1ee3bbd039c2",
+  "builds_catalog_sha256": "3d6318791d760658c23e2b4d81e74c111cd4c64c199ddd92f9de88ddfe854e9a",
+  "base_p1r_builds_revision": "dd4b4864bc44cdde05e9273b1654eeaef56befde",
+  "base_p1r_catalog_sha256": "d25b71e2f55c3bf2afd5e78424516831d933b2f3f550c4120597d9b56ca91519",
+  "approved_by": "Jérôme Piquot",
+  "approved_at_utc": "2026-12-03T07:15:00Z",
+  "reason": "Authorized by Jérôme Piquot on 2026-12-03 to allow the G-6 execution Builds catalog at b25188c36e607bf5827d43ca0dfb1ee3bbd039c2 (removes the retired Hexalith.EventStore 5.6.0 override and aligns package-family pins) while keeping the fixed P1R EventStore 5.8.0, Dapr runtime 1.19.2, Dapr CLI/packages 1.19.1, Aspire 17.0.0 tuple, Platform P1R catalog receipt, and all 33 native G-6 checks intact."
+}

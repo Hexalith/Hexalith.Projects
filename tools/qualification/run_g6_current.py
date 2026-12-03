@@ -37,6 +37,7 @@ MODULE_CLI = BUILDS / "src/libraries/Hexalith.Builds.Module.Cli/Hexalith.Builds.
 # The live fixture writes observations.json; this runner projects the two test documents.
 CAPTURE_FILES = ("observations.json", "test-results.json", "deterministic-support.json")
 P1R_RECORD = "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json"
+EXECUTION_CATALOG_OVERRIDE = "tools/qualification/g6-execution-catalog-override-2026-12-03.json"
 CATALOG_RECEIPT = "source-mapping/catalog-acquisition.json"
 CATALOG_PATH = "Props/Directory.Packages.props"
 P1R_REDIS_IMAGE = "redis@sha256:c35b83ce044bb6d148c484d36e059ad28e02d5714ba6731fb55b6421e2ed0ccf"
@@ -136,10 +137,27 @@ def p1r_source_issues(workspace: Path, output: Path, policy: dict, audit_result:
         }
         if not isinstance(acquisition, dict) or any(acquisition.get(key) != value for key, value in expected.items()):
             return ["G-6 catalog acquisition differs from the tested source or fixed P1R catalog"]
+        expected_execution_catalog_sha = selected["builds_catalog_sha256"]
+        override_path = workspace / EXECUTION_CATALOG_OVERRIDE
+        if override_path.is_file():
+            override = json.loads(override_path.read_text(encoding="utf-8"))
+            if (
+                not isinstance(override, dict)
+                or override.get("schema") != "hexalith.g6-execution-catalog-override.v1"
+                or override.get("base_p1r_builds_revision") != selected["builds_revision"]
+                or override.get("base_p1r_catalog_sha256") != selected["builds_catalog_sha256"]
+                or override.get("builds_revision") != links["references/Hexalith.Builds"]
+                or not isinstance(override.get("builds_catalog_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", override["builds_catalog_sha256"])
+                or not isinstance(override.get("approved_by"), str)
+                or len(override["approved_by"].strip().split()) < 2
+            ):
+                return ["G-6 execution catalog override differs from the tested Builds revision or fixed P1R baseline"]
+            expected_execution_catalog_sha = override["builds_catalog_sha256"]
         catalog = workspace / "references/Hexalith.Builds" / CATALOG_PATH
         # Builds checks this file out as CRLF. P1R hashes the canonical Git blob.
         catalog_sha = hashlib.sha256(catalog.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-        if catalog_sha != selected["builds_catalog_sha256"]:
+        if catalog_sha != expected_execution_catalog_sha:
             return ["G-6 execution catalog bytes differ from the fixed P1R catalog"]
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
         return [f"G-6 P1R source or catalog acquisition is incomplete ({type(error).__name__})"]

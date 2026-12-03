@@ -99,6 +99,56 @@ class CurrentRunnerPreflightTests(unittest.TestCase):
                 git.return_value = "f" * 40
                 self.assertIn("Platform catalog gitlink differs", RUNNER.p1r_source_issues(root, root, policy, audit)[0])
 
+    def test_story_71_execution_catalog_override_requires_exact_builds_revision_and_sha(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            catalog = root / "references/Hexalith.Builds" / RUNNER.CATALOG_PATH
+            catalog.parent.mkdir(parents=True)
+            catalog.write_bytes(b"execution catalog\r\n")
+            exec_hash = hashlib.sha256(b"execution catalog\n").hexdigest()
+            p1r_hash = hashlib.sha256(b"p1r catalog\n").hexdigest()
+            policy = {"tuple": {"daprCli": "1.19.1", "daprRuntime": "1.19.2", "daprDotnetPackages": "1.19.1"},
+                      "approval": {"decision": "approved"}}
+            receipt = {"schema": "hexalith.g6-catalog-acquisition.v1", "status": "prepared",
+                       "source_revision": "a" * 40, "platform_revision": "b" * 40, "builds_revision": "c" * 40,
+                       "catalog_commit": "d" * 40, "catalog_sha256": p1r_hash,
+                       "catalog_path": RUNNER.CATALOG_PATH, "origin": "https://github.com/Hexalith/Hexalith.Builds.git"}
+            revisions = {"Hexalith.Platform": receipt["platform_revision"], "Hexalith.Builds": receipt["builds_revision"],
+                         "Hexalith.EventStore": "e" * 40}
+            audit = {"source": {"rootSha": receipt["source_revision"], "gitlinks": [
+                {"path": "references/" + name, "sha": revision} for name, revision in revisions.items()
+            ]}}
+            acceptance = root / RUNNER.P1R_RECORD
+            acceptance.parent.mkdir(parents=True)
+            acceptance.write_text(json.dumps({"selected": {
+                "dapr_cli_version": "1.19.1", "dapr_runtime_version": "1.19.2", "dapr_dotnet_packages_version": "1.19.1",
+                "eventstore_revision": revisions["Hexalith.EventStore"], "builds_revision": receipt["catalog_commit"],
+                "builds_catalog_sha256": p1r_hash,
+            }}), encoding="utf-8")
+            acquisition = root / RUNNER.CATALOG_RECEIPT
+            acquisition.parent.mkdir(parents=True)
+            acquisition.write_text(json.dumps(receipt), encoding="utf-8")
+            override_path = root / RUNNER.EXECUTION_CATALOG_OVERRIDE
+            override_path.parent.mkdir(parents=True)
+            override = {
+                "schema": "hexalith.g6-execution-catalog-override.v1",
+                "builds_revision": receipt["builds_revision"],
+                "builds_catalog_sha256": exec_hash,
+                "base_p1r_builds_revision": receipt["catalog_commit"],
+                "base_p1r_catalog_sha256": p1r_hash,
+                "approved_by": "Jérôme Piquot",
+            }
+            override_path.write_text(json.dumps(override), encoding="utf-8")
+            with patch.object(RUNNER.subprocess, "check_output", return_value=receipt["catalog_commit"] + "\n"):
+                self.assertEqual([], RUNNER.p1r_source_issues(root, root, policy, audit))
+                catalog.write_bytes(b"tampered catalog\r\n")
+                self.assertIn("execution catalog bytes differ", RUNNER.p1r_source_issues(root, root, policy, audit)[0])
+                catalog.write_bytes(b"execution catalog\r\n")
+                override_path.write_text(json.dumps(override | {"builds_revision": "9" * 40}), encoding="utf-8")
+                self.assertIn("override differs", RUNNER.p1r_source_issues(root, root, policy, audit)[0])
+                override_path.write_text(json.dumps(override | {"base_p1r_catalog_sha256": "0" * 64}), encoding="utf-8")
+                self.assertIn("override differs", RUNNER.p1r_source_issues(root, root, policy, audit)[0])
+
     def test_mismatched_tuple_retains_not_verified_without_starting_resources(self) -> None:
         (ROOT / ".g6-current-evidence").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / ".g6-current-evidence") as temporary:
