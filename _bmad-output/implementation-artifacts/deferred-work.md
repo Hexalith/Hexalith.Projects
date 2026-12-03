@@ -1055,7 +1055,8 @@ source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-s
 reason: Five Server files declare more than one type, against the one-type-per-file convention. Existing cases are tolerated until the types move under AD-24 (H3): code used only by the retained v1 adapter stays in Projects.Server and retires with it, and handler types move to Hexalith.Projects.
 removal_condition: Each remaining Server file declares one type.
 gate: none
-status: open
+status: done 2026-12-03
+resolution: Moved six extra declarations from the five named Server files into type-named files. Exact declaration, implementation, documentation and namespace comparison confirmed all eleven types retained their identity and behavior. The package-mode Release Server build passed with no warnings or errors. Native Server results were 1,770 passed, zero failed and one existing distributed-only skip.
 
 ### DW-111: Replace the raw bound-stream signing key with platform-issued signing material.
 
