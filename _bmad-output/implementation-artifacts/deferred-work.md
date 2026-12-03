@@ -431,16 +431,12 @@ archived: 2026-11-24
 
 ### DW-52: Close or explicitly accept the denial-depth timing channel.
 
+status: done 2026-11-24
 origin: bmad-code-review of spec-6-2-retrieve-conversation-start-setup-with-admission-truth.md, 2026-08-25
-location: src/Hexalith.Projects.Server/Authorization/ProjectAuthorizationGate.cs:350
 source_spec: /home/administrator/projects/hexalith/projects/_bmad-output/implementation-artifacts/spec-6-2-retrieve-conversation-start-setup-with-admission-truth.md
 severity: medium
-reason: AuthorizeAsync returns at six different depths, each skipping the remaining awaited calls. Status, headers and body are uniform because SafeDenial discards the reason, so timing is the only residual discriminator against AC3's requirement that every caller-visible category including timing be indistinguishable. Currently untested.
-status: done 2026-11-24
-resolution: Extended the approved shared EventStore 50 ms safe-404 mitigation proof to Conversation-start Setup. Two gateway dispatch controls and a real Projects/Conversations/Folders fixture passed. Three requests for a missing Project and three requests denied at Tenant authority all crossed the floor and matched in caller-visible response and recorded diagnostic categories. The approved mitigation allows timing variation above the floor.
-decision: 2026-08-27 Mitigate and test — Design a bounded safe-denial indistinguishability strategy, implement it at the shared authorization boundary, and add stable timing-distribution tests without exposing protected outcomes.
-decision: 2026-08-27 Mitigate and test — Design a bounded safe-denial indistinguishability strategy, implement it at the shared authorization boundary, and add stable timing-distribution tests without exposing protected outcomes.
 gate: 6-2-retrieve-conversation-start-setup-with-admission-truth
+archived: 2026-12-03
 
 ### DW-53: Extract the shared query-handler request preamble.
 
@@ -538,32 +534,12 @@ archived: 2026-11-24
 
 ### DW-63: Migrate the Projects Server hand-rolled `/process`, `/project`, and `/query` endpoints onto the SDK's `AddEventStoreDomainService()`/`UseEventStoreDomainService()` host.
 
+status: done 2026-11-28
 origin: bmad-code-review of spec-6-2-retrieve-conversation-start-setup-with-admission-truth-2.md, 2026-09-05
-location: src/Hexalith.Projects.Server/ProjectsServerServiceCollectionExtensions.cs:212-321
 source_spec: /home/administrator/projects/hexalith/projects/_bmad-output/implementation-artifacts/spec-6-2-retrieve-conversation-start-setup-with-admission-truth-2.md
 severity: medium
-reason: hexalith-state-instructions.md mandates a two-line host (AddEventStoreDomainService/UseEventStoreDomainService) that already maps /process, /replay-state, /query, /project, and more, with route-validation and duplicate-registration guards Hexalith.Projects.Server does not get by hand-rolling its own MapPost calls. This predates Story 6.2 (/process and /project were already hand-rolled); Story 6.2 added a hand-rolled /query following the same existing local pattern rather than introducing a new deviation. Deferred because migrating requires re-wiring the whole endpoint surface, not a Story-6.2-scoped fix.
-status: done 2026-11-28
-owner: Projects Owner (host integration) / EventStore Owner (SDK capability)
 gate: 7-1-activate-a-project-with-exactly-one-authorized-folder
-decision: 2026-11-16; Jerome selected "apply recommended" in the Story 6.7 bmad-build session. Move whole-host integration alongside the first Epic 7 writer slice; retain the current query composition in 6.7. SDK hosting need not change the writer, but this migration spans process/project/query. Require host-route/catalog, authorization, projection and supported-read regression proof, plus AD-17 replay/command-equivalence, fencing and rollback gates before writer cutover. DW-63 remains open; no Epic 7 scheduling or AD-25 retirement acceptance is granted. See _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-16-story-6-7-cutover-decisions.md.
-disposition: 2026-11-27. Complete post-review technical qualification refreshed and passing on Projects `d5dfcda5cdccdf6309d9052965e219ad0cd1f68b` plus the reviewed runner/fixture fixes (code-scoped `git diff --binary -- src/ tests/ tools/` + untracked files under `src/ tests/ tools/` SHA-256 `4fadba5808049ed8f56ae6f0a46daed6fb098e407b91351b35b940becebbccf8`, 18,673-entry source manifest `58c7e6642fb722a0669acff586219e1d8ffe1421eadb6efca7d822f9e8055ced`, all 13 root gitlinks `c1bbf302bed15afb3859a63c5611a21a9fc3a2d041c4c0365ad282f145d648d1`, contract fingerprint `d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8`): 169/169 launcher unit tests, 262 mapped Debug Server + 2 Domain + 3 Client tests, `CI=true` Release package builds with 0 warnings/errors for AppHost, Integration.Tests (217/217), and Server.Tests (1,662/1,662), 77 authenticated v4 cells (packet `898affd756a2e5bf9dea730448494d81718bb95271692b695d4673741b15fa7c`), 7 separately executed `LegacyRollback` HTTP 200 reads (proof `963677bb32b1e8d06d28078a38002c088da10dd78dc241086322b08cbeb1cc5d`), and clean first-attempt whole-lane distributed `duplicate`, `full-replay`, and `main --regressions` (9 main cases, owned `projects` restart, 368/368 Integration, and 1,733/1,733 Server tests against `projects-dapr-cli`/`projects-state-grpc`) — all with 0 failures, 0 skips, verified owned cleanup, and `preexistingResourcesPreserved: true`. DW-99 is complete. Remains `open` pending dated Projects maintainer, Test Architect, Projects Owner, and EventStore Owner approvals. [Acceptance disposition and receipts](evidence/epic7/dw-63-acceptance-2026-11-27.md)
-acceptance update: 2026-11-28. Jerome accepted the technical qualification. DW-114 completed the ordinary Debug AppHost proof with a shared committed generation, persisted delivery, credential refusals, and verified cleanup. DW-63 remains open for the role-specific decisions. [Dated acceptance](evidence/epic7/dw-63-acceptance-2026-11-27.md#technical-qualification-acceptance--2026-11-28) · [Ordinary qualification](evidence/epic7/dw-63-acceptance-2026-11-27.md#ordinary-debug-apphost-qualification--2026-11-28)
-
-owner decision: 2026-11-28. Jérôme Piquot confirmed the current Projects and SDK target and accepted the available evidence. DW-63 stays open pending refreshed receipts and dated role-specific sign-offs. [Dated decision](evidence/epic7/dw-63-owner-decision-2026-11-28.md)
-
-qualification refresh: 2026-11-28. Projects `e2490842fffba312e1d6caf13cc883ce4e828bde` with 14 root gitlinks (listing SHA-256 `4360a196896c773a17f88813b45a19e9be863ab64d9b0e9ce88c1cbd02be3c96`), mapped EventStore `b88c7a184f288a96fab9df78abdfd044812ed145`, EventStore Release `5.6.0`, and Builds `aebabdadadffa108801992253c7910f37437b115`. Source manifest file SHA-256 `44ff36b73774cbf3e1446a29b26e074040e916b459a33bb55438f3833bb079a6`, contract fingerprint `d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8`. DW-100 and ordinary Debug AppHost evidence carried forward. Exact-revision CI `46131348890` plus the isolated restart test completed the Release package checks. Mapped Debug passed 169 launcher, 271 Server, 2 Domain, and 3 Client checks. All 77 authenticated v4 cells passed and the selector returned `Supported` for packet SHA-256 `15bc1239ba34a08f9971c485c6ceee088c93bf261e145054ac91e2d8c5a95885`. The separate seven-read `LegacyRollback` proof SHA-256 is `30b4e468e5996c3675d4ac6da38a2ef4fba305edd8a94d5dcb1aaf1a9a56699b`. [Current receipts](evidence/epic7/dw-63-acceptance-2026-11-27.md#qualification-refresh-for-e2490842) · [Verified receipt index](/home/administrator/.local/state/hexalith-projects/dw-63-qualification-e2490842-2026-11-28/verified-receipts.json)
-qualification blockers: 2026-11-28. All three distributed scenarios exited 1 on both attempts. The `duplicate` retry returned `FolderUnavailable` on the post-duplicate first page (run SHA-256 `6352f6a9e251f7a883884895da9da6ca3cf6290df8e146a37367c5e183c460b0`). The `full-replay` retry completed four rebuilds, persisted comparisons, and stale-cursor rejection, then returned HTTP 404 on a fresh read (run SHA-256 `e67bd3b76d271b71032e01350effb1a547c997aa74efcdfdddf3cf27e872f716`). The `main --regressions` retry verified Projects restart, endpoint rediscovery, and persisted stability before the restored Folder service returned HTTP 404 on all 34 recovery probes (run SHA-256 `c74dbec4902b41c779726672b04ccd0d77b3a3e474e0d7367cc927d7e08ab657`). All six runs verified owned cleanup and `preexistingResourcesPreserved: true`. The independent legacy fixture matched the three command responses and failed the exact historical projection comparison on four additive default-valued state fields (field comparison SHA-256 `eeb232c1c134532e3532fbb644412d9add451055251798a49eeaf1fc215a9f64`). DW-63 stays open pending passing distributed evidence. Story 7.1 stays blocked with the accepted writer at `540f3f65ecbd43b561e429fbb48ec6aac5d35833`. Story 7.17 owns deployed writer cutover. [Distributed outcomes and receipts](evidence/epic7/dw-63-acceptance-2026-11-27.md#distributed-scenarios-on-the-frozen-inputs)
-
-regression follow-up: 2026-11-28. Both live main attempts stopped before the full suites. A standalone owned Dapr run on the same frozen mapped Debug inputs passed 373 Integration and 1,783 Server tests with zero failures or skips and verified cleanup with `preexistingResourcesPreserved: true`. Integration XML SHA-256 `b8f092d8debbe1f8a4f1933343a5945edb5df78309cd0b1c854ff90913b22853`, Server XML SHA-256 `82333cf62db99b44b25bd93d310ca8fbf9b77b314370cd8a56600144bcc94f1a`. The distributed main recovery gate remains failed. [Verified receipt index](/home/administrator/.local/state/hexalith-projects/dw-63-qualification-e2490842-2026-11-28/verified-receipts.json)
-
-sign-off request: `2026-11-28T11:55:03Z`. Requested dated `accept` or `withhold` decisions from the Projects maintainer, Test Architect, Projects Owner, and EventStore Owner against v4 packet SHA-256 `15bc1239ba34a08f9971c485c6ceee088c93bf261e145054ac91e2d8c5a95885` and the recorded distributed failures. [Dated request and evidence bindings](evidence/epic7/dw-63-acceptance-2026-11-27.md#dated-sign-off-request)
-
-sign-off decisions: `2026-11-28T12:11:52Z`. Jérôme Piquot recorded `accept` for Projects maintainer, Test Architect, Projects Owner, and EventStore Owner in the qualification conversation. All four decisions bind to v4 packet SHA-256 `15bc1239ba34a08f9971c485c6ceee088c93bf261e145054ac91e2d8c5a95885`, separate rollback proof SHA-256 `30b4e468e5996c3675d4ac6da38a2ef4fba305edd8a94d5dcb1aaf1a9a56699b`, and the `e2490842` native receipts. At that revision, DW-63 remained open with the distributed technical gate failed and Story 7.1 blocked. [Recorded role decisions](evidence/epic7/dw-63-acceptance-2026-11-27.md#recorded-role-decisions)
-
-fixture qualification refresh: 2026-11-28. Projects `aacb60f028548f768db15c6821cdd80a5ae8e588` plus the source overlay (raw binary diff SHA-256 `b14d47f8a51254ce1993371046e833a77385b87c02e64ae9c2ea214f034b6e3a`) and all 14 gitlinks (listing SHA-256 `4360a196896c773a17f88813b45a19e9be863ab64d9b0e9ce88c1cbd02be3c96`). The 24,242-entry source manifest file SHA-256 is `e10d404931a09f4a2ce839dfd6325845170bc2a02133932db8c3e8c19700b7d9`. Mapped EventStore `b88c7a184f288a96fab9df78abdfd044812ed145` and the EventStore 5.6.0 and Commons 3.0.4 package pairing under Builds `aebabdadadffa108801992253c7910f37437b115` passed focused mapped Debug and full Release package checks with a separate isolated restart. The v4 packet `47ad0d9262998251c08175c6c79b8a24fca998ae7a9f88a6a7bfa38170368012` passed 77 cells and selected `Supported`. The independent seven-read rollback proof SHA-256 is `0aba49254d9ade1ee6fc73d17e9962f848bb8aaf6d70612dae530be1e13b29a8`. The distributed duplicate, full-replay and main with full regressions passed, including owned Projects restart and endpoint rediscovery. The checked receipts verify owned cleanup and `preexistingResourcesPreserved: true`. DW-100, DW-114 and the historical legacy wire evidence carry forward. This refresh was submitted for fresh Projects maintainer, Test Architect, Projects Owner and EventStore Owner decisions. Story 7.1 remains `blocked` and `NOT_READY` with the isolated writer pin `540f3f65ecbd43b561e429fbb48ec6aac5d35833`. Epic 7 remains `backlog`. `ProjectsDomainProcessor` remains the deployed writer until Story 7.17. [Current qualification](evidence/epic7/dw-63-acceptance-2026-11-27.md#qualification-refresh-for-the-folder-fixture) · [Verified receipt index](/home/administrator/.local/state/hexalith-projects/dw-63-qualification-aacb60f0-2026-11-28/verified-receipts.json)
-
-closure: `2026-11-28T15:13:37Z`. Jérôme Piquot accepted DW-63 in all four roles for Projects `a3f6f5add1dab72da3140b0d43b00c69b84d03be` and, as Projects Owner, accepted the four historical projection additions as wire-compatible against `wire-diff.json` SHA-256 `eeb232c1c134532e3532fbb644412d9add451055251798a49eeaf1fc215a9f64`. DW-63 is done. Story 7.1 remains blocked pending a superseding `READY` decision. [Recorded sign-offs](evidence/epic7/dw-63-acceptance-2026-11-27.md#recorded-sign-offs) · [Historical wire disposition](evidence/epic7/dw-63-acceptance-2026-11-27.md#historical-wire-disposition)
+archived: 2026-12-03
 
 ### DW-64: Concurrent Story 6.2 review, deferred-work ledger, and submodule updates were committed while the warning-scan bundle was running.
 origin: spec-deferred 026631391ace
@@ -593,6 +569,7 @@ archived: 2026-10-23
 - source_spec: `/home/administrator/projects/hexalith/projects/_bmad-output/implementation-artifacts/spec-g-6-runtime-toolchain-baseline.md`
   summary: Make legacy cleanup recovery durable across abrupt process termination and partial final deletion.
   evidence: Staging has no persistent original-to-staged journal, and a partially failed `rmtree` reports remaining paths without proving byte-complete recovery.
+  status: open
 - source_spec: `/home/administrator/projects/hexalith/projects/_bmad-output/implementation-artifacts/spec-g-6-runtime-toolchain-baseline.md`
   summary: Run the failure-atomic legacy cleanup suite in a blocking root CI job.
   evidence: The seven cleanup tests pass locally but no workflow invokes them, so rollback regressions can merge unnoticed.
@@ -645,12 +622,10 @@ resolution: 2026-10-06 Approved sprint-change-proposal-2026-10-06-epic-6-trackin
 
 ### DW-70: Make retained EventStore 3.97 qualification logs durable.
 
-origin: restored independent obligation from the pre-minimal P1R ledger
-location: qualification-evidence/6-1-p1r-397-20260824*/logs
-source_spec: _bmad-output/implementation-artifacts/spec-6-1-p1r-requalify-with-sibling-materialization.md
-reason: The three preserved 3.97 evidence roots originally contained untracked log files vulnerable to workspace cleaning. This obligation concerns only preserved historical evidence.
 status: done 2026-11-24
-resolution: Tracked all 23 original logs from the three 3.97 bundles. All 55 entries in those manifests match their recorded SHA-256 digests.
+origin: restored independent obligation from the pre-minimal P1R ledger
+source_spec: _bmad-output/implementation-artifacts/spec-6-1-p1r-requalify-with-sibling-materialization.md
+archived: 2026-12-03
 
 ### DW-71: Verify retained qualification manifests against tracked artifacts.
 
@@ -671,12 +646,10 @@ status: open
 
 ### DW-73: Define package retention and LFS policy for qualification evidence.
 
-origin: restored independent obligation from the pre-minimal P1R ledger
-location: qualification-evidence binary packages
-source_spec: _bmad-output/implementation-artifacts/spec-6-1-p1r-requalify-with-sibling-materialization.md
-reason: Preserved `.nupkg` and `.snupkg` artifacts have no bounded retention, pruning, or Git LFS policy, so historical evidence growth remains unbounded.
 status: done 2026-11-24
-resolution: The qualification evidence README defines archive inventories, 90-day candidate retention, durable current and rollback retention, pruning review, and ordinary Git preservation of the eight historical package blobs.
+origin: restored independent obligation from the pre-minimal P1R ledger
+source_spec: _bmad-output/implementation-artifacts/spec-6-1-p1r-requalify-with-sibling-materialization.md
+archived: 2026-12-03
 
 ### DW-74: Resolve the Builds release-tooling npm audit findings.
 
@@ -688,12 +661,10 @@ status: open
 
 ### DW-75: Stabilize Builds Module CLI local full qualification.
 
-origin: moved out of Story 6.4 by sprint-change-proposal-2026-11-01-close-story-6-4.md
-location: references/Hexalith.Builds Module CLI test suite
-source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-01-close-story-6-4.md
-reason: Full local qualification fails PublicCommandWritesResolvedMappingIntoEnginePlanAsync(test, null) with HXR021 at its five-second readiness bound and shows intermittent port-bind/file-lock failures, while hosted qualification passes. Also apply or drop the prepared, unapplied hidden-file robustness patch recorded under _bmad-output/implementation-artifacts/evidence/6-4-advisory-resolution-20261021/producer-publication-verification-20261031/. Owner: Hexalith.Builds. Gates Builds qualification only.
 status: done 2026-12-03
-resolution: Builds 918ed9cde652cc52ee6fe631df3f0a9ef87f9082 removes the reproduced bind race by keeping one OS-assigned loopback socket for the cutover HTTP fixture. The earlier 4eefeca45df0e11eee584c58723cdd84b6319c34 supplies the readiness and hidden-file fixes. All 62 focused cases and all three hidden inventory controls passed, including the original six public mapping cases. This does not claim a green standalone Platform-dependent suite.
+origin: moved out of Story 6.4 by sprint-change-proposal-2026-11-01-close-story-6-4.md
+source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-01-close-story-6-4.md
+archived: 2026-12-03
 
 ### DW-76: Restore green Projects main CI after the 2026-11-01 submodule sync.
 
@@ -768,14 +739,10 @@ status: open
 
 ### DW-83: Restore green Projects main CI after the 2026-11-15 submodule pointer moves.
 
-origin: observed while preparing sprint-change-proposal-2026-11-15-schedule-stories-6-8-and-6-6.md (E10, E11)
-location: main CI runs 43692737105 (b756d01a), 43694739240 and 43697046014 (fc58cefd); job "ci / build-and-test" step "Validate package consumer references"; job "G-6 current runtime qualification" step "Restore effective G-6 package graphs"; tools/release-packages.json
-source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-15-schedule-stories-6-8-and-6-6.md
-reason: Two regressions follow the root pointer moves recorded on 2026-11-15. (1) Since b756d01a, build-and-test fails package creation: "Package Hexalith.Projects dependency graph differs from the manifest; missing=[], unexpected=[], wrong_versions=['Hexalith.FrontComposer.Contracts', 'Hexalith.FrontComposer.Contracts.UI', 'Hexalith.FrontComposer.Shell']". The committed references/Hexalith.Builds pointers 99f7c860 (b756d01a) and 7cd0c17a (fc58cefd) select HexalithFrontComposerVersion 6.0.0 (Props/Directory.Packages.props:155), while tools/release-packages.json still pins 5.0.0; at eaa95558 the Builds pin selected 5.0.0 and build-and-test passed. As a knock-on, Tier 1 reports no Microsoft.Testing.Platform failure count. (2) At fc58cefd, G-6 exits 2 while Hexalith.Builds.Module.Cli prepare-build --manifest module/hexalith.module-manifest.v2.json --mode source runs for references/Hexalith.Conversations, with empty stderr. G-6 passed at b756d01a; the Conversations pointer is unchanged (c34dc3c1), and the Builds pointer moved 99f7c860 -> 7cd0c17a. The cause is not yet diagnosed; the run's G-6 output artifact holds the mapping JSON. Story 6.8 rewrites the Contracts manifest entry and must not mask (1); if its regeneration clears all FrontComposer drift, record that here. Owner: Projects build hygiene with the Builds Module CLI maintainers. Not a story gate.
-removal_condition: ci / build-and-test and G-6 current runtime qualification both pass on main at a recorded commit.
 status: done 2026-11-24
-resolution: Projects main 6cd73dca5bb90076e809bf2a9fa28ce96e8c233b passed both [build-and-test](https://github.com/Hexalith/Hexalith.Projects/actions/runs/45389514642/job/138432148070) and [G-6 current runtime qualification](https://github.com/Hexalith/Hexalith.Projects/actions/runs/45389514642/job/138432147739) in the same push CI run. The run verifies the package and mapper repairs already on main.
-note: 2026-11-15 Story 6.8 regenerated the Contracts, Hexalith.Projects, Client and Testing graphs in tools/release-packages.json from packed nuspecs. No packed Projects graph carries FrontComposer any more, so drift item (1) is cleared locally (package dependency gate PASSED; main CI not yet rerun). The same regeneration records Hexalith.Conversations.Contracts 2.0.0, which the current Builds catalog (73e60af8) selects, in place of the stale 1.6.0. Item (2), the G-6 prepare-build failure, is untouched; this entry stays open.
+origin: observed while preparing sprint-change-proposal-2026-11-15-schedule-stories-6-8-and-6-6.md (E10, E11)
+source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-15-schedule-stories-6-8-and-6-6.md
+archived: 2026-12-03
 
 ### DW-84: Reconcile Epic 8 and UX confirmation wording with AD-29.
 
@@ -853,35 +820,24 @@ status: open
 
 ### DW-92: Model-test the ordinary run-mode AppHost composition.
 
-origin: code review of spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md (2026-11-25)
-location: src/Hexalith.Projects.AppHost/Program.cs (run-mode branch); src/Hexalith.Projects.AppHost/ProjectsLocalDevelopmentCatalog.cs; tests/Hexalith.Projects.Integration.Tests/WorkloadCredentialTopologyTests.cs
-source_spec: _bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md
-reason: Review findings VG-3, BH-5 and EC-15. The only AppHost model test now runs with --operation publish and no longer asserts that KeycloakPersistent=true persists the workload secret. Dropping replay-state from a receiver grant list, inverting the credential skip or removing persist: fails no test outside the live lanes. Run mode needs owner custody and Dapr mTLS before a model test can build it. Severity medium. Owner: Projects maintainer.
-removal_condition: Run-mode model tests pin the receiver grants, the workload binding environment, the credential skip and workload-secret persistence.
 status: done 2026-11-25
-resolution: tests/Hexalith.Projects.Integration.Tests/OrdinaryRunModeCompositionTests.cs composes the actual AppHost in Development run mode with a fresh private custody profile and configuration defaults disabled. It pins the receiver grants against the manifest callbacks, the workload binding and owner proof trust, the gateway credential skip and the persisted and ephemeral Keycloak workload secret, and refuses missing Projects and Tenants client credentials. A positive run with owner custody remains DW-63 owner evidence.
+origin: code review of spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md (2026-11-25)
+source_spec: _bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md
+archived: 2026-12-03
 
 ### DW-93: Settle whether projects-workers must be enrolled in the ordinary catalog.
 
-origin: code review of spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md (2026-11-25)
-location: src/Hexalith.Projects.AppHost/ProjectsLocalDevelopmentCatalog.cs (receivers)
-source_spec: _bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md
-reason: Review finding BH-2, unverified. The catalog builder selects every sidecar app but throws only for shared app IDs, and the workers sidecar keeps the ordinary accesscontrol.yaml with no catalog binding. Settle it with a positive-admission run under real custody: does bootstrap or the workers ACL depend on enrolment? Medium if confirmed. Owner: Projects maintainer.
-removal_condition: A positive-admission run shows the workers subscriber either needs enrolment (then enrolled and tested) or does not (then recorded).
 status: done 2026-12-03
-resolution: `projects-workers` does not need route-catalog enrollment or invocation grants in ordinary Debug run mode. Keep its Dapr sidecar on the shared `pubsub` component for `system.tenants.events`, but outside the bootstrap receiver cohort. The retained DW-114 run used fresh Redis custody and a bound HTTPS issuer. EventStore, Projects, and Tenants alone reported the same serving catalog at epoch and generation 1 while the worker and its sidecar were healthy. The native probe verified the accepted administrator bootstrap and Tenant source events, then read the worker-written `projects:tenant-access:{tenantId}` state with an ETag and matched the Tenant Owner, watermark, and processed envelopes before exercising the Project command and query. The named Project projection callback is separate from the worker's Tenant pub/sub delivery. No production wiring changed.
-evidence: The [DW-114 spec](spec-dw-114-use-platform-workload-enrollment.md#verification) locates the retained `dw-114-review-final/` evidence directory. `run.json` SHA-256 `85dd2eeb45774ee6e4b87ea66ac1cbfb4e27875f14a0c1aa980c32de8c8d2187`. `source-manifest.json` SHA-256 `25ab55c0c995c3088dff5f8d1b93d4b052eaf88cf071f9fe328d107aab65876f`. The run recorded Projects base `b4a92ba2d9649e716f71d1608a86a6cb4455f9c6` with reviewed source overlays. The relevant AppHost, worker, and native probe files match the manifest at `8f091dec429ccd635cc4f82d9fa5ce0779ca9380`. `ordinary-native.json` SHA-256 `f4b25f114b34f9bffe1453caa3e04e5b2d6288226207ab8caebf75cc5fb8c607`. `ordinary-native.xml` SHA-256 `3e9b10a5ba8013e42a7f44b0858ed46387add8a322c13c1d8bf5e696d4443cdd`, one pass with no skips.
-verification_limit: The current Debug/source integration build fails before AppHost composition in `Hexalith.Memories/Directory.Build.props(116,5)`, where the dependency guard checks Commons against the Platform root. No unverified model assertion was added.
+origin: code review of spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md (2026-11-25)
+source_spec: _bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md
+archived: 2026-12-03
 
 ### DW-94: Settle whether the gateway comparison fixture must strip resilience from every client.
 
-origin: code review of spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md (2026-11-25)
-location: tests/Hexalith.Projects.Server.Tests/Queries/SupportedProjectGatewayHttpTests.cs:495-504
-source_spec: _bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md
-reason: Review finding EC-16, unverified. SDK service defaults add standard resilience to every HTTP client, and the comparison fixture strips it only from IConversationClient, so an injected Folder or owner fault could be retried or open a shared circuit across comparison cells. The 77-cell run passed twice. Settle it by checking whether any cutover cell injects a Folder or owner fault through a client that keeps SDK resilience. Medium if confirmed. Owner: Projects maintainer.
-removal_condition: Every faulted client in the comparison fixture runs without SDK resilience, or no cell injects faults through one, and the result is recorded.
 status: done 2026-12-03
-resolution: Unavailable comparison cells inject transport faults into the retained Folder, generated Folder, Conversation and default delegated-owner clients. The fixture removes resilience only from those four pipelines. Package-mode tests verify one attempt, recovery on the next request and preserved retry for the unrelated command client. The mapped Debug/source build passed and the authenticated HTTP suite passed all three tests, including all 77 cutover cells, using the same dependency roots with an invocation-only Memories guard correction.
+origin: code review of spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md (2026-11-25)
+source_spec: _bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md
+archived: 2026-12-03
 
 ### DW-95: Keep manifest callback grants aligned with SDK receivers and composition grants.
 
@@ -924,40 +880,27 @@ status: open
 
 ### DW-99: Publish an EventStore release that carries IDomainQueryResponsePolicy, select it in Builds, then advance the Projects Builds gitlink.
 
-origin: Architecture Spine 2026-11-25 update, finding H1 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-owner: EventStore release owner, then Builds owner, then Projects owner for the Builds gitlink advance (gitlink policy owned by Hexalith.CiCd)
-location: src/Hexalith.Projects.Server/Queries/ProjectsQueryResponsePolicy.cs:8; references/Hexalith.Builds catalog selection; EventStore 208af26a (untagged)
-source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-reason: Published EventStore up to 5.5.2 lacks IDomainQueryResponsePolicy, first present in untagged 208af26a. CI builds in package mode, so build-and-test fails with CS0246 on every revision that uses the type and the downstream jobs are skipped; CI therefore supplies no DW-63 acceptance evidence. Project references in CI stay forbidden. Rechecked during the 2026-11-25 spine finalization: nuget.org still lists 5.5.2 as the latest DomainService release.
-progress: Later on 2026-11-25, NuGet published EventStore 5.6.0 and the Builds owner catalog selected it at a6abb7908ec38dcb3fbd99d69e7ed29ae25794d2. Projects package-mode Server build and 54 focused tests passed against that catalog without overrides. At Projects 5025fde60965b77b4e7a5662b26ce31867a8b4c3, the tracked Builds gitlink still selects 5.5.1 and main CI failed with CS0246. [CI build-and-test](https://github.com/Hexalith/Hexalith.Projects/actions/runs/45627252920/job/139253049059)
-removal_condition: EventStore publishes a release after 5.5.2 that carries the type, Builds selects it, Projects advances its Builds gitlink, and main CI build-and-test passes in package mode.
-gate: DW-63 acceptance
 status: done 2026-11-25
-resolution: EventStore 5.6.0 carries the type, Builds a6abb7908ec38dcb3fbd99d69e7ed29ae25794d2 selects it, and Projects advanced its Builds gitlink at 602816fc5f3bb206beafcbf5a61eed0a43b75416. At Projects 782506aa737fadd6bf05a906ca5d47d4019c0c73, with tools/release-packages.json aligned to EventStore 5.6.0 and Commons 3.0.4, main CI build-and-test passed in package mode. [CI build-and-test](https://github.com/Hexalith/Hexalith.Projects/actions/runs/45659737590/job/139368355600)
+origin: Architecture Spine 2026-11-25 update, finding H1 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+gate: DW-63 acceptance
+archived: 2026-12-03
 
 ### DW-100: Bind each v1 request to exactly one Tenant instead of the first Tenant claim.
 
-origin: Architecture Spine 2026-11-25 update, finding H8 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-owner: Story 7.1 owner (Projects Server)
-location: src/Hexalith.Projects.Server/HttpContextProjectTenantContextAccessor.cs; src/Hexalith.Projects.Server/Authentication/ProjectTenantClaims.cs; src/Hexalith.Projects.Server/Authentication/ProjectsClaimsTransformation.cs
-source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-reason: The v1 Tenant accessor takes the first matching Tenant claim, so a principal with more than one Tenant is bound by token claim order. AD-18: each request binds exactly one Tenant, either the Gateway envelope Tenant verified against the principal's Tenant set or, on retained v1 routes, a single current-tenant claim. A multi-Tenant principal without a verified selection gets the safe 404. First-claim selection is forbidden.
-removal_condition: Tests show that a principal with more than one Tenant and no verified selection receives the safe 404 on v1 routes, that a single current-tenant claim binds that Tenant, and that no code path selects the first of several Tenant claims.
-gate: 7-1-activate-a-project-with-exactly-one-authorized-folder
 status: done 2026-11-28
-resolution: Projects resolves one concrete Tenant from the primary authenticated identity and verifies an explicit selection against exact membership. Retained v1 create, list, and open tests confirm the matching Tenant binds and ambiguous or malformed evidence returns the safe 404 without reading the request body or dispatching a command. The ListProjectsV2 handler returns Unavailable with no rows or continuation for an abandoned creation. The CI package-mode solution and focused Server builds passed with zero warnings or errors. All 375 focused tests, including the signed bearer contract, passed with zero skips in both source-mapped Debug and package-mode Release. The production-authority index remained [6, 7, 8].
+origin: Architecture Spine 2026-11-25 update, finding H8 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+gate: 7-1-activate-a-project-with-exactly-one-authorized-folder
+archived: 2026-12-03
 
 ### DW-101: Run Dapr runtime 1.19.2 in G-6 and CI.
 
-origin: Architecture Spine 2026-11-25 update, finding H11 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-owner: G-6 policy owner; the CI runtime change is a proposal to Hexalith.CiCd
-location: tools/qualification/g6-current-policy-2026-11-23-toolkit-preview.json ("daprRuntime": "1.19.1"); tools/qualification/run_g6_current.py (Redis and PostgreSQL lanes); tests/tools/test_current_g6_policy.py and tests/tools/run-ci-workflow-gates.ps1 pins; .github/workflows/ci.yml (owned by Hexalith.CiCd)
-source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-reason: Dapr runtime 1.19.2 fixes ETag and first-write enforcement on the Redis, PostgreSQL and in-memory stores, plus three CVEs. Evidence for AD-15 serialization, AD-17 fencing and the AD-35 claim must run on 1.19.2 or later unless the owner records an explicit risk acceptance on each affected evidence row; 1.19.1 results do not qualify those invariants. The Builds catalog already sets HexalithDaprRuntimeVersion to 1.19.2.
-removal_condition: G-6 qualifies on runtime 1.19.2 or later and the accepted Hexalith.CiCd proposal moves CI to it, or the owner records a risk acceptance on each affected evidence row.
-gate: Story 7.1 claim-race proof; 7-17-cut-over-project-writes-to-the-sdk-writer
 status: done 2026-12-03
-resolution: Hexalith.CiCd approved and delivered runtime 1.19.2 in Projects `0e4522a139861a581cfa54676ca09566f210352f`. Hosted G-6 qualified `78718eb986195774975e1c1badb3377d21abd40b` on observed daprd 1.19.2 with all 33 support cases, the real PostgreSQL two-sidecar stop/restart case and owned-resource cleanup passing. The closure applies to the runtime adoption and exact qualified source, not a later checkout or any story or release gate. [Owner delivery and hosted evidence](spec-dw-101-verify-dapr-1192-qualification.md).
+origin: Architecture Spine 2026-11-25 update, finding H11 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+gate: Story 7.1 claim-race proof; 7-17-cut-over-project-writes-to-the-sdk-writer
+archived: 2026-12-03
 
 ### DW-102: Remove the preview audit and task-status Contracts decorations and enforce the AD-29 inventory with a reflection test.
 
@@ -1038,27 +981,19 @@ status: open
 
 ### DW-109: Name one route-catalog authority and the check that binds the other.
 
-origin: Architecture Spine 2026-11-25 update, finding L8 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-owner: DW-63 owner
-location: src/Hexalith.Projects.Server/ProjectsRuntimeCatalogDeclarations.cs; module/hexalith.module-manifest.v2.json
-source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-reason: Route-catalog authority is split between ProjectsRuntimeCatalogDeclarations and the module manifest with no reconciling check, and the development catalog's retirement owner (DW-63 or AD-25) is contradictory. DW-95 covers callback grants only.
-removal_condition: One source is named the authority, and a test fails when the other disagrees with it.
-gate: none
 status: done 2026-12-03
-resolution: Compiled Projects Contracts own typed operation admission. The module manifest binds executable identity and finite transport grants. The catalog test verifies matching module, domain, app, interface and SDK receiver identities plus the required EventStore POST grants. DW-95 retains the exact auxiliary-grant check and AD-25 owns replacement and retirement proof. All 23 package-mode catalog tests passed, and seven manifest drift controls were rejected.
+origin: Architecture Spine 2026-11-25 update, finding L8 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+gate: none
+archived: 2026-12-03
 
 ### DW-110: Move the extra types out of the multi-type Server files.
 
-origin: Architecture Spine 2026-11-25 update, finding L9 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-owner: Projects Server owner (hygiene)
-location: src/Hexalith.Projects.Server: the five multi-type files named by the 2026-11-24 validation, for example IProjectCommandSubmitter.cs
-source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-reason: Five Server files declare more than one type, against the one-type-per-file convention. Existing cases are tolerated until the types move under AD-24 (H3): code used only by the retained v1 adapter stays in Projects.Server and retires with it, and handler types move to Hexalith.Projects.
-removal_condition: Each remaining Server file declares one type.
-gate: none
 status: done 2026-12-03
-resolution: Moved six extra declarations from the five named Server files into type-named files. Exact declaration, implementation, documentation and namespace comparison confirmed all eleven types retained their identity and behavior. The package-mode Release Server build passed with no warnings or errors. Native Server results were 1,770 passed, zero failed and one existing distributed-only skip.
+origin: Architecture Spine 2026-11-25 update, finding L9 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+gate: none
+archived: 2026-12-03
 
 ### DW-111: Replace the raw bound-stream signing key with platform-issued signing material.
 
@@ -1073,15 +1008,11 @@ status: open
 
 ### DW-112: Return the safe 404 from ResolveProjectChatBotAuthority unless the delegated actor has current Folder read.
 
-origin: Architecture Spine 2026-11-25 update, finding H2 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-owner: Projects Server owner
-location: src/Hexalith.Projects.Server/Queries/ProjectChatBotAuthorityQueryHandler.cs (an absent stream returns Forbidden; an existing Project without a grant returns 200 with Head, ObservationId and ObservedAt)
-source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
-reason: AD-19 and AD-3 (PRD FR-26): the authority query returns the same safe 404 for an absent Project, a denied caller and no grant, with no stream head or observation, unless the delegated actor has current Folder read. A grant never suffices without current Folder authority, and a Folder revocation wins immediately. Today the query tells an existing Project from an absent one before any Folder check.
-removal_condition: Handler tests return an identical status and body for "Project exists, actor has no Folder read", "no grant" and "Project absent", and a grant whose holder lost Folder read is denied.
-gate: Epic 8 release
 status: done 2026-12-03
-resolution: ChatBot authority verifies the exact delegated caller before stream access, requires an exact live Project grant and bound native owner Folder Read evidence, then rechecks the Project head and grant expiry. It uses the latest stream-derived Folder and never falls back to direct credentials. Missing, denied, stale, ungranted and in-flight changed authority return the same payload-free safe 404. All 35 ChatBot cases and 72 focused package-mode SDK tests pass. Ordinary Debug does not enroll Folders. Live release proof remains DW-113.
+origin: Architecture Spine 2026-11-25 update, finding H2 (architecture/architecture-projects-2026-07-15/.memlog.md); routed by sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-spine-upstream-sync.md
+gate: Epic 8 release
+archived: 2026-12-03
 
 ### DW-113: Qualify scoped Chatbot authority for the Epic 8 release.
 
@@ -1096,16 +1027,11 @@ status: open
 
 ### DW-114: Run the ordinary local topology with owner catalog custody and a bound workload issuer.
 
-origin: spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md step-03 task audit (2026-11-25), human decision "close on its ACs"
-owner: Projects Owner, with Platform for the workload binding
-location: src/Hexalith.Projects.AppHost/ProjectsLocalDevelopmentCatalog.cs; tools/qualification/run_live_project_fixtures.py (ordinary-startup phase); module/README.md
-source_spec: _bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md
-reason: DW-63 technical qualification covered the private and isolated catalog profiles. The ordinary composition required owner-held Redis custody and a trusted HTTPS workload issuer for EventStore, Projects, and Tenants. The live runner previously treated missing custody as an expected refusal (review BH5-1, VG5-O1).
-removal_condition: An exact-source ordinary Debug AppHost run over owner custody and a bound issuer records the committed generation, wrong and missing credential refusals, and persisted command, query and projection deliveries, and the live runner's ordinary phase supplies fresh custody and an issuer instead of accepting the refusal.
-gate: DW-63 owner acceptance
 status: done 2026-11-28
-disposition: The ordinary Debug source run passed on Projects `b4a92ba2d9649e716f71d1608a86a6cb4455f9c6` and Platform `80a60039b46ea6bdccd9eeac5091551bc59643fa` with the recorded source overlays. Platform verified 15 workload probes over HTTPS. EventStore, Projects, and Tenants reported the same committed generation and epoch (both 1) over fresh Redis custody. The native probe verified the hosted administrator bootstrap, tenant creation and membership, the retained Project writer's two-event history, the named SDK projection callback and matching bound query. Missing and wrong credentials left the stored history and projection bytes and versions intact. The runner verified owned process, container, and private-material cleanup and preservation of preexisting resources. DW-63 owner acceptance and deployment remain separate. [DW-114 spec](spec-dw-114-use-platform-workload-enrollment.md) · [Run receipt](/home/administrator/.local/state/hexalith-projects/dw-114-ordinary-attempt-13/run.json) · [Source manifest](/home/administrator/.local/state/hexalith-projects/dw-114-ordinary-attempt-13/source-manifest.json) · [Native results](/home/administrator/.local/state/hexalith-projects/dw-114-ordinary-attempt-13/ordinary-native.json)
-post-review verification: The final two-phase run exited 0 and binds the reviewed source manifest SHA-256 `25ab55c0c995c3088dff5f8d1b93d4b052eaf88cf071f9fe328d107aab65876f`. All 27 catalog guards passed. The ordinary test checked missing and wrong workload credentials before authorized delivery and proved that all owned resources were removed and preexisting resources were preserved. [Final run receipt](/home/administrator/.local/state/hexalith-projects/dw-114-review-final/run.json) · [Native XML](/home/administrator/.local/state/hexalith-projects/dw-114-review-final/ordinary-native.xml)
+origin: spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md step-03 task audit (2026-11-25), human decision "close on its ACs"
+source_spec: _bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md
+gate: DW-63 owner acceptance
+archived: 2026-12-03
 
 - source_spec: `/home/administrator/projects/hexalith/projects/_bmad-output/implementation-artifacts/spec-bmad-config-merge-atomicity.md`
   summary: Allowlist live `answers.core` keys the same way legacy import allowlists `_CORE_KEYS`.
@@ -1170,12 +1096,18 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `references/Hexalith.Builds/_bmad-output/implementation-artifacts/6-1-p0-deliver-g4-persisted-runner-and-evidence-tooling.md`
   summary: Add a CI job that runs the G-4 live composition lane (HEXALITH_G4_LIVE=1) with Docker and a verified Dapr 1.18.0/1.18.2 home.
   evidence: No workflow sets HEXALITH_G4_LIVE or HEXALITH_DAPR_HOME; ci.yml runs the IntegrationTests project where every live test reports skipped (Stage 3 review R15).
+  status: resolved
+  resolution: Superseded by the current hosted G-6 runtime qualification and the separate managed AppHost E2E lane. DW-101 records the qualifying Dapr 1.19.2 evidence. No pass is claimed for the original Dapr 1.18 lane.
 - source_spec: `references/Hexalith.Builds/_bmad-output/implementation-artifacts/6-1-p0-deliver-g4-persisted-runner-and-evidence-tooling.md`
   summary: Make runner cleanup proof cross-platform (process enumeration beyond /proc, graceful AppHost stop on Windows).
   evidence: CompositionRunResourceScanner.FindProcesses returns [] off Linux and DownAsync sends no graceful stop on Windows (Stage 3 review R16).
+  status: done 2026-12-03
+  resolution: Builds 7461fb05ad170375fc0df66e6a39a4d2432e6247 and successor code use exact tagged process discovery on Windows and macOS, return unverified when discovery is incomplete, and send a bounded stdin stop to the owned AppHost on Windows as well as Linux.
 - source_spec: `references/Hexalith.Builds/_bmad-output/implementation-artifacts/6-1-p0-deliver-g4-persisted-runner-and-evidence-tooling.md`
   summary: Surface AppHost-side failures (cutover fault, blocked stdin listener, unbounded readiness probes) as fast, specific diagnostics instead of a generic HXR021 timeout.
   evidence: AppHostRunner/StopSignal/RunReadiness/WriterProtocolCutover loop or block without per-probe bounds; outcome stays fail-closed (Stage 3 review R17).
+  status: done 2026-12-03
+  resolution: Builds 643c640567e74989c141aa0482c7ee82552a8f00 and b7a9c9ec9f57e098b408d3b940929ef4b160985b added startup-task and probe deadlines, specific readiness and cutover reporting, and blocked-stdin controls.
 - source_spec: `references/Hexalith.Builds/_bmad-output/implementation-artifacts/6-1-p0-deliver-g4-persisted-runner-and-evidence-tooling.md`
   summary: Verify RunTopology endpoint handling for consumer module projects whose launch profiles expose only https (unverified, would be medium).
   evidence: Settle by composing a module whose launchSettings declares only an https endpoint and checking RunEndpoints.TryGet (Stage 3 review R18).
@@ -1184,6 +1116,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `references/Hexalith.Builds/_bmad-output/implementation-artifacts/6-1-p0-deliver-g4-persisted-runner-and-evidence-tooling.md`
   summary: Replace the stale "candidate" XML doc wording on SupportedPlatformPins.EventStoreVersion at the next G-6 re-seal.
   evidence: The file is G-6-bound source state; editing it now would invalidate the accepted packet (Stage 3 review R19).
+  status: done 2026-12-03
+  resolution: Builds 00d91d526ec54c0269a9abdfff7c9c8a5f7f80da changed the documentation to describe the frozen v1 EventStore package pin and distinguish it from the current catalog.
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Fix the Folders malformed-success tests so they reach the changed fallback under the published `Hexalith.Folders.Client` 1.0.0; `ValidateLink_MalformedSuccess_IsUnavailable` currently fails in CI package mode.
   evidence: Commit `6bc5155` (not P1R); under `CI=true` a 200 `{}` body deserializes and `Evaluate` returns Denied, while the folder test passes through `ValidateLifecycle` instead of `MapFoldersStatus` (review VG-01/BH-28/EC-20).
@@ -1207,6 +1141,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Confirm whether `prepare-oq8-v5-candidate.py` reports `workingTreeDirty=false` while reading ROOT selector inputs from a dirty worktree (unverified, would be medium).
   evidence: Story 4.15 helper change swept into EventStore `1cc6b44b`; settle by running with `--for-v5-activation` against a dirty selector and inspecting the output (review EC-18).
+  status: resolved
+  resolution: Historical-only. EventStore 6a0b6441f6d78a3007678a1d0ec336e9cb8ff961 retired the old OQ8 tooling. The preparation entry point is absent from the current tree and no longer selects the active qualification. The original dirty-worktree hypothesis was not adjudicated.
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Add a Conversations check that the AppHost restores the catalog-pinned `CommunityToolkit.Aspire.Hosting.Dapr` version.
   evidence: Removing the direct reference added in Conversations `62ddb9e` falls back to `.757` with no failing test (review VG-03).
@@ -1225,6 +1161,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Record EventStore container image digests, per-platform manifests and signatures in the P1R package evidence.
   evidence: Neither the 3.108.1 nor the 3.109.0 evidence verifies `registry.hexalith.com/eventstore` images (review R2-BH-05).
+  status: resolved
+  resolution: Superseded for active P1R by the exact EventStore 3.110.0 and Builds 4.29.1 acceptance, and the later selected tuple. The historical 3.108.1/3.109.0 packets remain unchanged and do not claim image provenance.
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Extend G-6 catalog and pin audit to Dapr actor/AspNetCore packages, `Aspire.Hosting` and `HexalithEventStoreVersion`.
   evidence: Only `Dapr.Client`/`Dapr.Workflow` and four other packages are checked; the P1R coordinate itself can drift unnoticed (review R2-BH-09).
@@ -1238,6 +1176,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Add a release containment rule for Projects `main` while it builds against an unaccepted EventStore tuple, and name the rollback pin target.
   evidence: Package builds consume EventStore 3.109.0 while the accepted P1R tuple is 3.106.0; semantic-release could publish from that state (review R2-BH-12).
+  status: resolved
+  resolution: The specific 3.109.0 versus 3.106.0 pin mismatch was superseded by the four-role 3.110.0 acceptance and its recorded rollback target in spec-6-1-p1r-current-baseline-acceptance.md. This says nothing about the publishability of a later checkout.
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Refresh the Story 6.1 draft spec's Design Notes, which still call 3.108.1 the current Builds baseline.
   evidence: `spec-6-1-list-and-open-projects-through-supported-authenticated-paths-2.md` Design Notes predate the 3.109.0 retarget (review R2-EC-17).
@@ -1246,9 +1186,13 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Archive the EventStore 3.109.0 release bypass log excerpts, failing tag-CI test output, and `release-evidence-36238526310-1` `publication-identity.json` before GitHub retention expires (about 2026-12-25).
   evidence: The bypass and release-time Builds claims are only replayable from Actions logs and artifacts (review R3-BH-07).
+  status: open
+  triage: The historical artifact and job log were previously unavailable (HTTP 404 and 410 in spec-next-ten-deferred-work-items.md). Keep this open for exact owner archive recovery, not for current P1R gating.
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Decide whether the 14-package `verify_public_packages.py` replay runs automatically before the P1R decision.
   evidence: No CI caller exists; the lightweight evidence job lacks `dotnet nuget verify` and the archive downloads (review R3-BH-08/R3-VG-04).
+  status: resolved
+  resolution: The current P1R CI job replays the selected tuple. CI explicitly retains the 3.109.0 checks for manual historical execution. The retired 14-package replay is not a gate for the selected tuple.
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Let the G-6 command contract accept a clean package-exception inventory and check the reason for any required exit-1 preflight.
   evidence: `REQUIRED_COMMAND_EXIT_CODES` requires the inventory to exit 1, so fixing its 14 drifts would invalidate a packet (review R3-BH-10).
@@ -1257,6 +1201,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Compile the APIs changed in 3.109.0 (`CommandStatusQueryResponse.EventCount`/`TenantId`, `Contracts.Effects`, `IAggregateActor.ProcessTrustedEffectAsync`) in the EventStore P1R consumer smoke.
   evidence: The consumer compiles only types unchanged since 3.106.0 (review R3-BH-17).
+  status: resolved
+  resolution: Superseded by selection of the later EventStore 3.110.0 acceptance tuple. Keep the 3.109.0 consumer smoke as historical evidence of only the APIs it actually compiled.
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-3108-evidence-and-qualification.md`
   summary: Record the test-binary source commit in the EventStore OQ8 capture artifacts, and state when `shippedReleaseEntryAssemblies` means checkout-built rather than published binaries.
   evidence: The hash-bound `eventstore/observations.json` omits the source commit, so the bound packet alone can be misread as evidence for the published release (review R4-BH-09).
@@ -1290,6 +1236,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-update-eventstore-package-version.md`
   summary: The Builds package audit still has a duplicate xunit consumer, so an incremental refresh of one family fails closed.
   evidence: `package-version-audit.json` lists `P0Fixture.NativeTests.VsTest.csproj` twice under family `xunit` (6 rows, 5 unique). `audit-central-package-versions.ps1 -Family hexalith-eventstore` stopped on that prior-family check. This pin used a complete refresh instead. The duplicate predates the EventStore `3.110.0` pin.
+  status: done 2026-12-03
+  resolution: Builds af20682ac8fc420068a731ecb87cff84727a3d53 distinguishes the representative package relations, deduplicates consumer identities for validation and exercises an incremental EventStore-family refresh.
 - source_spec: `_bmad-output/implementation-artifacts/spec-update-eventstore-package-version.md`
   summary: Projects package validation still fails because ServiceDefaults packs OpenTelemetry 1.19.1 while `tools/release-packages.json` says 1.19.0.
   evidence: `python3 scripts/pack-release-packages.py ./nupkgs 0.0.0-ci-test` and `scripts/validate-nuget-packages.py` exit 1 with `wrong_versions` for `OpenTelemetry`, `OpenTelemetry.Exporter.OpenTelemetryProtocol`, and `OpenTelemetry.Extensions.Hosting`. The four `Hexalith.EventStore.Contracts` nuspecs are `3.110.0`. The OpenTelemetry mismatch was already in the catalog.
@@ -1328,6 +1276,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p3-approve-production-identity-authentication-contract.md`
   summary: Unverified medium concern: bind the eventual production deployment graph to managed identity configuration instead of the local AppHost UI fixture credential.
   evidence: Resumed Blind B7 identified the explicitly local E2E credential in the Development AppHost, but no production deployment graph or secret-binding record was available. Inspect the owner-supplied production graph to establish whether that fixture could reach deployment. P3 local verification does not authorize deployment or select an identity provider.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-current-baseline-acceptance.md`
   summary: Pre-existing medium guard consistency gap: optional current usability flags and accepted revalidation metadata can drift while the minimal acceptance/index guard still passes.
@@ -1362,6 +1311,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-current-baseline-acceptance.md`
   summary: Unverified medium concern: bind the concurrent no-build Aspire health observation to retained command output and executed AppHost/service binary hashes.
   evidence: The P3 manifest records summary results, source hashes, and test-assembly hashes without the launch/describe streams or AppHost/service hashes. No wrong runtime bytes were demonstrated. Retain those outputs, launch metadata, and matching binary hashes to settle the binding; P1R does not grant runtime qualification.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-current-baseline-acceptance.md`
   summary: Pre-existing medium CI issue: update or retire the obsolete 3.109.0 P1R candidate replay and its matching CI invariants.
@@ -1385,6 +1335,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-run-all-tests-and-fix-failures.md`
   summary: Medium pinned-package parity blocker: qualify a Folders client that implements the current metadata v2 route before changing the dependency pin.
   evidence: The Release Server run against pinned Folders.Client 1.0.0 has 807 passing tests and one failing required v2 metadata-route assertion; its generated client calls v1. The corresponding current Debug/source client passes. The empty-response defect was repaired without changing pins. Log: `/tmp/projects-build-20261002-release-Server-reviewed.Tests.log`; this task's frozen Intent prohibits dependency updates and weakening the assertion.
+  status: done 2026-12-03
+  resolution: Published Folders.Client 2.0.1 covers the metadata v2 route. The Release adapter regressions and package provenance were reconciled in spec-next-ten-deferred-work-items.md and spec-five-deferred-release-package-checks.md.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-g-6-qualify-current-toolkit-preview-tuple.md`
   summary: High G-6 CI readiness blocker: make the CI `g6-current` job able to qualify the approved current tuple.
@@ -1395,6 +1347,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-g-6-qualify-current-toolkit-preview-tuple.md`
   summary: Medium verification gap: build and start the Platform AppHost app model against the approved preview Toolkit and the published EventStore.Aspire 3.110.0 binary.
   evidence: The G-6 runner only compiles `references/Hexalith.Platform/apphost.cs` (`tools/qualification/run_g6_current.py:186-190`). Compiling does not exercise the Toolkit calls made inside the EventStore.Aspire 3.110.0 package IL: `WithDaprSidecar`, `AddDaprComponent`, `DaprSidecarOptions`, and the `SidecarOf` annotation check at `apphost.cs:206-215`. That package was compiled against Toolkit 13.5.1-beta.770. An app-model step changes runner material inputs and requires fresh qualification.
+  status: resolved
+  resolution: The EventStore.Aspire 3.110.0 preview pair is no longer the selected G-6 tuple. DW-101 records qualification of a later approved runtime and cohort. The requested historical app-model check was not rerun.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-g-6-qualify-current-toolkit-preview-tuple.md`
   summary: High release-path blocker: the release G-6 rerun has the same missing pinned-PostgreSQL pull and the same NU5118 packing path as CI `g6-current`.
@@ -1411,6 +1365,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-g-6-qualify-current-toolkit-preview-tuple.md`
   summary: Medium fingerprint reproducibility gap: the G-6 material fingerprint hashes working-tree bytes, so EOL-drifted checkouts produce fingerprints that cannot be reproduced.
   evidence: The local final run recorded `3ad7d5d5…` and CI recorded `81d2066a…` for the same tracked files. Submodule working trees hold CRLF bytes for LF-committed files while `git status` is clean: FrontComposer 6082, Memories 4372, McpCli 224, Builds 197 (`git ls-files --eol`). Hash committed content (e.g. `git cat-file --filters`) or require a renormalized checkout before `reuseEnabled` can be considered.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-g-6-qualify-current-toolkit-preview-tuple.md`
   summary: Medium stale-gate issue: `tests/tools/test_g6_packet_references.py` fails 17 subtests and no workflow runs it.
@@ -1463,6 +1418,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-restore-receipt-command-attribution.md`
   summary: Bind both the PostgreSQL dump and its Docker copy-out to the P1R restore receipt's backup provenance.
   evidence: The recovery receipt schema binds one command to its backup artifact hash. Before the attribution fix that command was `docker cp`; afterward it is `pg_dump`. The raw execution journal retains both, and inventory equality checks the restored state, but the receipt does not explicitly link the two commands as one byte-transfer chain. This is a pre-existing evidence-model limitation requiring a separate compatible receipt contract change.
+  status: open
 
 - source_spec: `references/Hexalith.EventStore/_bmad-output/implementation-artifacts/spec-6-1-p1r-current-ci-repair.md`
   summary: Add isolated public projection-only domain diagnostics discovery coverage in EventStore.
@@ -1534,6 +1490,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-list-and-open-projects-through-supported-authenticated-paths-7.md`
   summary: Story 6.1 cannot serve successful production callbacks until EventStore verifies originating query authority and Folders supports its delegated owner reads.
   evidence: B10/E08; the genuine workload-policy HTTP test admits SDK projection but safely denies queries because the workload principal lacks the originating actor/inspection permission. See docs/supported-project-reads.md for exact producer/consumer paths. Dependency edits remain outside the approved local Projects scope; Story is incomplete.
+  status: open
+  triage: The accepted isolated Story 6.1 proof is not production deployment evidence. Keep this obligation distinct from the completed Development catalog enrollment below.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-list-and-open-projects-through-supported-authenticated-paths-7.md`
   summary: Resolution of the local Story 6.1 B09/B10/E08 dependency gaps under the user's 2026-10-17 exception.
@@ -1573,18 +1531,25 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-4-prerequisite-p1r-source-readiness.md`
   summary: Spell out AD-32 snapshot fields in Story 6.4 acceptance before the draft becomes ready.
   evidence: The main draft abbreviates the snapshot as shared; the blocked story source lists response state, as-of, disclosable version, component freshness, safe reasons and recovery actions.
+  status: resolved
+  resolution: The approved 2026-10-21 advisory scope in Story 6.4 supersedes the shared AD-32 snapshot requirement for this response. Current metadata-only advisory acceptance is explicit. AD-32 still applies to the routes that own that snapshot contract.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-4-prerequisite-p1r-source-readiness.md`
   summary: Add Epic 6 metadata-read latency targets to future Story 6.4 resolution acceptance.
   evidence: The pre-existing draft omits p95 under 500 ms at 1,000 Projects/500 references and under one second at supported maximum size; no resolution read is implemented yet.
+  status: done 2026-12-03
+  resolution: Story 6.4 now links the NFR-5 latency acceptance to Story 8.9, which explicitly covers authorized Conversation and single/multiple-Folder advisory paths at median and maximum shapes. The performance run itself is not closed.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-4-prerequisite-current-authorized-resolution-evidence.md`
   summary: Qualify or repair cold native source inspection before Story 6.4 G-4 consumption.
   evidence: AggregateActor.OnActivateAsync can perform recovery/reminder writes before InspectSourceProofAsync; stable warm-turn tests do not prove cold zero-write behavior. Owner evidence and parent gates remain blocked.
+  status: open
+  triage: The advisory story no longer gates on G-4 or native-head proof. The cold zero-write owner check itself is not verified.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-4-prerequisite-current-authorized-resolution-evidence.md`
   summary: Deliver and qualify the existing Conversations metadata mutation dispatcher before claiming production scoring-label reclassification.
   evidence: SL-B1; UpdateConversationMetadataCommand pre-exists without a native production command/boundary/aggregate dispatch path; this source slice verifies contracts and event replay only.
+  status: open
 
 - source_spec: `spec-6-4-prerequisite-current-authorized-resolution-evidence.md`
   summary: Reconcile G-6 CLI default policy with the approved current workflow selection.
@@ -1613,6 +1578,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `spec-6-4-prerequisite-current-authorized-resolution-evidence.md`
   summary: Reconcile the EventStore authoring guardrail's nested Tenants path with supported umbrella source layout.
   evidence: Independent full SDK DomainService source run on 2026-10-21 executed 1091 tests (1090 passed, 1 failed, no skips); DomainModuleAuthoringGuardrailTests.TenantsDomainService_DoesNotReferenceGeneratedApiHostOrDeclarePerMessageControllers requires references/Hexalith.EventStore/references/Hexalith.Tenants/src/Hexalith.Tenants/Hexalith.Tenants.csproj. Only root-declared dependencies may be initialized, so this run preserves the guard and layout. Exact command, native XML and failure log are retained in the native provenance evidence bundle; focused source results are separate.
+  status: done 2026-12-03
+  resolution: EventStore f704401ff9033919b1e9925564d814d7410bfe3d lets DomainModuleAuthoringGuardrailTests resolve the declared sibling Tenants checkout when the nested copy is absent, while retaining the authoring assertions.
 
 ## Deferred from: code review of spec-6-4-resolve-projects-with-transient-current-explanations.md (2026-10-21)
 
@@ -1633,6 +1600,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-4-resolve-projects-with-transient-current-explanations.md`
   summary: Decide whether local `DelegatedOwnerQueryClient` precondition failures may surface as a Conversation 404 in the advisory query.
   evidence: Fourth-pass chunk-1 BH11, maybe-false (medium if true). `ProjectQueryEnvelopePrincipalBinding.TryBind` admits a JWT principal without a `VerifiedQueryCaller`. `DelegatedOwnerQueryClient.InvokeAsync` then returns the same `safe-denial` string it uses for an owner 404, and `ProjectAdvisoryQueryExecutor.ConversationAsync` maps that to Denied, so every Conversation query would look missing. To settle it, confirm whether a direct, non-gateway `/query` composition is a supported deployment; if it is, check `VerifiedQueryCaller` before the owner hop and report Incomplete.
+  status: open
+  triage: No new transport mapping or production direct-query policy is inferred from the local fixture.
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-4-resolve-projects-with-transient-current-explanations.md`
   summary: Report Conversation-owner unavailability on the retained `GET /api/v1/projects/resolution/from-conversation` route instead of NoMatch.
   evidence: Fourth-pass chunk-1 AA4b. This is pre-existing, documented fail-closed behavior: the legacy `IProjectConversationResolutionDirectory` returns degraded metadata, and the endpoint maps it to NoMatch (200). The legacy `ProjectResolution` response has no coverage field. Address it when the CLI and UI move to `/query` and the legacy routes are retired.
@@ -1662,13 +1631,17 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-4-resolve-projects-with-transient-current-explanations.md`
   summary: Make EventStore Admin source edges compatible with producer-owned mapping without per-edge EventStore version overrides.
   evidence: Pre-existing EventStore Directory.Build.targets appends HexalithEventStoreVersion to its Tenants.Contracts edge. With the unchanged generated Conversations source mapping environment, `dotnet msbuild src/Hexalith.EventStore.Admin.Server/Hexalith.EventStore.Admin.Server.csproj -target:HexalithReconcileSourceMapping -getItem:ProjectReference -nologo` from EventStore exits 1 with HXW006 on that metadata. The current mapped Conversations Debug graph passes after the narrow Tenants correction; no whole-workspace source acceptance is claimed. Exact command/environment and output are retained under `evidence/6-4-advisory-resolution-20261021/resumption-after-landing-20261027/mapping-correction/`.
+  status: done 2026-12-03
+  resolution: Current EventStore Directory.Build.targets excludes tool-mapped source mode from the per-edge Tenants package-version override. The historical HXW006 metadata conflict is distinct from later whole-workspace build failures.
 
 - source_spec: `spec-6-4-owner-host-qualification.md`
   summary: Enroll the real Folders production catalog observer from independently retained topology, authentication and installed owner policy inputs before accepting conforming producer activation.
   evidence: RouteCatalogAuthority.ValidateAsync requires IRouteCatalogHostObserver; Folders Program currently registers none. Configuration fingerprints and the receiver-only fixture authority cannot establish this adoption gate; retain fail-closed behavior; gates Folders deployment/consumer adoption (Epic 8), not Story 6.4.
+  status: open
 - source_spec: `spec-6-4-owner-host-qualification.md`
   summary: Run the gateway advisory acceptance lane through actual guarded and independently activated owner compositions before accepting deployment or consumer adoption.
   evidence: SupportedProjectGatewayHttpTests uses the pre-existing manually composed Folders and Conversations owner endpoints. Its signed gateway/store assertions and separate owner filter/HTTP cases do not prove a complete installed owner catalog boundary.
+  status: open
 
 - source_spec: `spec-6-4-owner-host-qualification.md`
   summary: Support and qualify synchronous OTLP HTTP/protobuf export through the SDK route-catalog HTTP wrapper.
@@ -1679,6 +1652,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-release-maintenance-2026-11-01.md`
   summary: Verify the updated axe and Playwright dependencies against the real managed Projects AppHost accessibility and application lanes.
   evidence: No regression was demonstrated; 24 harness tests and typecheck pass, but three existing live lifecycle cases were skipped and the accessibility suite was not run. A successful actual managed AppHost/application/accessibility run settles this medium unverified compatibility concern; retain normal automated release qualification independently.
+  status: open
 
 - source_spec: `spec-release-maintenance-2026-11-01.md`
   summary: Verify build/runtime project selection for a deliberately partial direct dependency checkout (unverified medium).
@@ -1701,6 +1675,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `spec-tenants-bootstrap-timeout-2026-11-01.md`
   summary: Harden the existing Tenants package-consumer verifier against exclusive/minimum-only SDK ranges and mismatched resolved EventStore cohorts.
   evidence: The unchanged parser extracts a dependency lower bound and validates only the restored Tenants archives; an exclusive(3.131.0,) range can be labeled3.131.0 before restore. Current produced candidates use inclusive3.131.0 dependencies and pass the real consumer; malformed-range and resolved-closure controls remain a separate preexisting follow-up.
+  status: done 2026-12-03
+  resolution: Tenants 3dfa3f2b70d38c95d3de9591bf7e6c88f77fbc8d and 44d529248d08d6cb2594657d84eb8a823a4c27d5 validate complete SDK ranges, reject exclusive or malformed minima, and refuse restored EventStore packages outside the selected cohort. The owner verifier suite passed 22/22.
 
 - source_spec: `spec-tenants-bootstrap-timeout-2026-11-01.md`
   summary: Pin the SDK inside the existing temporary Tenants packed-consumer workspace.
@@ -1711,6 +1687,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `spec-durable-projection-command-response-2026-11-01.md`
   summary: Preserve durable projection activation for ambiguous actor commits whose RPC result is lost and whose caller never reconciles.
   evidence: Baselinefa can consume pre-route old-head activation before an actor commit; a lost RPC result skips inline projection and returns no ACK. New accepted-response restoration and successful reconciliation are covered, but independently recovering never-retried unacknowledged outcomes requires a separate protocol change.
+  status: open
 
 - source_spec: `spec-tenant-flow-disposal-2026-11-01.md`
   summary: Harden retained-flow cleanup against an authorization cancellation callback that throws before unsubscribe/detach.
@@ -1721,6 +1698,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `spec-tenant-domain-invocation-budget-2026-11-01.md`
   summary: Align standalone Tenants gateway and production Dapr invocation policies with bounded native authority verification.
   evidence: At baseline6b, deploy/source-authority-settings.example.json omits the invocation override and deploy/dapr/resiliency.yaml targets tenants with5seconds, while the authority verifier allows10seconds plus a2second final observation. The actual AppHost trace demonstrates valid verification can exceed5seconds; standalone deployment policy was unchanged by the scoped AppHost correction. Preserve proof checks and validate the full deployed timeout chain before changing those policies.
+  status: done 2026-11-02
+  resolution: The separate historical resolution note below records Tenants ca93fe19847d3535353c8b4850497350aaba47d3, the aligned 30-second invocation budgets, and CI 41366387993. This does not close the separate REST source-profile failure.
 
 - source_spec: `spec-tenant-api-query-budget-2026-11-02.md`
   summary: Qualify and bound response-body consumption in the shared gateway transport independently of the HTTP resilience header deadline.
@@ -1729,6 +1708,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
   resolution: EventStore 5e095995e9bcfa87799678a9830f7debecc1fcce bounds query response consumption separately from headers and preserves finite client timeouts, the byte cap, caller cancellation, and existing error classification. All 181 focused gateway tests passed.
 
 - source_spec: `spec-tenant-domain-invocation-budget-2026-11-01.md`
+  status: done 2026-11-02
   resolution: 2026-11-02; upstream Tenants ca93fe19847d3535353c8b4850497350aaba47d3 aligns deploy/dapr/resiliency.yaml tenantsInvocation and deploy/source-authority-settings.example.json gateway invocation with30seconds, with SourceAuthorityInvocationBudgetTests and configuration controls. Preserved by fast-forward. Its exact main CI41366387993 passes all six enabled jobs including both published SDK profiles and authenticated live routes. This resolves the earlier standalone policy follow-up; the separate first REST source-profile failure remains open under the API query budget spec.
 
 - source_spec: `spec-native-query-admin-transport-budget-2026-11-02.md`
@@ -1740,14 +1720,19 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-list-and-open-projects-through-supported-authenticated-paths.md`
   summary: Enroll the isolated Story 6.1 supported-read Development lane in the current EventStore route catalog before persisted acceptance.
   evidence: The 2026-11-02 owned run started all services healthy and built Integration.Tests, but `BootstrapGlobalAdmin` received gateway HTTP 503 with `RouteCatalogUnavailableException`; `evidence/story-6-1-20261102/distributed.xml` and `distributed-run.json` retain the failed result. Current EventStore requires independently observed, activated route-catalog authority; the existing Projects fixture does not compose that cohort. Do not bypass the catalog or claim the persisted matrix passed.
+  status: done 2026-11-05
+  resolution: The Story 6.1 accepted-source packet documents catalog and workload enrollment and the eleven-case authenticated persisted matrix. See 6-1-list-and-open-projects-through-supported-authenticated-paths.md and Projects fb538a23201b419d1329d06faf2cd2b290ff8991. This is not a later checkout or deployed acceptance.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-list-and-open-projects-through-supported-authenticated-paths.md`
   summary: Restore full source Server.Tests build compatibility between the current Conversations and EventStore revisions.
   evidence: The mapped Debug `dotnet build tests/Hexalith.Projects.Server.Tests/Hexalith.Projects.Server.Tests.csproj -c Debug -m:1 -p:NuGetAudit=false` fails with 8 Conversations.Server errors for missing EventStore `Checkpointed`, `ITenantProjectionSnapshotStore`, and `TenantProjectionSnapshot`; see `evidence/story-6-1-20261102/server-tests-source-build.log`. The fallback test build uses prebuilt sibling assemblies and cannot establish full source acceptance. No sibling edits were made in Story 6.1.
+  status: done 2026-11-22
+  resolution: A later mapped Debug/source Server.Tests build against the committed dependency graph succeeded without warnings or errors, as recorded in spec-five-deferred-project-read-outcomes.md. The later Memories mapping/AppHost problem is separate from the original Conversations SDK type failures.
 
 - source_spec: `/home/administrator/projects/hexalith/projects/_bmad-output/implementation-artifacts/spec-6-1-list-and-open-projects-through-supported-authenticated-paths.md`
   summary: Unverified medium risk: a noncooperative Organization permission source can hold no-catchup cancellation/drain after a Folder failure.
   evidence: Review BR-08 identifies the new two-task drain with WaitForCatchUp=false; the supported lane uses bounded Dapr sources and enabled500ms catch-up. Settle with a concrete supported noncooperative source/caller reproduction and its lease/ownership contract before changing cleanup or adding a timeout.
+  status: open
 
 - source_spec: `/home/administrator/projects/hexalith/projects/_bmad-output/implementation-artifacts/spec-6-1-list-and-open-projects-through-supported-authenticated-paths.md`
   summary: Bound the synthetic issuer TLS handshake so an idle TCP peer cannot block owned launcher shutdown.
@@ -1778,28 +1763,36 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-run-all-tests-and-fix-failures.md`
   summary: Investigate actual-owner Folder advisory reads that exhaust the existing two-second dependency budget before supported OIDC browser verification can start.
   evidence: The current candidate's supported-browser/browser-seed.xml reproduces the pre-existing positive-readiness failure; all 30 two-Folder observations return incomplete with zero candidates, despite current bound Project/index/Folder evidence. The separate absent-Folder owner probe returns HTTP 503 after 2009 ms. The retained metadata does not identify a safely removable computation; no deadline, authorization reread, privacy rule or candidate assertion was weakened. Logs are under /home/administrator/.local/state/hexalith/test-runs/projects-tests-20261114-resume/candidate-final/supported-browser/.
+  status: resolved
+  resolution: Duplicate of open DW-80, which tracks acceptance of the same actual-owner multiple-Folder workload within the existing two-second deadline. Keep the failure evidence here and do not count a second open obligation.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-8-split-hexalith-projects-ui-contracts-from-contracts.md`
   summary: Diagnose the intermittent `ProposeNewProjectEndpointTests.Confirm_SeparatorFingerprintsDoNotCollideAndUnsafeVariantsAreRejected(field: "description")` failure (404 instead of 202 at `tests/Hexalith.Projects.Server.Tests/Queries/ProposeNewProjectEndpointTests.cs:587`).
   evidence: During the Story 6.8 post-review verification, a full Server.Tests run on a fresh in-memory `daprd` failed this one case (1 of 1407; `evidence/story-6-8-ui-contracts-split/tests/Hexalith.Projects.Server.Tests.intermittent-failure.{log,xml}`). The same patched tree passed 1407/1407 in three other full runs and 77/77 three times as an isolated class. Story 6.8 changes neither the test nor any Server code, and Server does not reference UI.Contracts. To settle it, reproduce under repeated full-assembly runs at baseline `6bea95a3` and trace which confirm-path guard returns the safe 404 (proposal lookup, fingerprint or timing).
+  status: open
+  triage: A passing rereun does not identify which guard returned the original 404.
 
 ## Deferred from: code review of spec-6-6-inspect-projects-through-an-authenticated-cli-read-surface.md (2026-11-15)
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-6-inspect-projects-through-an-authenticated-cli-read-surface.md`
   summary: Confirm the Projects inventory signer's owning-maintainer capacity before DW-82 release/main integration.
   evidence: Review B1 is unverified medium: §E8 records session approval for four local targets and explicitly no external owner sign-off; the machine artifact uses owning-maintainer authority. Establish authentic module-owner capacity before release use; current local feature verification grants no release readiness.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-6-inspect-projects-through-an-authenticated-cli-read-surface.md`
   summary: Qualify the Projects live list vector against an explicit authenticated native fixture before DW-82 main integration.
   evidence: Review B4: projects.list.json invokes an offline vector asserting empty items and Unavailable, without a native setup that establishes those conditions; a healthy inventory can fail those assertions. Provide discriminating fixture data and live assertions; no live qualification is claimed by 6.6.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-6-inspect-projects-through-an-authenticated-cli-read-surface.md`
   summary: Add the Projects native service, committed routes and signed read grants before activating its plan on McpCli main under DW-82.
   evidence: Review V1: LiveVectorTests.cs:15 enumerates all plans-current JSON, but AppHost Program.cs:96/appsettings and NativeFixtureIdentity.cs:22 have only EventStore/Tenants/Parties. The Projects plan cannot pass the default isolated native lane. §E11 explicitly defers McpCli main CI integration; publication and this topology prerequisite must both pass before integration.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-6-inspect-projects-through-an-authenticated-cli-read-surface.md`
   summary: Apply the 6.6 D8 missing-credential amendment to the official Story 6.6 acceptance criterion.
   evidence: `_bmad-output/planning-artifacts/epics.md:1522` still says "A missing credential fails before any query is sent." D8 (Jerome, 2026-11-15) amends it to: the Gateway rejects a call without a token (401, exit 2, no payload) before any Projects query executes. Only `epic-6-context.md:79` was updated; the implemented and tested behavior follows D8 (medium; second-pass review acceptance-auditor finding).
+  status: done 2026-11-16
   resolution: 2026-11-16; final Story 6.6 review R3-B10 corrected epics.md to the approved Gateway 401, exit 2, no payload before Projects execution. Scoped diff/byte checks passed.
 
 ## Deferred from: code review of spec-6-6-inspect-projects-through-an-authenticated-cli-read-surface.md (2026-11-16)
@@ -1819,14 +1812,18 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Bind released read-cutover evidence to intrinsic running application, contract and dependency fingerprints before production adoption.
   evidence: The source-only gate compares receipt identity with operator-supplied startup configuration; retaining both an old receipt and its old configuration after binary replacement can still qualify. Current local proof verifies exact source hashes, and no deployed acceptance is claimed.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: DW-85 owns current Folder owner/RTI admission for context/setup/explain together with supported Refresh.
   evidence: Baseline c6541a3 consumes persisted Included Folder evidence; delivered 6.2/6.3 explicitly defer sibling ACL fan-out. A later owner revocation is not observed by those persisted reads until owner-backed evidence is integrated.
+  status: resolved
+  resolution: Duplicate of open DW-85. Supported Refresh and current Folder owner/RTI evidence remain open there. This is a tracking reconciliation only.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Recheck retained attachment candidate linkage against the final authorized Project Folder.
   evidence: The unchanged retained attachment path scores original reference-index matches after rereading detail, whereas supported advisory rechecks the new Folder relationship. A change between discovery and final authorization can retain an obsolete suggestion.
+  status: done 2026-11-22
   resolution: 2026-11-22. spec-five-deferred-read-cutover-followups.md. The retained resolver requires the finally authorized Project Folder to match the discovery row and the reauthorized attachment input. The regression changes the binding during the last Folder owner read and verifies that only the still-matching Project is returned.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
@@ -1840,6 +1837,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Bind the read-cutover startup gate to the actual evidence identity and per-cell proof (extends the intrinsic-binding entry above).
   evidence: Code review 2026-11-16 pass 1: `review-01/read-cutover-final.json` labels `sourceRevision` `981ceef1` (docs-only commit; the cutover source landed in `e8fe8141`, whose files match all 144 manifest hashes), so activation requires declaring a revision that contains none of the running code. All 77 cases and 7 legacy slices bind to the single matrix test `SupportedProjectGatewayHttpTests.NativeConversationMembershipUsesTheRealGatewayOwnerAndPersistedNativeSource`; `ProjectsReadRouteSelection.ValidateNativeReceipts` checks name membership only, and `ProjectReadCutoverGate.CanActivate` accepts `contractParity`/`identityCompatibility` flags without checking `contractParityProof`. Severity medium. Release/adoption obligation; not a 6.7 source gate.
+  status: open
+  triage: Related to the intrinsic application binding note above, but this remains open for its additional per-cell proof requirements.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Publish the EventStore and Conversations owner APIs that Story 6.7 consumes before Projects package-mode (CI/Release) builds.
@@ -1850,6 +1849,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Replace the hand-mirrored Folders v1 read DTOs with an owner-generated v1 read client.
   evidence: `FoldersV1ProjectReadDirectory` plus `FoldersV1ReadLifecycle`/`FoldersV1ReadPermissions`/`FoldersV1ReadFreshness` hand-build `api/v1/folders/{id}/lifecycle-status` and `/effective-permissions` and hard-code owner vocabulary because the generated Folders client targets the non-routed v2 candidate. Any owner v1 change silently degrades Projects Folder evidence. Severity medium. Owner: Hexalith.Folders (generated v1 client or routed v2), then Projects adoption.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Confirm the CutoverMatrix callers independently prove what ReadCutoverComparator delegates (unverified, medium).
@@ -1872,6 +1872,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Migrate or retire the in-repo Hexalith.Projects.Cli and Hexalith.Projects.Mcp v1 read consumers broken by the Story 6.7 cutover.
   evidence: `ProjectsCliApplication` (`:96` list, `:121` describe, `:222` warning scan, `:532` re-evaluate), `ProjectsMcpResourceReader` (`:98`, `:248`, `:270`, `:398`, `:420`) and `ProjectsMcpCommandService.ReevaluateAsync` (`:211`) call the four-argument overloads, which now send `inspectDescriptiveMetadata=false` (safe 404) or no `conversationId` (503). Their tests mock `IClient` and still pass. Severity high. Decision 2026-11-16 (Jerome): document and defer. Reason: Obsolete per-module CLI/MCP surfaces superseded by McpCli; limited to safety/continuity fixes and retired under the McpCli migration plan.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Remove the 2N+1 unbounded authorization fan-out from the retained legacy list.
@@ -1888,6 +1889,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Define retained versus supported advisory equivalence above the supported 200-Project discovery limit.
   evidence: R2-B5; Both limits predate Story 6.7. The fixed 77-cell source matrix does not execute a 201-Project population; retain actual incomplete/retained outcomes and obtain any additional normalization decision rather than inventing an error-to-empty pair.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Remove the pre-existing dependency-audit suppression from the release-packaging helper.
@@ -1906,6 +1908,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Restore managed AppHost E2E UI coverage under the read cutover.
   evidence: Pass 3, decision 4; the scheduled "Run managed AppHost E2E suite" step failed on 2026-11-21 and 2026-11-22. The readiness probe and list/open helpers now opt into audited descriptive inspection. Most UI specs (maintenance, lifecycle, reference health, resolution trace, console shell, audit, inventory detail, accessibility) exercise the legacy inspector, which only the LegacyRollback page renders; the supported `/inspect/` pages lack those sections, and the lane cannot select LegacyRollback or Supported without evidence bound to its exact revision. Severity medium. Owner: the work that gives the managed lane a real read mode or retires the legacy inspector (Epic 8).
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-five-deferred-read-cutover-followups.md`
   summary: Establish a coherent Project detail and authorization observation for retained attachment disclosure.
@@ -1930,6 +1933,7 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Diagnose intermittent Folder owner unavailability during fresh paging after full Project replay.
   evidence: The prior full-replay lane rebuilt all four Projects and rejected the stale cursor, then received FolderUnavailable on a fresh second page. The isolated rerun at 5025fde60965b77b4e7a5662b26ce31867a8b4c3 passed fresh paging and the remaining replay assertions. Retain the owner operation deadlines and distinguish a Folder dependency failure from a paging gap in the diagnostics.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Declare the projects-conversation-start-setup state component for the published Projects composition.
@@ -1962,12 +1966,14 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Diagnose an intermittent HTTP 500 on the protected full-prefix Project rebuild.
   evidence: At Projects `928f66f552c041efa306a445587a6ae9a9fb5486` with its tracked gitlinks, three rebuilds completed and the fourth `POST /project/rebuild/v1` returned HTTP 500 without a durable outcome. The same source passed all four rebuilds and the persisted replay assertions on one standalone retry. The first run preserved preexisting resources. The retry removed its own resources and exited 1 when two preexisting containers disappeared. The DW-63 spec records the native receipt hashes and paths. The cause of the 500 is unconfirmed.
+  status: open
 
 ## Deferred from: code review of the 7.1-P2 G-2 correction candidate (2026-11-26)
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Decide how callers retry an owner safe-denial 503 that the aggregate actor records as a terminal idempotent result.
   evidence: Review findings ECC-3 and BHC-5 (medium). `references/Hexalith.EventStore/src/Hexalith.EventStore.Server/Actors/AggregateActor.cs:1540-1546` completes `DomainServiceSafeDenialException` through `CompleteTerminalAsync`, so a retry with the same MessageId replays the 503 after the freeze lifts. The shared gateway and the Folders host both report `retryable: true`. The EventStore owner chooses between non-terminal recording of 503 denials and a client action that requires a new MessageId.
+  status: open
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Add EventStore tests for the domain-service invoker's safe-denial gate.
   evidence: Review finding BHC-7 (medium, pre-existing). `DaprDomainServiceInvoker` raises `DomainServiceSafeDenialException` only for domain `folders`, statuses 401, 403, 404 or 503, and the exact `X-Hexalith-Authorization-Denial: v1` header. No EventStore test references that header.
@@ -1976,12 +1982,15 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Retire the Folders host's `FoldersDomainServiceSafeDenialExceptionHandler` once Folders consumes an EventStore release with the shared handler.
   evidence: Review finding BHC-9 (medium). `references/Hexalith.Folders/src/Hexalith.Folders.EventStore/Program.cs:22` registers the Folders copy before `AddEventStore()`, so it handles denials in that host. The two copies already differ in their aborted-response guard and serializer path. Folders builds against released EventStore 5.6.0, which lacks the shared handler.
+  status: open
 
 ## Deferred from: 7.1-P2 package acceptance review (2026-11-26)
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Align the Projects source and package AppHost catalog composition with the Folders owner assembly split.
   evidence: Both fixtures enroll Folders Server for declarations now in Folders Contracts. The package fixture also uses Server as the adapter assembly. The metadata test already reads Contracts but does not start either composition. P2-BH1, P2-EC3 and P2-EC4.
+  status: done 2026-12-03
+  resolution: The supported-read and package AppHost code load Folders Contracts and a separate EventStoreExtensions adapter. Projects 9e9c69c18f18fc00446abceaa96a2baab7b24d49 verifies the actual-owner package composition and declaration digests. Its two focused native classes passed 13/13.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Verify type-specific identity validation for typed rejection events during Projects replay.
@@ -1998,6 +2007,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Exercise the refused ordinary startup with partially surviving owned resources.
   evidence: Unverified medium risk. record_refused_ordinary_startup accepts the named pre-build refusal after process censuses and records absence without a container census. Establish whether the refused path can leave one process role or an owned container. P2-BH11 and P2-EC6.
+  status: done 2026-12-03
+  resolution: Projects 8f091dec429ccd635cc4f82d9fa5ce0779ca9380 verifies an exact owned-container census and rejects surviving owned processes. The four RefusedOrdinaryStartupTests cover the missing graph, surviving sidecar and exact container cleanup cases.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Assert the committed prefix sequence when DW-63 Projects replay returns a truncated failure.
@@ -2015,26 +2026,32 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host-2.md`
   summary: Diagnose the transient `full-replay` startup flake where `SupportedProjectReadDistributedFixture.MetadataAsync` fails with `The real protected query catalog is unavailable.`.
   evidence: Review finding BH-6. During DW-63 qualification on `d5dfcda5` + runner fixes, `full-replay` attempt 1 failed in `SupportedProjectReadDistributedFixture.MetadataAsync` (`line 1533`) with `The real protected query catalog is unavailable.` (`live/full-replay-attempt1/distributed.xml` SHA-256 `8cc7491e1f3022355a582b6c3da28252f1417a1f9733a2b409f3afb0e1d89111`) and passed on its single retry (`live/full-replay/distributed.xml` SHA-256 `c0d6ce55d6dba60afaf4e2c46ac291e31f2e7a55c03b3241b37d838b4d33eb92`).
+  status: open
+  triage: A passing retry does not establish the catalog startup failure's cause.
 
 ## Deferred from: DW-114 Platform enrollment review
 
 - source_spec: `spec-dw-114-use-platform-workload-enrollment.md`
   summary: Publish the reviewed Platform enrollment change and advance the Projects Platform gitlink when authorized.
   evidence: The current qualification binds the Platform working-tree overlay. A fresh Projects checkout still selects the previously recorded Platform revision until the owner publishes and pins the change.
+  status: open
 
 ## Deferred from: Story 7.2 isolated SDK review
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`
   summary: Qualify the governed Setup task against owner-supported atomic admission, append fencing and current delegated authority.
   evidence: The isolated batch guards task generation and Project version after rechecks, but task admission and independent Folder/Conversations authority cannot share a cross-owner CAS here. Require published bounded append participants and accepted G-1/G-2 proof before deployment. Review L1-BH-2, L1-BH-3, L1-EC-3, L1-EC-7 and L1-EC-8.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`
   summary: Reconcile committed Setup when the authorized projection advances beyond the exact expected version.
   evidence: A later head with matching values cannot prove exact-version confirmation. The isolated path deliberately withholds success. Story 7.15 can qualify authorized historical confirmation or operator recovery. Review BH-8.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`
   summary: Qualify the governed Setup audit query and task-transition facts in Story 8.1.
   evidence: The fixture asserts one safe credential-kind mutation fact from the persisted stream. It does not enroll task admission, terminal or denial facts or an authoritative audit-history check binding each mutation to its stream rather than global position. Review BH-10, BH-11 and L1-BH-12.
+  status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`
   summary: Qualify an aggregate safe omission reason for optional configured references without owner proof.
