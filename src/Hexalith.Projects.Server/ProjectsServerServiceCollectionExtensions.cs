@@ -148,17 +148,22 @@ public static class ProjectsServerServiceCollectionExtensions
         });
         services.AddHttpClient();
         services.TryAddTransient<DelegatedOwnerQueryClient>(sp => ActivatorUtilities.CreateInstance<DelegatedOwnerQueryClient>(sp));
-        services.TryAddTransient<IProjectFolderDirectory>(sp =>
+        services.TryAddTransient<DelegatedProjectFolderDirectory>(sp =>
         {
-            FoldersClient? client = sp.GetService<FoldersClient>();
-            IProjectFolderDirectory direct = client is null ? new UnavailableProjectFolderDirectory() : new FoldersProjectFolderDirectory(client);
-            if (sp.GetService<FoldersV1ProjectReadTransport>() is not null)
-                direct = new FoldersV1ProjectReadDirectory(sp.GetRequiredService<IHttpClientFactory>().CreateClient(FoldersV1ProjectReadDirectory.ClientName), direct);
             IHttpContextAccessor accessor = sp.GetRequiredService<IHttpContextAccessor>();
             return new DelegatedProjectFolderDirectory(() =>
                 (accessor.HttpContext ?? throw new InvalidOperationException("Owner queries require an active request."))
-                    .RequestServices.GetRequiredService<DelegatedOwnerQueryClient>(), accessor, direct);
+                    .RequestServices.GetRequiredService<DelegatedOwnerQueryClient>(), accessor,
+                new Lazy<IProjectFolderDirectory>(() =>
+                {
+                    FoldersClient? client = sp.GetService<FoldersClient>();
+                    IProjectFolderDirectory direct = client is null ? new UnavailableProjectFolderDirectory() : new FoldersProjectFolderDirectory(client);
+                    return sp.GetService<FoldersV1ProjectReadTransport>() is not null
+                        ? new FoldersV1ProjectReadDirectory(sp.GetRequiredService<IHttpClientFactory>().CreateClient(FoldersV1ProjectReadDirectory.ClientName), direct)
+                        : direct;
+                }));
         });
+        services.TryAddTransient<IProjectFolderDirectory>(sp => sp.GetRequiredService<DelegatedProjectFolderDirectory>());
         services.TryAddTransient<IProjectFileReferenceDirectory>(sp =>
         {
             FoldersClient? client = sp.GetService<FoldersClient>();

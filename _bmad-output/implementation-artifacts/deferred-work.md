@@ -1078,7 +1078,8 @@ source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-s
 reason: AD-19 and AD-3 (PRD FR-26): the authority query returns the same safe 404 for an absent Project, a denied caller and no grant, with no stream head or observation, unless the delegated actor has current Folder read. A grant never suffices without current Folder authority, and a Folder revocation wins immediately. Today the query tells an existing Project from an absent one before any Folder check.
 removal_condition: Handler tests return an identical status and body for "Project exists, actor has no Folder read", "no grant" and "Project absent", and a grant whose holder lost Folder read is denied.
 gate: Epic 8 release
-status: open
+status: done 2026-12-03
+resolution: ChatBot authority verifies the exact delegated caller before stream access, requires an exact live Project grant and bound native owner Folder Read evidence, then rechecks the Project head and grant expiry. It uses the latest stream-derived Folder and never falls back to direct credentials. Missing, denied, stale, ungranted and in-flight changed authority return the same payload-free safe 404. All 35 ChatBot cases and 72 focused package-mode SDK tests pass. Ordinary Debug does not enroll Folders. Live release proof remains DW-113.
 
 ### DW-113: Qualify scoped Chatbot authority for the Epic 8 release.
 

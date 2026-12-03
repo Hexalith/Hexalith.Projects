@@ -12,13 +12,14 @@ using Hexalith.Projects.Contracts.Events;
 using Hexalith.Projects.Contracts.Identifiers;
 using Hexalith.Projects.Contracts.Queries;
 using Hexalith.Projects.Contracts.Ui;
+using Hexalith.Projects.Server.Folders;
 
 namespace Hexalith.Projects.Server.Queries;
 
 /// <summary>Returns current exact project grant evidence to a bound ChatBot requester.</summary>
 [EventStoreDomain(ProjectsServerModule.DomainName)]
 public sealed class ProjectChatBotAuthorityQueryHandler(
-    IAuthoritativeEventStreamReader reader, TimeProvider clock) : IDomainQueryHandler
+    IAuthoritativeEventStreamReader reader, TimeProvider clock, DelegatedProjectFolderDirectory folders) : IDomainQueryHandler
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly IReadOnlyDictionary<string, Type> EventTypes = typeof(IProjectEvent).Assembly.GetTypes()
@@ -53,14 +54,15 @@ public sealed class ProjectChatBotAuthorityQueryHandler(
             envelope.OriginalActorId != envelope.UserId || request.TenantId != envelope.TenantId ||
             request.ProjectId != envelope.AggregateId || request.PrincipalId != envelope.UserId ||
             request.ActorClass is not ("human" or "service" or "ai") ||
-            string.IsNullOrWhiteSpace(request.Operation) || string.IsNullOrWhiteSpace(request.Origin))
+            string.IsNullOrWhiteSpace(request.Operation) || string.IsNullOrWhiteSpace(request.Origin) ||
+            !folders.HasVerifiedChatBotQuery(envelope))
         {
             return QueryResult.Failure("Forbidden");
         }
 
-        AuthoritativeStreamReadResult read = await reader.ReadAsync(
-            new AggregateIdentity(envelope.TenantId, Domain, envelope.AggregateId), cancellationToken).ConfigureAwait(false);
-        if (!read.IsAuthoritative || read.Stream is not { } source || source.Head <= 0 ||
+        var streamIdentity = new AggregateIdentity(envelope.TenantId, Domain, envelope.AggregateId);
+        AuthoritativeStreamReadResult read = await reader.ReadAsync(streamIdentity, cancellationToken).ConfigureAwait(false);
+        if (!read.IsAuthoritative || read.Stream is not { } source || source.Identity != streamIdentity || source.Head <= 0 ||
             source.ObservedAt > clock.GetUtcNow())
         {
             return QueryResult.Failure("Forbidden");
@@ -90,13 +92,28 @@ public sealed class ProjectChatBotAuthorityQueryHandler(
 
         string scope = ChatBotGrantScope.For(request.PrincipalId, request.Operation, request.ActorClass, request.Origin);
         state.ChatBotGrants.TryGetValue(scope, out ProjectChatBotGrant? grant);
-        bool allowed = state.IsCreated && state.Lifecycle == ProjectLifecycle.Active &&
-            grant is not null &&
-            !grant.Revoked && grant.ExpiresAt > clock.GetUtcNow();
+        if (!state.IsCreated || state.Lifecycle != ProjectLifecycle.Active ||
+            grant is null || grant.Revoked || grant.ExpiresAt <= clock.GetUtcNow() ||
+            state.ProjectFolder is not { ReferenceState: ReferenceState.Included, FolderId: { } folderId } ||
+            !ProjectCommandValidator.IsSafePersistedReferenceIdentifier(folderId) ||
+            !await folders.HasCurrentChatBotFolderReadAsync(envelope, folderId, cancellationToken).ConfigureAwait(false))
+        {
+            return QueryResult.Failure("Forbidden");
+        }
+
+        // The owner check can outlive a Project change. Prove the same source head again after it completes.
+        AuthoritativeStreamReadResult recheck = await reader.ReadAsync(streamIdentity, cancellationToken).ConfigureAwait(false);
+        DateTimeOffset now = clock.GetUtcNow();
+        if (!recheck.IsAuthoritative || recheck.Stream is not { } current || current.Identity != streamIdentity ||
+            current.Head != source.Head || current.ObservedAt < source.ObservedAt || current.ObservedAt > now ||
+            grant.ExpiresAt <= now)
+        {
+            return QueryResult.Failure("Forbidden");
+        }
+
         var result = new ProjectChatBotAuthorityResult(request.TenantId, request.PrincipalId,
-            request.ProjectId, request.Operation, request.ActorClass, request.Origin, allowed,
-            allowed ? grant!.GrantId : null, source.Head, source.ObservationId, source.ObservedAt,
-            allowed ? grant!.ExpiresAt : null);
+            request.ProjectId, request.Operation, request.ActorClass, request.Origin, true,
+            grant.GrantId, source.Head, source.ObservationId, source.ObservedAt, grant.ExpiresAt);
         return QueryResult.FromPayload(JsonSerializer.SerializeToElement(result, JsonOptions),
             projectionType: null, metadata: new QueryResponseMetadata { Provenance = QueryResponseProvenance.HandlerComputed });
     }

@@ -41,6 +41,12 @@ Legacy-only reads remain: context refresh, Project conversations, operator
 diagnostics, and proposal preview. Existing maintenance/write surfaces retain their
 own admission. They are not substitute supported reads or accepted rollback proof.
 `ResolveProjectChatBotAuthority` is owner-only and outside the seven public reads.
+It requires the verified delegated actor's current Folder Read in addition to an
+exact active Project grant. The ordinary Debug composition does not enroll the
+Folders owner or configure its owner-query allow-list, so authority is unavailable
+there and the query returns the same nondisclosing `404`. The DW-112 receiver tests
+exercise the SDK owner hop with controlled HTTP responses. They do not replace the
+live FR-26 release evidence required by DW-113 and Story 8.8-P1.
 
 ### History, keys and projections
 
