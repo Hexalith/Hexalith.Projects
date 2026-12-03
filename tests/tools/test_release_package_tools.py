@@ -365,7 +365,7 @@ class ReleasePublicationTests(unittest.TestCase):
         subprocess.run([*git, "init", "-q"], check=True)
         subprocess.run([*git, "add", str(manifest_path)], check=True)
         subprocess.run([*git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
-                        "commit", "-qm", "fixture"], check=True)
+                        "commit", "--no-gpg-sign", "-qm", "fixture"], check=True)
         revision = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
         manifest_path.write_bytes(b"modified worktree")
         with mock.patch.object(_nuget, "ROOT", worktree), mock.patch.object(_nuget, "MODULE_MANIFEST", manifest_path):
@@ -384,6 +384,12 @@ class ReleasePackageToolTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="projects-package-fixtures-")
         self.directory = Path(self.temporary.name)
         write_candidates(self.directory)
+        # These synthetic archives use a placeholder source SHA, not a local Git object.
+        declaration = mock.patch.object(
+            _nuget, "read_committed_module_manifest", return_value=MODULE_MANIFEST.read_bytes(),
+        )
+        declaration.start()
+        self.addCleanup(declaration.stop)
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -1021,6 +1027,66 @@ exit 0
                 self.assertIn("must not reference Hexalith.FrontComposer", result.stdout + result.stderr)
                 self.assertNotIn("PASSED", result.stdout)
                 self.assertEqual("", command_log.read_text(encoding="utf-8"))
+
+
+class SourcePinnedPackageDeclarationTests(unittest.TestCase):
+    """Prove that candidate validation uses committed declaration bytes."""
+
+    def test_candidate_uses_the_selected_commit_not_the_dirty_worktree(self) -> None:
+        original = MODULE_MANIFEST.read_bytes()
+        newer = original + b"\r\n"
+        dirty = newer + b"\r\n"
+        with tempfile.TemporaryDirectory(prefix="projects-package-source-") as private:
+            fixture = Path(private)
+            repo = fixture / "repo"
+            manifest_path = repo / "module/hexalith.module-manifest.v2.json"
+            manifest_path.parent.mkdir(parents=True)
+            for package in load_manifest().packages:
+                project_path = repo / package.project
+                project_path.parent.mkdir(parents=True, exist_ok=True)
+                project_path.write_bytes(package.project_path.read_bytes())
+            git = ["git", "-C", str(repo)]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "config", "core.autocrlf", "false"], check=True)
+
+            def commit_declaration(content: bytes | None) -> str:
+                if content is not None:
+                    manifest_path.write_bytes(content)
+                    subprocess.run([*git, "add", str(manifest_path)], check=True)
+                subprocess.run([
+                    *git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                    "commit", "--no-gpg-sign", "--allow-empty", "-qm", "test: commit package declaration",
+                ], check=True)
+                return subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+
+            missing = commit_declaration(None)
+            explicit = commit_declaration(original)
+            head = commit_declaration(newer)
+            manifest_path.write_bytes(dirty)
+            subprocess.run([*git, "replace", explicit, head], check=True)
+
+            with mock.patch.object(_nuget, "ROOT", repo), mock.patch.object(_nuget, "MODULE_MANIFEST", manifest_path):
+                missing_output = fixture / missing
+                missing_output.mkdir()
+                write_candidates(missing_output, source_sha=missing)
+                missing_extension = missing_output / f"{EXTENSION_PACKAGE_ID}.{VERSION}.nupkg"
+                rewrite_candidate(missing_extension, extra_entry=(PACKAGED_MODULE_MANIFEST, dirty))
+                with self.assertRaisesRegex(ValueError, f"Cannot read Projects module manifest at source commit {missing}"):
+                    validate_packages(missing_output, VERSION, missing)
+
+                for expected, source, committed in ((explicit, explicit, original), (None, head, newer)):
+                    with self.subTest(expected_source=expected):
+                        output = fixture / source
+                        output.mkdir()
+                        write_candidates(output, source_sha=source)
+                        extension = output / f"{EXTENSION_PACKAGE_ID}.{VERSION}.nupkg"
+                        rewrite_candidate(extension, extra_entry=(PACKAGED_MODULE_MANIFEST, committed))
+                        _, _, actual_source = validate_packages(output, VERSION, expected)
+                        self.assertEqual(source, actual_source)
+
+                        rewrite_candidate(extension, extra_entry=(PACKAGED_MODULE_MANIFEST, dirty))
+                        with self.assertRaisesRegex(ValueError, "must contain the exact Projects module manifest"):
+                            validate_packages(output, VERSION, expected)
 
 
 class PlatformMtlsInputTests(unittest.TestCase):

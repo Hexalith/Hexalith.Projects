@@ -517,12 +517,12 @@ def expected_dependencies(package: ManifestPackage, version: str) -> dict[str, s
 
 
 def read_committed_module_manifest(source_sha: str) -> bytes:
-    """Read the declaration blob from the exact release commit."""
+    """Read the declaration blob from the exact package source commit."""
     if not SOURCE_SHA_PATTERN.fullmatch(source_sha):
         raise ValueError(f"Expected source SHA is invalid: {source_sha!r}")
     git_path = MODULE_MANIFEST.relative_to(ROOT).as_posix()
     result = subprocess.run(
-        ["git", "-C", str(ROOT), "cat-file", "blob", f"{source_sha}^{{commit}}:{git_path}"],
+        ["git", "--no-replace-objects", "-C", str(ROOT), "cat-file", "blob", f"{source_sha}^{{commit}}:{git_path}"],
         capture_output=True, check=False,
     )
     if result.returncode != 0 or not result.stdout:
@@ -557,7 +557,7 @@ def validate_packages(
         raise ValueError(f"Expected source SHA is invalid: {source_sha!r}")
 
     if module_manifest is None:
-        module_manifest = MODULE_MANIFEST.read_bytes()
+        module_manifest = read_committed_module_manifest(source_sha)
     by_manifest_id = {package.package_id: package for package in manifest.packages}
     actual: dict[str, PackageMetadata] = {}
     versions: set[str] = set()

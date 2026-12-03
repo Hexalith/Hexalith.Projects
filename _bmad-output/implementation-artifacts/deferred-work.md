@@ -1978,6 +1978,8 @@ post-review verification: The final two-phase run exited 0 and binds the reviewe
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Use the same committed declaration for source-pinned candidate and published package validation.
   evidence: validate_packages reads the working tree when no module_manifest is supplied. Publication passes the manifest from the exact Git commit, so a dirty candidate can produce mismatched decisions. P2-BH10.
+  status: done 2026-12-03
+  resolution: Candidate validation now reads the declaration from its explicit source SHA or resolved HEAD, using the same immutable Git object lookup as publication. Tests cover dirty declarations, replaced objects, and missing committed declarations. See [P2-BH10](spec-p2-bh10-validate-committed-package-declaration.md).
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Exercise the refused ordinary startup with partially surviving owned resources.
