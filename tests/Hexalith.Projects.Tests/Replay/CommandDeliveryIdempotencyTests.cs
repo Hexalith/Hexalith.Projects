@@ -86,35 +86,31 @@ public sealed class CommandDeliveryIdempotencyTests
         result.Events.ShouldBeEmpty();
     }
 
-    [Fact]
-    public void EquivalenceIsFieldScoped_DescriptionNotInEquivalenceSet_StillReplays()
+    /// <summary>Optional create metadata does not change retained v1 replay equivalence or saved state.</summary>
+    /// <param name="descriptionChanged">Whether only the existing description, or both fields, changes.</param>
+    /// <param name="setupMetadataChanged">Whether only the existing setup metadata, or both fields, changes.</param>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void RetainedV1CreateReplayPreservesOriginalOptionalMetadata(bool descriptionChanged, bool setupMetadataChanged)
     {
-        ProjectState created = ApplyCreated(Command());
+        CreateProject original = Command() with { SetupMetadata = "safe-reference-001" };
+        ProjectState created = ApplyCreated(original);
+        CreateProject retry = original with
+        {
+            Description = descriptionChanged ? "A completely different but still safe description" : original.Description,
+            SetupMetadata = setupMetadataChanged ? "safe-reference-002" : original.SetupMetadata,
+        };
 
-        // Description is NOT in the spine equivalence set (project_metadata.display_name,
-        // request_schema_version), so the canonical fingerprint is unchanged -> this is a replay, not a
-        // conflict. This proves equivalence is field-scoped via the fingerprint, not raw object equality.
-        ProjectResult result = ProjectAggregate.Handle(
-            created,
-            Command() with { Description = "A completely different but still safe description" });
+        ProjectResult replay = ProjectAggregate.Handle(created, retry);
 
-        result.Code.ShouldBe(ProjectResultCode.IdempotentReplay);
-        result.IsIdempotentReplay.ShouldBeTrue();
-        result.Events.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public void EquivalenceIsFieldScoped_SetupMetadataNotInEquivalenceSet_StillReplays()
-    {
-        ProjectState created = ApplyCreated(Command());
-
-        // SetupMetadata is also out of the equivalence set -> fingerprint unchanged -> replay.
-        ProjectResult result = ProjectAggregate.Handle(
-            created,
-            Command() with { SetupMetadata = "safe-reference-002" });
-
-        result.Code.ShouldBe(ProjectResultCode.IdempotentReplay);
-        result.Events.ShouldBeEmpty();
+        replay.Code.ShouldBe(ProjectResultCode.IdempotentReplay);
+        replay.IsIdempotentReplay.ShouldBeTrue();
+        replay.Events.ShouldBeEmpty();
+        ProjectState afterRetry = created.Apply(replay.Events.Cast<IProjectEvent>(), new(original.TenantId, original.ProjectId));
+        afterRetry.Description.ShouldBe(original.Description);
+        afterRetry.SetupMetadata.ShouldBe(original.SetupMetadata);
     }
 
     [Fact]

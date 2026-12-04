@@ -808,7 +808,8 @@ location: src/Hexalith.Projects/Aggregates/Project/ProjectCommandValidator.cs (c
 source_spec: _bmad-output/implementation-artifacts/spec-7-1-p1-qualify-projects-creation-contracts.md
 reason: All ten accepted 7.1-P1 fixture cases share IdempotencyFingerprint sha256:7d9b6ec5…, including legacy-full with description and setupMetadata. Reusing an Idempotency-Key with a different description or setupMetadata is treated as a replay rather than a 409 conflict, and the new values are dropped. Present at the 6.7 baseline. ProjectCommandValidator.cs is a 7.1-P1 fingerprinted file, so a change moves that fingerprint. Owner: Projects maintainer with the Projects Owner.
 removal_condition: A create replay with a different description or setupMetadata returns 409, or the replay rule is accepted and documented in the create contract.
-status: open
+status: done 2026-12-04
+resolution: The [retained v1 create contract](../../README.md#retained-v1-create-retries) documents the existing OpenAPI equivalence rule. Valid changes to description or setupMetadata on the same Tenant, Project and key replay without changing the saved values. A changed display name still produces a processor conflict. All three Release package-mode builds passed, and 13 targeted HTTP adapter, aggregate and OpenAPI tests passed with no failures or skips. See [DW-90 verification](spec-dw-90-retained-create-replay-equivalence.md#verification).
 
 ### DW-91: Compose the ordinary local route catalog in package mode.
 

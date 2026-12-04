@@ -542,14 +542,16 @@ public sealed partial class CreateProjectEndpointTests
         }
     }
 
-    private sealed class CapturingEventStoreGatewayClient : IEventStoreGatewayClient
+    private sealed class CapturingEventStoreGatewayClient(
+        Func<SubmitCommandRequest, Task<SubmitCommandResponse>>? process = null) : IEventStoreGatewayClient
     {
         public List<SubmitCommandRequest> Requests { get; } = [];
 
         public Task<SubmitCommandResponse> SubmitCommandAsync(SubmitCommandRequest request, CancellationToken cancellationToken = default)
         {
             Requests.Add(request);
-            return Task.FromResult(new SubmitCommandResponse(request.CorrelationId ?? request.MessageId));
+            return process?.Invoke(request)
+                ?? Task.FromResult(new SubmitCommandResponse(request.CorrelationId ?? request.MessageId));
         }
 
         public Task<EventStoreQueryResult> SubmitQueryAsync(SubmitQueryRequest request, string? ifNoneMatch = null, CancellationToken cancellationToken = default)

@@ -2884,7 +2884,7 @@ public sealed partial class CreateProjectEndpointTests
     }
 
     private static async Task<WebApplication> StartAppAsync(
-        FakeProjectCommandSubmitter submitter,
+        IProjectCommandSubmitter submitter,
         string? tenantId,
         string? principalId,
         bool seedTenantAccess = true,
