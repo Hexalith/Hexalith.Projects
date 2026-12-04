@@ -1892,7 +1892,8 @@ archived: 2026-12-03
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Define retained versus supported advisory equivalence above the supported 200-Project discovery limit.
   evidence: R2-B5; Both limits predate Story 6.7. The fixed 77-cell source matrix does not execute a 201-Project population; retain actual incomplete/retained outcomes and obtain any additional normalization decision rather than inventing an error-to-empty pair.
-  status: open
+  status: done 2026-12-04
+  resolution: The existing closed D2 normalization does not give parity credit for exhausted discovery. Actual 201-row cases record a retained Conversation 503 and a retained Attachments candidate versus supported 200 with incomplete, null result and no candidates. The 200-row controls retain the same authorized candidate. Release package build passed with no warnings or errors, and all 130 relevant tests passed with no skips. See [R2-B5 verification](spec-r2-b5-advisory-discovery-limit-comparison.md).
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Remove the pre-existing dependency-audit suppression from the release-packaging helper.

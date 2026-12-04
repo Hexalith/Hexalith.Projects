@@ -622,6 +622,47 @@ public sealed class ResolveProjectFromAttachmentsTests
         body.RootElement.TryGetProperty("result", out _).ShouldBeFalse();
     }
 
+    /// <summary>Retained reference-index coverage is not equivalent to a truncated Tenant scan.</summary>
+    /// <param name="population">The number of otherwise eligible Projects found in the Tenant.</param>
+    [Theory]
+    [InlineData(200)]
+    [InlineData(201)]
+    public async Task DiscoveryLimitDoesNotNormalizeAttachmentResponsesAsync(int population)
+    {
+        string matchingId = AdvisoryDiscoveryLimitComparison.ProjectId(population - 1);
+        string matchingFolder = "folder-" + matchingId;
+        // The reference-index fixture has the entire population. It returns only the row
+        // matching the requested Folder, independently of the supported Tenant prefix.
+        ProjectReferenceIndexCandidateRow[] rows = Enumerable.Range(0, population)
+            .Select(AdvisoryDiscoveryLimitComparison.ProjectId)
+            .Select(id => Row(id, Reference(AttachmentKind.Folder, "folder-" + id, projectId: id)))
+            .ToArray();
+        EndpointResponse retained = await SendAsync(
+            url: "/api/v1/projects/resolution/from-attachments?folderId=" + matchingFolder,
+            rows: rows,
+            principalId: AdvisoryDiscoveryLimitComparison.Actor,
+            projectedFolderId: static id => "folder-" + id).ConfigureAwait(true);
+        var supported = await AdvisoryDiscoveryLimitComparison.ObserveSupportedAsync(population).ConfigureAwait(true);
+        retained.StatusCode.ShouldBe(HttpStatusCode.OK);
+        supported.Status.ShouldBe(HttpStatusCode.OK);
+        using JsonDocument body = JsonDocument.Parse(retained.Body);
+
+        if (population == 200)
+        {
+            AdvisoryDiscoveryLimitComparison.AssertCompleteSameCandidate(body.RootElement, supported.Body, matchingId);
+            AdvisoryDiscoveryLimitComparison.CompareCanonicalOutcomes(body.RootElement, supported.Body).ShouldBeEmpty();
+            return;
+        }
+
+        body.RootElement.GetProperty("result").GetString().ShouldBe("SingleCandidate");
+        body.RootElement.GetProperty("candidates").EnumerateArray().ShouldHaveSingleItem()
+            .GetProperty("projectId").GetString().ShouldBe(matchingId);
+        AdvisoryDiscoveryLimitComparison.CompareCanonicalOutcomes(body.RootElement, supported.Body)
+            .ShouldBe(new[] { "canonical-output" });
+        AdvisoryDiscoveryLimitComparison.AssertNoParityCredit("resolve-attachments", retained.StatusCode,
+            body.RootElement, supported.Status, supported.Body);
+    }
+
     private static async Task<EndpointResponse> SendAsync(
         string? url = null,
         IReadOnlyList<ProjectReferenceIndexCandidateRow>? rows = null,
@@ -632,7 +673,7 @@ public sealed class ResolveProjectFromAttachmentsTests
         IReadOnlyDictionary<string, string>? headers = null,
         ProjectReadTestAuthorization? projectAuthorization = null, ProjectReadTestFolders? folderDirectory = null,
         bool correlationHeader = true, InMemoryProjectDetailReadModel? projectDetails = null,
-        IProjectDetailReadModel? detailOverride = null)
+        IProjectDetailReadModel? detailOverride = null, Func<string, string>? projectedFolderId = null)
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         FixedProjectTenantContext tenantContext = new(tenantId, principalId);
@@ -657,7 +698,7 @@ public sealed class ResolveProjectFromAttachmentsTests
         {
             details.Project(row.TenantId, new ProjectCreated(row.TenantId, row.ProjectId,
                 "Project", null, null, row.Lifecycle, PrincipalA, "create", "task", "create", "create", DateTimeOffset.UtcNow));
-            SetFolder(details, row.TenantId, row.ProjectId, FolderId);
+            SetFolder(details, row.TenantId, row.ProjectId, projectedFolderId?.Invoke(row.ProjectId) ?? FolderId);
         }
 
         services.RemoveAll<IProjectDetailReadModel>();

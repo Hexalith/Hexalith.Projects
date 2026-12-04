@@ -709,6 +709,57 @@ public sealed class ResolveProjectFromConversationTests
         finally { await StopAsync(app); }
     }
 
+    /// <summary>Distinguishes retained cap refusal from supported incomplete coverage.</summary>
+    /// <param name="population">The number of otherwise eligible Projects found in the Tenant.</param>
+    [Theory]
+    [InlineData(200)]
+    [InlineData(201)]
+    public async Task DiscoveryLimitDoesNotNormalizeConversationResponsesAsync(int population)
+    {
+        string matchingId = AdvisoryDiscoveryLimitComparison.ProjectId(population - 1);
+        ProjectListItem[] rows = Enumerable.Range(0, population)
+            .Select(AdvisoryDiscoveryLimitComparison.ProjectId).Select(id => Row(id, "Project " + id)).ToArray();
+        WebApplication app = await StartAppAsync(
+            new(ConversationIdValue, null, "Project " + matchingId, ReferenceState.Included),
+            rows, principalId: AdvisoryDiscoveryLimitComparison.Actor).ConfigureAwait(true);
+        try
+        {
+            using HttpClient client = new() { BaseAddress = new Uri(app.Urls.Single()) };
+            using var request = Request();
+            using var response = await client.SendAsync(request, TestContext.Current.CancellationToken).ConfigureAwait(true);
+            using JsonDocument retained = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true));
+            var supported = await AdvisoryDiscoveryLimitComparison.ObserveSupportedAsync(population, ConversationIdValue)
+                .ConfigureAwait(true);
+            supported.Status.ShouldBe(HttpStatusCode.OK);
+            if (population == 200)
+            {
+                response.StatusCode.ShouldBe(HttpStatusCode.OK);
+                AdvisoryDiscoveryLimitComparison.AssertCompleteSameCandidate(retained.RootElement, supported.Body, matchingId);
+                return;
+            }
+
+            response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+            JsonElement safeProblem = JsonSerializer.SerializeToElement(new
+            {
+                type = "https://hexalith.dev/errors/projects/read_model_unavailable",
+                title = "Read model unavailable",
+                status = 503,
+                category = "read_model_unavailable",
+                code = "read_model_unavailable",
+                message = "The read model is temporarily unavailable.",
+                correlationId = CorrelationIdValue,
+                retryable = true,
+                clientAction = "retry",
+                details = new { visibility = "metadata_only" },
+            });
+            JsonElement.DeepEquals(retained.RootElement, safeProblem).ShouldBeTrue();
+            AdvisoryDiscoveryLimitComparison.AssertNoParityCredit("resolve-conversation", response.StatusCode,
+                retained.RootElement, supported.Status, supported.Body);
+        }
+        finally { await StopAsync(app).ConfigureAwait(true); }
+    }
+
     [Fact]
     public async Task OnlySignaledLegacyProjectsSpendTheFourWorkerOwnerBudget()
     {

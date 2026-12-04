@@ -91,6 +91,23 @@ unscoped continuation. Legacy list does not provide the same supported cursor;
 legacy Conversation paging is a distinct legacy-only contract. Byte equality of
 opaque tokens is never used as cursor equivalence.
 
+### Advisory discovery above the supported budget
+
+The supported advisory reads select at most 200 distinct Project IDs in ordinal
+order, then read the selected details in parallel. Only a valid Project hint
+from the Conversation owner reserves one slot. When discovery exceeds that
+budget, the supported response reports
+incomplete coverage. An empty result at that boundary is not a complete
+`NoMatch` and cannot prove that a later Project would not qualify.
+
+The retained Conversation route refuses discovery above its own 200-Project cap
+with a metadata-only `503`. The retained Attachments route queries a reference
+index and can still return a candidate beyond the supported Tenant-wide prefix.
+Keep the actual outcomes from each route. Discovery truncation is neither an
+owner dependency failure nor another closed D2 cause. Do not normalize these
+outcomes into equivalence or count them toward cutover parity. This boundary
+check does not add a D2 mapping or change the accepted 77-cell test matrix.
+
 ### Consumers
 
 | Consumer | Migration state |
