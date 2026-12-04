@@ -959,9 +959,9 @@ else {
     $e2eJobText = $e2eJobs[0].Text
     $e2eSteps = @(Get-NamedStepBlocks -JobText $e2eJobText)
     $e2eAspireStep = Get-RequiredNamedStep -Steps $e2eSteps -Name 'Install Aspire CLI' -Owner 'Scheduled E2E'
-    $expectedAspireInstall = "      - name: Install Aspire CLI`n        run: dotnet tool install --global Aspire.Cli --version 17.0.0"
+    $expectedAspireInstall = "      - name: Install Aspire CLI`n        run: dotnet tool install --global Aspire.Cli --version 17.0.1"
     if ($null -ne $e2eAspireStep -and (Get-TrimmedBlockText -Text $e2eAspireStep.Text) -cne $expectedAspireInstall) {
-        $failures.Add('Scheduled E2E must install the exact supported Aspire CLI 17.0.0.')
+        $failures.Add('Scheduled E2E must install the exact supported Aspire CLI 17.0.1.')
     }
     $e2eDaprStep = Get-RequiredNamedStep -Steps $e2eSteps -Name 'Initialize Dapr' -Owner 'Scheduled E2E'
     if ($null -ne $e2eDaprStep) {
