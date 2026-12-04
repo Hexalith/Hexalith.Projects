@@ -1987,7 +1987,8 @@ archived: 2026-12-03
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md`
   summary: Retire the Folders host's `FoldersDomainServiceSafeDenialExceptionHandler` once Folders consumes an EventStore release with the shared handler.
   evidence: Review finding BHC-9 (medium). `references/Hexalith.Folders/src/Hexalith.Folders.EventStore/Program.cs:22` registers the Folders copy before `AddEventStore()`, so it handles denials in that host. The two copies already differ in their aborted-response guard and serializer path. Folders builds against released EventStore 5.6.0, which lacks the shared handler.
-  status: open
+  status: done 2026-12-04
+  resolution: Folders a4d569e8f68b98f53a97b587f5c103debfcfe84e delegates writable command denials to the shared handler from released EventStore 5.8.0. The separate Folders projection-query 503 and no-write behavior for aborted or started responses are unchanged. The reviewed Release package build passed with zero warnings and errors, and all 232 gateway tests passed without skips. The native XML SHA-256 is cf98cc439011a585ebe9655a61347c7accd4c91e8ce50e95ffcece6cd83c22ff. The Projects gitlink remains unchanged.
 
 ## Deferred from: 7.1-P2 package acceptance review (2026-11-26)
 
