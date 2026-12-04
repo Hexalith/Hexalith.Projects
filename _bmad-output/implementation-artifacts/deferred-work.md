@@ -1937,7 +1937,8 @@ archived: 2026-12-03
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Diagnose intermittent Folder owner unavailability during fresh paging after full Project replay.
   evidence: The prior full-replay lane rebuilt all four Projects and rejected the stale cursor, then received FolderUnavailable on a fresh second page. The isolated rerun at 5025fde60965b77b4e7a5662b26ce31867a8b4c3 passed fresh paging and the remaining replay assertions. Retain the owner operation deadlines and distinguish a Folder dependency failure from a paging gap in the diagnostics.
-  status: open
+  status: done 2026-12-04
+  resolution: The retained native failure receipt (`38f8cf9db253771c469542713ade91b588b271ca7a0696926b940b806a871bac`) and sanitized page observations show Folder visibility unavailable before cursor decode, not lost Project rows. The shared source and package two-Tenant paging oracle now reports admission separately from a gap or duplicate on a Complete page. No retry, deadline or acceptance change. The lower-level owner failure is unknown. See [fresh replay paging diagnosis](spec-dw-63-diagnose-fresh-replay-paging.md).
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host.md`
   summary: Declare the projects-conversation-start-setup state component for the published Projects composition.

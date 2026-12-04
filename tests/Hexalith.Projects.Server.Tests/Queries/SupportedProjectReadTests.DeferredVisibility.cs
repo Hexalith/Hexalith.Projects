@@ -96,8 +96,16 @@ public sealed partial class SupportedProjectReadTests
         page.Items.ShouldBeEmpty();
         page.Cursor.ShouldBeNull();
         page.HasMore.ShouldBeFalse();
-        page.Snapshot.ResponseState.ShouldBe(outcome is ProjectFolderValidationOutcome.Stale or ProjectFolderValidationOutcome.Unavailable
-            ? AdmissionResponseState.Unavailable : AdmissionResponseState.Complete);
+        bool folderVisibilityFailure = outcome is ProjectFolderValidationOutcome.Stale or ProjectFolderValidationOutcome.Unavailable;
+        page.Snapshot.ResponseState.ShouldBe(folderVisibilityFailure ? AdmissionResponseState.Unavailable : AdmissionResponseState.Complete);
+        if (folderVisibilityFailure)
+        {
+            AdmissionComponent folder = page.Snapshot.Components.ShouldHaveSingleItem();
+            folder.Name.ShouldBe("FolderVisibility");
+            folder.Reason.ShouldBe("FolderUnavailable");
+            folder.Included.ShouldBeFalse();
+            folder.Freshness.ShouldBe(outcome == ProjectFolderValidationOutcome.Stale ? EvidenceFreshnessState.Stale : EvidenceFreshnessState.Unavailable);
+        }
 
         QueryResult denied = await fixture.Executor.GetAsync(fixture.Query(new GetProjectQuery(), "protected-project"), TestContext.Current.CancellationToken);
         denied.Success.ShouldBeFalse();

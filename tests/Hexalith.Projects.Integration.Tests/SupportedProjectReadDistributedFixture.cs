@@ -1389,43 +1389,9 @@ internal sealed partial class SupportedProjectReadDistributedFixture : IDisposab
     }
 
     private Task<Dictionary<string, object>> ReadBothTenantTruthAsync()
-        => ObserveBothTenantTruthAsync([ForeignTenant, Tenant],
+        => SupportedProjectReplayReadTruth.ObserveBothTenantTruthAsync([ForeignTenant, Tenant],
             (tenant, input) => ReadAsync<ProjectListPage>(tenant: tenant, tenantActor: true, list: input),
             (tenant, project) => ReadAsync<GetProjectResponse>(tenant: tenant, tenantActor: true, project: project, open: true));
-
-    /// <summary>Serializes all eight Tenant observations while preserving each paging and open dependency.</summary>
-    internal static async Task<Dictionary<string, object>> ObserveBothTenantTruthAsync(IReadOnlyList<string> tenants,
-        Func<string, ListProjectsQuery, Task<ProjectListPage>> list, Func<string, string, Task<GetProjectResponse>> open)
-    {
-        Require(tenants.Count == 2 && tenants.All(tenant => !string.IsNullOrWhiteSpace(tenant))
-            && tenants.Distinct(StringComparer.Ordinal).Count() == 2, "Replay truth requires exactly two distinct Tenant scopes.");
-        async Task<Dictionary<string, object>> ObserveTenantAsync(string tenant)
-        {
-            Dictionary<string, object> observations = [];
-            ProjectListPage first = await list(tenant, new(PageSize: 1)).ConfigureAwait(false);
-            Require(first.Snapshot.ResponseState == AdmissionResponseState.Complete && !string.IsNullOrWhiteSpace(first.Cursor) && first.HasMore && first.Items.Select(item => item.ProjectId).SequenceEqual(["project-a"]),
-                "Replay first-page ordering or continuation is incomplete.");
-            ProjectListPage next = await list(tenant, new(Cursor: first.Cursor, PageSize: 1)).ConfigureAwait(false);
-            Require(next.Snapshot.ResponseState == AdmissionResponseState.Complete && !next.HasMore && next.Cursor is null && first.Items.Concat(next.Items).Select(item => item.ProjectId).SequenceEqual(["project-a", "project-b"]),
-                "Fresh replay paging duplicated or omitted a Project.");
-            observations.Add(tenant + ":first", first);
-            observations.Add(tenant + ":next", next);
-            foreach (ProjectListRow row in first.Items.Concat(next.Items))
-            {
-                GetProjectResponse opened = await open(tenant, row.ProjectId).ConfigureAwait(false);
-                Require(opened.ProjectId == row.ProjectId && opened.Name is not null && opened.Name == row.Name
-                    && opened.Snapshot.ProjectVersion == row.Snapshot.ProjectVersion && opened.LifecycleState == row.LifecycleState
-                    && opened.Snapshot.ResponseState == AdmissionResponseState.Complete && row.Snapshot.ResponseState == AdmissionResponseState.Complete,
-                    "List and open replay metadata or versions disagree.");
-                observations.Add(tenant + ":" + row.ProjectId, opened);
-            }
-            return observations;
-        }
-        List<Dictionary<string, object>> observed = [];
-        foreach (string tenant in tenants)
-            observed.Add(await ObserveTenantAsync(tenant).ConfigureAwait(false));
-        return observed.SelectMany(tenant => tenant).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-    }
 
     /// <summary>Serializes complete diagnostic records from the two independent read pipelines.</summary>
     internal static async Task AppendReadEvidenceAsync(SemaphoreSlim gate, string path, string record, CancellationToken cancellation)

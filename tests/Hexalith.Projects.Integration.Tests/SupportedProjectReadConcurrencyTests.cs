@@ -42,7 +42,7 @@ public sealed class SupportedProjectReadConcurrencyTests
                 Interlocked.Increment(ref completed);
             }
         }
-        var observed = await SupportedProjectReadDistributedFixture.ObserveBothTenantTruthAsync(tenants,
+        var observed = await SupportedProjectReplayReadTruth.ObserveBothTenantTruthAsync(tenants,
             async (tenant, input) =>
             {
                 bool next = input.Cursor is not null;
@@ -83,7 +83,7 @@ public sealed class SupportedProjectReadConcurrencyTests
     [InlineData("open-unavailable")]
     public async Task MalformedReadCannotQualifyAcrossTenantScopes(string changed)
     {
-        await Assert.ThrowsAnyAsync<Exception>(() => SupportedProjectReadDistributedFixture.ObserveBothTenantTruthAsync(["primary", "foreign"],
+        await Assert.ThrowsAnyAsync<Exception>(() => SupportedProjectReplayReadTruth.ObserveBothTenantTruthAsync(["primary", "foreign"],
             (tenant, input) =>
             {
                 bool next = input.Cursor is not null;
@@ -123,7 +123,7 @@ public sealed class SupportedProjectReadConcurrencyTests
     {
         string[] scopes = mode switch { "duplicate" => ["primary", "primary"], "empty" => ["primary", ""], _ => ["primary", "foreign", "extra"] };
         int calls = 0;
-        await Assert.ThrowsAnyAsync<Exception>(() => SupportedProjectReadDistributedFixture.ObserveBothTenantTruthAsync(scopes,
+        await Assert.ThrowsAnyAsync<Exception>(() => SupportedProjectReplayReadTruth.ObserveBothTenantTruthAsync(scopes,
             (tenant, input) => { calls++; return Task.FromResult(Page(tenant, false)); },
             (tenant, project) => { calls++; return Task.FromResult(Open(tenant, project)); }));
         Assert.Equal(0, calls);
