@@ -1654,7 +1654,8 @@ archived: 2026-12-03
 - source_spec: `_bmad-output/implementation-artifacts/spec-release-maintenance-2026-11-01.md`
   summary: Verify the updated axe and Playwright dependencies against the real managed Projects AppHost accessibility and application lanes.
   evidence: No regression was demonstrated; 24 harness tests and typecheck pass, but three existing live lifecycle cases were skipped and the accessibility suite was not run. A successful actual managed AppHost/application/accessibility run settles this medium unverified compatibility concern; retain normal automated release qualification independently.
-  status: open
+  status: done 2026-12-04
+  resolution: The managed supported browser case passed against the current locked Playwright 1.65.1 and axe 4.14.0 on the real authenticated Projects AppHost. Native seed and browser each passed 1/1 with no skips. Eleven real UI scans recorded zero violations and three indeterminate color-contrast observations. This does not qualify the legacy inspector or other browser lanes. See [managed browser tooling verification](spec-verify-managed-browser-accessibility-tooling.md).
 
 - source_spec: `spec-release-maintenance-2026-11-01.md`
   summary: Verify build/runtime project selection for a deliberately partial direct dependency checkout (unverified medium).
