@@ -1602,8 +1602,8 @@ archived: 2026-12-03
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-4-resolve-projects-with-transient-current-explanations.md`
   summary: Decide whether local `DelegatedOwnerQueryClient` precondition failures may surface as a Conversation 404 in the advisory query.
   evidence: Fourth-pass chunk-1 BH11, maybe-false (medium if true). `ProjectQueryEnvelopePrincipalBinding.TryBind` admits a JWT principal without a `VerifiedQueryCaller`. `DelegatedOwnerQueryClient.InvokeAsync` then returns the same `safe-denial` string it uses for an owner 404, and `ProjectAdvisoryQueryExecutor.ConversationAsync` maps that to Denied, so every Conversation query would look missing. To settle it, confirm whether a direct, non-gateway `/query` composition is a supported deployment; if it is, check `VerifiedQueryCaller` before the owner hop and report Incomplete.
-  status: open
-  triage: No new transport mapping or production direct-query policy is inferred from the local fixture.
+  status: done 2026-12-04
+  resolution: The shipped Projects SDK receiver is EventStore-only. Even with the shared JWT validation-contract fallback, a human bearer receives 401 before advisory dispatch. A valid EventStore workload without verified originating authority receives the established safe 404, with zero discovery or owner reads. Public and retained mappings are unchanged. Five package-mode controls passed. See [BH11 deployment boundary](spec-bh11-advisory-query-gateway-boundary.md).
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-4-resolve-projects-with-transient-current-explanations.md`
   summary: Report Conversation-owner unavailability on the retained `GET /api/v1/projects/resolution/from-conversation` route instead of NoMatch.
   evidence: Fourth-pass chunk-1 AA4b. This is pre-existing, documented fail-closed behavior: the legacy `IProjectConversationResolutionDirectory` returns degraded metadata, and the endpoint maps it to NoMatch (200). The legacy `ProjectResolution` response has no coverage field. Address it when the CLI and UI move to `/query` and the legacy routes are retired.

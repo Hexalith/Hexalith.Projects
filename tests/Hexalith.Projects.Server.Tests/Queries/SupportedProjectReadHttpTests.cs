@@ -414,7 +414,7 @@ public sealed partial class SupportedProjectReadHttpTests
     }
 
     /// <summary>Starts a Projects receiver; <paramref name="workload"/> selects the SDK host with a committed fixture catalog.</summary>
-    internal static async Task<WebApplication> StartAsync(string? httpEndpoint, string? grpcEndpoint, SecurityKey key, bool workload = false, IProjectAdvisoryConversationDirectory? conversations = null, Action<IServiceCollection>? configure = null)
+    internal static async Task<WebApplication> StartAsync(string? httpEndpoint, string? grpcEndpoint, SecurityKey key, bool workload = false, IProjectAdvisoryConversationDirectory? conversations = null, Action<IServiceCollection>? configure = null, bool includeAdvisoryQueries = false)
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.Configuration["urls"] = "http://127.0.0.1:0";
@@ -428,7 +428,7 @@ public sealed partial class SupportedProjectReadHttpTests
         if (workload)
         {
             builder.AddProjectsDomainService();
-            GatewayFixtureCatalogComposition.AddProjectsReceiver(builder, "tenant-a");
+            GatewayFixtureCatalogComposition.AddProjectsReceiver(builder, "tenant-a", includeAdvisoryQueries);
         }
         else
         {
