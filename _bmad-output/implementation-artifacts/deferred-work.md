@@ -275,7 +275,8 @@ origin: migrated from legacy ledger ("flat append from spec-6-1-p1r-revalidate-p
 location: Projects sprint ledger, Epic 6 context, epics, and readiness matrix views
 source_spec: /home/administrator/projects/hexalith/projects/_bmad-output/implementation-artifacts/spec-6-1-p1r-revalidate-platform-baseline-2.md
 reason: These root planning edits form a separately reviewable repository change and depend on the exact qualifying Builds revision produced by the narrowed Builds alignment task.
-status: open
+status: done 2026-12-04
+resolution: Superseded. The source spec retired the EventStore 3.90.0 candidate. The fixed 6-1-p1r-acceptance.json selects EventStore 5.8.0 and Builds 6.12.1. Historical qualification records do not change.
 
 ### DW-35: Accept the selected P1R baseline through the minimal gate.
 
@@ -300,7 +301,8 @@ location: .agents/skills/bmad-bmb-setup/scripts/cleanup-legacy.py:cleanup_direct
 source_spec: `spec-legacy-cleanup-path-safety.md`
 severity: medium
 reason: cleanup_directories() in all six cleanup-legacy.py copies loops over validated targets and calls shutil.rmtree per target inside its own try/except; if an OSError/RuntimeError is raised on target N after targets 1..N-1 already succeeded, main() exits via runtime_error (exit 2) but the already-removed directories are not restored. This sequential, non-atomic deletion behavior is unchanged from the pre-diff implementation -- the diff only changed which exception types are caught and how the failure is reported.
-status: open
+status: done 2026-12-04
+resolution: Projects abcc588db40e9618ed7f8dd09c385cbca30896d6 replaced sequential live-target deletion with batch staging and reverse rollback on later staging failure. All 23 cleanup tests passed, including byte-exact rollback and partial final-delete reporting. Crash durability and restoring bytes removed during final purge remain open in the separate legacy cleanup recovery entry.
 
 ### DW-37: A symlink cycle nested inside an already-validated cleanup target can make find_skill_dirs and count_files raise an unhandled RecursionError instead of the documented JSON exit-2 contract.
 
@@ -547,7 +549,8 @@ location: Repository change set after baseline 2e096e4cb13fc121c6fb03a4b2e896027
 source_spec: `spec-warning-scan-consistency-2.md`
 severity: medium
 reason: The warning-scan run began from clean baseline 2e096e4cb13fc121c6fb03a4b2e8960270bdc9b2. Commits f4509ef1d0bfe045b0733d8ef2906d3e32eb44eb and 152ca393bb7128d0ff1e5fe54531624af8534506 appeared on main and origin/main during implementation and review; they contain the unrelated Story 6.2 artifact, deferred-work ledger entry, and EventStore/Folders/Parties submodule pointer updates. The warning-scan implementation session did not author those edits, and separating already-published concurrent work requires its owner or orchestrator.
-status: open
+status: done 2026-12-04
+resolution: Obsolete as an implementation item. The warning-scan spec is done and both concurrent changes are attributable in published history at f4509ef1d0bfe045b0733d8ef2906d3e32eb44eb and 152ca393bb7128d0ff1e5fe54531624af8534506. No history or gitlinks were changed to close this entry.
 
 ### DW-65: Define the accepted serialization grammar for readiness verification commands before broadening identity binding beyond the current canonical token form.
 
@@ -657,7 +660,8 @@ origin: moved out of Story 6.4 by sprint-change-proposal-2026-11-01-close-story-
 location: references/Hexalith.Builds release tooling npm dependency graph
 source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-01-close-story-6-4.md
 reason: The refreshed audit exits 1 with 37 moderate and one high entry across eight unique advisories in bundled npm leaves; glob/minimatch reachability is unresolved. A fail-closed vulnerability-audit patch and its controls are prepared under _bmad-output/implementation-artifacts/evidence/6-4-advisory-resolution-20261021/producer-publication-verification-20261031/. Owner: Hexalith.Builds. Gates Builds release security only, never a Projects story.
-status: open
+status: done 2026-12-04
+resolution: Builds f3523b9242c3abafed325c26e28a4a7e1923688c removed the original bundled npm publisher chain. A fresh audit of the pinned lock no longer reports the original advisories on that chain, but reports separate cross-spawn findings (GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh). This closes the original findings only and is not a clean-audit claim.
 
 ### DW-75: Stabilize Builds Module CLI local full qualification.
 
@@ -707,7 +711,8 @@ location: root package-lock.json release-tooling dependency graph
 source_spec: _bmad-output/implementation-artifacts/spec-release-maintenance-2026-11-01.md
 reason: Projects' locked semantic-release 25.0.9 -> @semantic-release/npm 13.2.0 -> npm 11.21.1 -> node-gyp 12.4.0 -> bundled undici 6.29.0 retains high advisories GHSA-xjj6-f33q-929c, GHSA-2m5v-pch6-74hx and GHSA-qrxm-fqhp-jwvm. Owner: Hexalith.Projects release-tooling maintainer; consume a compatible upstream fix without forced dependency overrides. This follows the Projects root graph only; Builds DW-74 retains its own scope.
 removal_condition: A supported upstream refresh removes the affected bundled version (all three high advisories are fixed at undici 6.29.1 or later); a fresh root npm audit no longer reports these IDs on this chain, registry signatures verify, and the existing release-tooling checks pass. Record the verified lock version and audit result before closing.
-status: open
+status: done 2026-12-04
+resolution: The current lock resolves bundled undici 6.29.1 on the npm/node-gyp chain, and a fresh npm audit no longer reports the three tracked advisory IDs. Registry signature verification passed. Separate audit findings and a separate EventStore PackageMode gitlink assertion failure remain outside this closure.
 
 ### DW-80: Bring the live multiple-Folder advisory read inside the 2 s interactive timeout.
 
@@ -772,7 +777,8 @@ location: tests/Hexalith.Projects.Server.Tests (trait Package=7.1-P1, CreateProj
 source_spec: _bmad-output/implementation-artifacts/spec-7-1-p1-qualify-projects-creation-contracts.md
 reason: Server.Tests does not compile in CI=true package mode (CS0246, DW-63). The 77 Package=7.1-P1 tests and the flipped create tests therefore run only through the manual evidence/epic7/7.1-P1/run-qualification.sh (Debug source mode). A regression in duplicate, non-string or versioned-without-metadata create rejection could merge without a failing check. Owner: Projects build hygiene. Not a 7.1-P1 gate.
 removal_condition: Main CI builds Hexalith.Projects.Server.Tests in package mode, and its recorded results include the Package=7.1-P1 tests.
-status: open
+status: done 2026-12-04
+resolution: Package-mode CI includes the unfiltered Server.Tests project. Projects main CI run 47188475198 at 5a42aabc6b35186d180b66dd04e0ca26a3cf3f1d retains all 80 passing Package=7.1-P1 cases in artifact 15768642766 (SHA-256 73478ead6dc0991f582155f68482e3c97564a78bcd53a33c246bb47b35aa75b6). This does not claim that later main runs are green.
 
 ### DW-87: Reject duplicate and non-string classifications on proposal confirmation.
 
@@ -781,7 +787,8 @@ location: src/Hexalith.Projects.Server/Queries/ProposeNewProjectEndpoint.cs (~18
 source_spec: _bmad-output/implementation-artifacts/spec-7-1-p1-qualify-projects-creation-contracts.md
 reason: Confirm still parses with the shared RequestJsonOptions, which allow duplicate properties (last value wins) and report a non-string class as a generic parse failure. A body with "metadataClass":"unsupported_metadata","metadataClass":"tenant_sensitive" is now rejected by direct create but accepted by confirm. 7.1-P1 covered confirm for validator parity only (Q2=A). Route to Story 7.12 together with the confirm parse-before-authorize entry. Owner: Projects maintainer.
 removal_condition: Confirm returns 400 projectMetadata for duplicate and non-string classifications without submitting anything, pinned by tests.
-status: open
+status: done 2026-12-04
+resolution: Projects 975c735435f6100d6657ddc27a157e29f87f9308 applies strict classification parsing to proposal confirmation. The HTTP regression checks duplicate and non-string values return 400 projectMetadata before any submission or write.
 
 ### DW-88: Return 400 for a missing or non-JSON Content-Type on POST /api/v1/projects.
 
@@ -790,7 +797,8 @@ location: src/Hexalith.Projects.Server/ProjectsDomainServiceEndpoints.cs CreateP
 source_spec: _bmad-output/implementation-artifacts/spec-7-1-p1-qualify-projects-creation-contracts.md
 reason: ReadFromJsonAsync throws InvalidOperationException when the Content-Type is missing or not JSON, or the charset is unsupported. The handler catches only JsonException, so an authorized caller gets an unhandled 500 instead of 400 validation_error. Present at the 6.7 baseline; not yet reproduced by a test. Owner: Projects maintainer.
 removal_condition: Authorized create requests with a missing or non-JSON Content-Type return 400 validation_error with rejectedField body and no submission, pinned by tests.
-status: open
+status: done 2026-12-04
+resolution: Projects 82e0e3cfe33ff655335564239d81f41b2b473ad8 and 54b12f390c047d8271c017fee2ed6ae096d85801 return a body validation 400 for missing, non-JSON, or unsupported-charset create requests after authorization and before submission. The HTTP tests preserve valid JSON and authorization controls.
 
 ### DW-89: Decide and enforce the accepted shape of a create projectId string.
 
@@ -799,7 +807,8 @@ location: src/Hexalith.Projects.Server/ProjectsDomainServiceEndpoints.cs CreateP
 source_spec: _bmad-output/implementation-artifacts/spec-7-1-p1-qualify-projects-creation-contracts.md
 reason: A null, empty or whitespace projectId becomes a generated id, and ProjectId accepts any other non-whitespace string. The 400 projectId branch is therefore unreachable, and values with spaces, slashes or more than 128 characters reach the processor, while GET paths require CanonicalIdentifierRegex. Unverified: whether the EventStore gateway rejects such aggregate ids. Settle it by submitting one against a real gateway or by reading the AggregateIdentity rules. Medium if confirmed. Present at the 6.7 baseline. Owner: Projects maintainer.
 removal_condition: The create projectId rule is decided, and HTTP tests pin rejection of non-conforming ids.
-status: open
+status: done 2026-12-04
+resolution: Projects 481550626a1bdcb025fbec292fc6d2a6e42508c8 requires retained route grammar and the EventStore alphanumeric suffix for supplied create IDs. HTTP tests verify rejection before submission and preserve generated IDs for omitted or null input.
 
 ### DW-90: Decide whether create replays with different optional fields are conflicts.
 
@@ -849,7 +858,8 @@ source_spec: _bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-s
 reason: Review finding BH-13. DW-63 added the /replay-state grant by hand to the manifest and to the compositions, and no test compares manifest callbacks with SDK-mapped receivers or composition grants. That drift is how replay-state was missing before this change. A cross-check is new test infrastructure. Severity medium. Owner: Projects maintainer.
 removal_condition: A test fails when the manifest callbacks, the SDK-mapped receivers and the composition grant lists disagree.
 progress: 2026-11-25, OrdinaryRunModeCompositionTests compares the ordinary run-mode Projects receiver grants with the manifest callbacks. The isolated, supported-read and package fixture compositions are not yet compared.
-status: open
+status: done 2026-12-04
+resolution: Projects ee5b7955357a642fbc624a5850cf24f70449fbfb centralized grants across the ordinary, isolated, supported-read and package fixture compositions. Tests compare the manifest, actual SDK-mapped receivers and admitted callback grants. DW-97 remains open for persisted rebuild and terminal reconciliation proof.
 
 ### DW-96: Authorize proposal confirmation before parsing its body.
 
@@ -858,7 +868,8 @@ location: src/Hexalith.Projects.Server/Queries/ProposeNewProjectEndpoint.cs Conf
 source_spec: _bmad-output/implementation-artifacts/spec-7-1-p1-qualify-projects-creation-contracts.md
 reason: Direct create authorizes before it reads the body, and 7.1-P1 pins that with zero body bytes read for every denial mode. Confirm still reads and validates the body first, so an unauthorized caller gets 400 validation_error with a rejectedField for a malformed or invalid body instead of the 404 safe denial. 7.1-P1 covered confirm for validator parity only (Q2=A). Route to Story 7.12 together with DW-87. Owner: Projects maintainer.
 removal_condition: Confirm authorizes before reading the body, and unauthorized callers get the 404 safe denial with zero body bytes read for valid, malformed and invalid bodies, pinned by tests.
-status: open
+status: done 2026-12-04
+resolution: Projects 1e0aff47823229e5dda47d119ead5f993fbc80e7 moved authorization before body parsing. Projects e68abeea0759fcb2a82ab3b22c75195d7d455bef covers safe 404 and zero body bytes read across denial layers and valid, invalid and malformed inputs.
 
 ### DW-97: Grant the rebuild-part and reconcile callbacks in restricted Projects catalogs.
 
@@ -878,7 +889,8 @@ source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-s
 reason: The shipped path calls AddProjectsServerRuntimeInfrastructure, which replaces the deny-all defaults with AllowingProjectEventStoreAuthorizationValidator and AllowingProjectDaprPolicyEvidenceProvider, so a test-only allow-all validator authorizes every command. AD-20 allows allow-all implementations only in explicit test or local-development composition, and a production-capable host must refuse to start with one. This needs no G-5 input. Land it no later than the real validator (8.8-P1), so no deployed host runs deny-all writes, and before the writer cutover. DW-63 stays behavior-preserving.
 removal_condition: Both Allowing registrations exist only in explicit test and local-development composition, and a test shows that a production-capable host refuses to start when either is registered.
 gate: no later than the real EventStore-authorization validator (8.8-P1); 7-17-cut-over-project-writes-to-the-sdk-writer
-status: open
+status: done 2026-12-04
+resolution: Projects de3336ba6b554122430add19caed2e5dbb8df5b8 confines both allow-all implementations to explicit Development catalog composition. Production-capable startup rejects either registration, with activation tests covering the guard.
 
 ### DW-99: Publish an EventStore release that carries IDomainQueryResponsePolicy, select it in Builds, then advance the Projects Builds gitlink.
 
@@ -913,7 +925,8 @@ source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-s
 reason: AD-29: decoration is enrollment. In every Projects.Contracts version the set of [HexalithQuery] and [HexalithCommand] types equals the approved AD-29 inventory, and a Projects-owned reflection test fails the build on any difference. The audit and task-status queries are preview operations, decorated before Story 8.1 is approved, so McpCli would discover them on the next publication. Re-adding them needs an AD-29 inventory amendment and G-3 evidence. The Gateway remains the only runtime authorization.
 removal_condition: Both decorations are removed, and a reflection test that compares the decorated types with the approved inventory fails the build on any difference.
 gate: next Projects.Contracts publication (DW-82)
-status: open
+status: done 2026-12-04
+resolution: Projects 53d49ef11be3cedd2b5fd1b18a77d654ac443c13 leaves audit and task status undecorated and verifies the exact four AD-29 query decorations and zero command decorations in ProjectMcpCliDecorationTests. This does not close DW-82 publication acceptance.
 
 ### DW-103: Import v1 idempotency keys at the writer cutover.
 
@@ -935,7 +948,8 @@ source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-s
 reason: AD-19 keeps the safe 404 for invalid input on exactly GetProjectContext, GetConversationStartSetup, ExplainContextSelection and ResolveProjectChatBotAuthority for the life of v1, and every other registered Projects query type uses the AD-19 mapping (400). The policy is coded as a deny-list of six types, so a new query type gets one behavior or the other without review.
 removal_condition: The policy names the four types as an allow-list, and a test enumerates every registered IDomainQueryHandler query type and asserts the mapping each receives.
 gate: before the first new Projects query type
-status: open
+status: done 2026-12-04
+resolution: Projects 53d49ef11be3cedd2b5fd1b18a77d654ac443c13 implements the exact four-type allow-list. ProjectsRuntimeCatalogTests enumerates the installed IDomainQueryHandler services and checks invalid-envelope and invalid-cursor mappings plus safe denial.
 
 ### DW-105: Reconcile the Builds Module CLI pin and pin hexalith-evidence.
 
@@ -946,7 +960,8 @@ source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-s
 reason: Module.Cli and Evidence.Cli versions must match the pinned Builds release or the published version Builds selects, CI builds Module.Cli from the gitlink, and hexalith-evidence must be pinned before any AD-30 row is recorded as validated. Module.Cli is pinned at 6.4.2 while 6.8.2 is published, and `dotnet tool run hexalith-evidence validate` exits 1 because the tool is absent from the manifest.
 removal_condition: The Module.Cli pin matches the Builds selection or its reason is recorded, hexalith-evidence is pinned in .config/dotnet-tools.json, and the prescribed validate command runs from the Projects root.
 gate: AD-30 evidence rows (Epic 8 release)
-status: open
+status: done 2026-12-04
+resolution: Projects 06116c4f71310db8757158b4726ce6e61013f653 introduced the Evidence CLI pin and the current manifest and Module CLI property select the accepted 6.12.1 pair. Tool restore and Evidence validation of the Builds positive fixture passed. The validator runs against the Projects matrix and returns seven existing HXE108 diagnostics (exit 6). No AD-30 evidence acceptance is claimed.
 
 ### DW-106: Bump the FrontComposer CLI tool to the 6.1.0 package line.
 
@@ -957,7 +972,8 @@ source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-s
 reason: The FrontComposer CLI tool is pinned at 6.0.1 while the FrontComposer packages are 6.1.0 (tool 6.1.0 was published on 2026-11-23). Until it is bumped, 6.0.1 output is not evidence for 6.1.0 descriptors.
 removal_condition: The tool manifest pins the FrontComposer CLI version that matches the selected packages.
 gate: none
-status: open
+status: done 2026-12-04
+resolution: Superseded by the matching FrontComposer CLI and selected package cohort at 6.4.0, advanced in Projects 5803d2a9e65cb90b6eab1a1edf5d6e7946ed2a6a. Returning to 6.1.0 would downgrade the current tool selection.
 
 ### DW-107: Add v1 proposal-ledger orphans to the AD-17 partial-record inventory with a repair disposition.
 
@@ -979,7 +995,8 @@ source_spec: _bmad-output/planning-artifacts/sprint-change-proposal-2026-11-25-s
 reason: AD-17: a host build registers exactly one keyed processor per Projects aggregate type, each with its matching replay, and a production-capable host refuses to start with more than one keyed processor per domain. GetRequiredKeyedService returns the last registration, so a second registration, such as the SDK aggregate discovered in Hexalith.Projects, would silently become the writer. No test asserts this today.
 removal_condition: A test asserts that GetKeyedServices<IDomainProcessor>("projects") and the matching replay are each single and refer to the same writer, and a production-capable host fails startup when a second keyed processor is registered for a domain.
 gate: 7-17-cut-over-project-writes-to-the-sdk-writer
-status: open
+status: done 2026-12-04
+resolution: Projects c884ee73ce5960e5ee28272ca0ef45a961ed65c8 and ca6a3f12f9678aeebde100e01d6b5c9bfe2585b6 enforce one keyed Projects writer and matching replay. Startup tests cover competing keyed sync processors, exact and wildcard async fallback, and duplicate replay.
 
 ### DW-109: Name one route-catalog authority and the check that binds the other.
 
@@ -1420,7 +1437,8 @@ archived: 2026-12-03
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-1-p1r-restore-receipt-command-attribution.md`
   summary: Bind both the PostgreSQL dump and its Docker copy-out to the P1R restore receipt's backup provenance.
   evidence: The recovery receipt schema binds one command to its backup artifact hash. Before the attribution fix that command was `docker cp`; afterward it is `pg_dump`. The raw execution journal retains both, and inventory equality checks the restored state, but the receipt does not explicitly link the two commands as one byte-transfer chain. This is a pre-existing evidence-model limitation requiring a separate compatible receipt contract change.
-  status: open
+  status: done 2026-12-04
+  resolution: Superseded. EventStore 6a0b6441f6d78a3007678a1d0ec336e9cb8ff961 retired the historical published executor and receipt tooling in favor of product tests and CI. The historic one-command receipt and its accepted artifacts remain unchanged.
 
 - source_spec: `references/Hexalith.EventStore/_bmad-output/implementation-artifacts/spec-6-1-p1r-current-ci-repair.md`
   summary: Add isolated public projection-only domain diagnostics discovery coverage in EventStore.
@@ -1785,12 +1803,14 @@ archived: 2026-12-03
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-6-inspect-projects-through-an-authenticated-cli-read-surface.md`
   summary: Qualify the Projects live list vector against an explicit authenticated native fixture before DW-82 main integration.
   evidence: Review B4: projects.list.json invokes an offline vector asserting empty items and Unavailable, without a native setup that establishes those conditions; a healthy inventory can fail those assertions. Provide discriminating fixture data and live assertions; no live qualification is claimed by 6.6.
-  status: open
+  status: done 2026-12-04
+  resolution: At McpCli 46407cf252922dbcda080808ca3957c5c87152dd, LiveVectorTests uses NativeProjectsListSetup to seed through real Tenant commands and wait for authority. Owner Stories 5.13 and 5.21 record authenticated live Project list proof, including populated and denied native reads. DW-82 still owns green main integration.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-6-inspect-projects-through-an-authenticated-cli-read-surface.md`
   summary: Add the Projects native service, committed routes and signed read grants before activating its plan on McpCli main under DW-82.
   evidence: Review V1: LiveVectorTests.cs:15 enumerates all plans-current JSON, but AppHost Program.cs:96/appsettings and NativeFixtureIdentity.cs:22 have only EventStore/Tenants/Parties. The Projects plan cannot pass the default isolated native lane. §E11 explicitly defers McpCli main CI integration; publication and this topology prerequisite must both pass before integration.
-  status: open
+  status: done 2026-12-04
+  resolution: At McpCli 46407cf252922dbcda080808ca3957c5c87152dd, the native AppHost composes Projects and Workers, prepares the committed route bundle and supplies the signed Project read grants for live vectors. This closes the missing fixture topology only. DW-82 still owns green main integration.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-6-inspect-projects-through-an-authenticated-cli-read-surface.md`
   summary: Apply the 6.6 D8 missing-credential amendment to the official Story 6.6 acceptance criterion.
@@ -2040,7 +2060,8 @@ archived: 2026-12-03
 - source_spec: `spec-dw-114-use-platform-workload-enrollment.md`
   summary: Publish the reviewed Platform enrollment change and advance the Projects Platform gitlink when authorized.
   evidence: The current qualification binds the Platform working-tree overlay. A fresh Projects checkout still selects the previously recorded Platform revision until the owner publishes and pins the change.
-  status: open
+  status: done 2026-12-04
+  resolution: Platform 11c1f7337fb566951293eb3ac8153d660f732d48 was published to Platform main and is an ancestor of the existing Projects Platform pin 96254731bb8f13cd984e4347f37822157ae4aa4c. The pinned source bytes match both retained enrollment source hashes. No gitlink changes were needed and DW-77 release alignment remains open.
 
 ## Deferred from: Story 7.2 isolated SDK review
 
