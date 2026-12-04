@@ -2085,3 +2085,13 @@ archived: 2026-12-03
   evidence: An unverified optional Include must never disclose its configured ID. The governed context lane should prove an aggregate omission can be represented without that disclosure. Review L1-BH-8.
   status: done 2026-12-03
   resolution: Supported admission omits unproven optional references and reports `Partial` with the existing `optional-omission` reason and context-refresh action. It removes the unproven identity from reference and diagnostic collections. Exact owner evidence still admits an eligible reference. This verifies the isolated SDK behavior, not production release acceptance. See [L1-BH-8](spec-l1-bh8-report-safe-reference-omissions.md).
+
+## Deferred from DW-48 review
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-dw-48-prove-conversation-start-source-freshness.md`
+  summary: Qualify authenticated selected-route replay and guard activation from an existing Projects setup checkpoint.
+  evidence: The ordinary operator replay has a source sequence but does not publish a guarded native receipt. An enrolled-host run must prove selected setup replay and preserve the independent project-reads store and recovery path before DW-48 closes.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-dw-48-prove-conversation-start-source-freshness.md`
+  summary: Qualify first-owner bootstrap for new Projects after setup proof enrollment.
+  evidence: EventStore's initial-owner protocol is single-event only. A full-replay setup projection cannot infer currentness at its first ordinary checkpoint. Prove an authorized bootstrap to a committed owner receipt or an approved explicit recovery path.

@@ -107,7 +107,12 @@ public static partial class ProjectsDomainServiceEndpoints
             return ReadModelUnavailable(correlationId, null);
         }
 
-        ConversationStartSetup body = ConversationStartSetupProjector.Project(assembled.Context);
+        // This is the retained journal row and global position, not the SDK-owned setup row.
+        // Tenant authority permits disclosure but cannot establish currentness of that source.
+        ConversationStartSetup body = ConversationStartSetupProjector.Project(assembled.Context) with
+        {
+            Freshness = ProjectContextFreshness.Stale,
+        };
 
         httpContext.Response.Headers[FreshnessHeaderName] = body.Freshness.ToString();
         httpContext.Response.Headers["X-Hexalith-Projection-Watermark"] = detail.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture);

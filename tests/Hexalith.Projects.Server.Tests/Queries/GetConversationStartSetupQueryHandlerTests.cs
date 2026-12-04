@@ -58,6 +58,8 @@ public sealed class GetConversationStartSetupQueryHandlerTests
         response.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Complete);
         response.Snapshot.ProjectVersion.ShouldBe(4);
         response.Snapshot.AsOf.ShouldBe(ProjectContextQueryTestFactory.ComputationTime);
+        response.Setup.ObservedAt.ShouldBe(response.Snapshot.AsOf);
+        response.Setup.Freshness.ShouldBe(ProjectContextFreshness.Fresh);
         response.Snapshot.Components.Select(static component => component.Name).ShouldBe(
             ["Project", "Folder", "Setup", "FirstResponseAuthorization"]);
         response.Snapshot.RecoveryActions.ShouldBeEmpty();
@@ -131,7 +133,7 @@ public sealed class GetConversationStartSetupQueryHandlerTests
             response.Setup.ShouldBeNull();
         }
 
-        owner.CheckedIds.ShouldBe(["bound-conversation", first, second, "bound-conversation"]);
+        owner.CheckedIds.ShouldBe(["bound-conversation", "bound-conversation", first, second, "bound-conversation", "bound-conversation"]);
         string body = System.Text.Encoding.UTF8.GetString(result.PayloadBytes!);
         body.ShouldNotContain(first);
         body.ShouldNotContain(second);
@@ -266,7 +268,7 @@ public sealed class GetConversationStartSetupQueryHandlerTests
             Detail(ProjectLifecycle.Active, ProjectSetup.Empty, hasFolder: true) with
             {
                 Sequence = 0
-            }).ConfigureAwait(true);
+            }, publish: false).ConfigureAwait(true);
 
         QueryResult result = await handler.ExecuteAsync(Query(), TestContext.Current.CancellationToken);
 
@@ -493,6 +495,228 @@ public sealed class GetConversationStartSetupQueryHandlerTests
             TestContext.Current.CancellationToken).ConfigureAwait(true)).ETag.ShouldBe(etag);
     }
 
+    [Theory]
+    [InlineData("legacy-row")]
+    [InlineData("lag")]
+    [InlineData("rebuilding")]
+    [InlineData("denied")]
+    [InlineData("receipt-mismatch")]
+    [InlineData("generation-mismatch")]
+    [InlineData("head-mismatch")]
+    public async Task FreshTenantDoesNotAdmitUnprovenSetupAndRecoveryIsReadOnly(string scenario)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryReadModelStore store = new();
+        var proof = new ConversationStartSetupProofFixture(store) { Scenario = scenario };
+        var detail = Detail(ProjectLifecycle.Active, ProjectSetup.Empty with { Goals = ["protected setup"] }, hasFolder: true);
+        var handler = await CreateHandlerAsync(detail, store, proofs: proof, publish: scenario != "legacy-row");
+        const string storeName = ConversationStartSetupProjectionHandler.StoreName;
+        string key = ConversationStartSetupProjectionHandler.Key(TenantId, ProjectId);
+        byte[] before = store.SnapshotRaw(storeName, key)!;
+        string? etag = (await store.GetAsync<ProjectDetailItem>(storeName, key, token)).ETag;
+        int count = store.Count;
+
+        QueryResult result = await handler.ExecuteAsync(Query(), token);
+        result.Success.ShouldBeTrue();
+        var unavailable = result.GetPayload().Deserialize<ConversationStartSetupResponse>(JsonOptions).ShouldNotBeNull();
+        unavailable.Setup.ShouldBeNull();
+        unavailable.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Unavailable);
+        unavailable.Snapshot.Components.Single(item => item.Name == "Setup").Included.ShouldBeFalse();
+        result.GetPayload().GetRawText().ShouldNotContain("protected setup");
+        store.SnapshotRaw(storeName, key).ShouldBe(before);
+        (await store.GetAsync<ProjectDetailItem>(storeName, key, token)).ETag.ShouldBe(etag);
+        store.Count.ShouldBe(count);
+
+        if (scenario == "legacy-row")
+        {
+            proof.Inspections.ShouldBe(0);
+            await proof.PublishAsync(detail, token);
+        }
+        proof.Scenario = "current";
+        byte[] recovered = store.SnapshotRaw(storeName, key)!;
+        string? recoveredETag = (await store.GetAsync<ProjectDetailItem>(storeName, key, token)).ETag;
+        count = store.Count;
+        var read = (await handler.ExecuteAsync(Query(), token)).GetPayload().Deserialize<ConversationStartSetupResponse>(JsonOptions).ShouldNotBeNull();
+        read.Setup.ShouldNotBeNull().Goals.ShouldBe(["protected setup"]);
+        read.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Complete);
+        store.SnapshotRaw(storeName, key).ShouldBe(recovered);
+        (await store.GetAsync<ProjectDetailItem>(storeName, key, token)).ETag.ShouldBe(recoveredETag);
+        store.Count.ShouldBe(count);
+    }
+
+    [Fact]
+    public async Task RewrittenIdenticalRowDuringOwnerObservationIsNotTheAuthorizedRow()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryReadModelStore store = new();
+        var proof = new ConversationStartSetupProofFixture(store);
+        var detail = Detail(ProjectLifecycle.Active, ProjectSetup.Empty with { Goals = ["protected setup"] }, hasFolder: true);
+        var handler = await CreateHandlerAsync(detail, store, proofs: proof);
+        const string storeName = ConversationStartSetupProjectionHandler.StoreName;
+        string key = ConversationStartSetupProjectionHandler.Key(TenantId, ProjectId);
+        var row = await store.GetAsync<System.Text.Json.Nodes.JsonObject>(storeName, key, token);
+        proof.OnInspection = () => store.SaveAsync(storeName, key, row.Value!, token);
+        var result = (await handler.ExecuteAsync(Query(), token)).GetPayload().Deserialize<ConversationStartSetupResponse>(JsonOptions).ShouldNotBeNull();
+        result.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Unavailable);
+        result.Setup.ShouldBeNull();
+        (await store.GetAsync<ProjectDetailItem>(storeName, key, token)).ETag.ShouldNotBe(row.ETag);
+    }
+
+    [Theory]
+    [InlineData("detail-content")]
+    [InlineData("detail-batch")]
+    [InlineData("selection-etag")]
+    public async Task SameSequenceCannotSubstituteEitherMemberOfTheSelectedPublication(string changed)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryReadModelStore store = new();
+        var proof = new ConversationStartSetupProofFixture(store);
+        var detail = Detail(ProjectLifecycle.Active, ProjectSetup.Empty with { Goals = ["original"] }, hasFolder: true);
+        var handler = await CreateHandlerAsync(detail, store, proofs: proof);
+        const string storeName = ConversationStartSetupProjectionHandler.StoreName;
+        string key = ConversationStartSetupProjectionHandler.Key(TenantId, ProjectId);
+        string selectionKey = ConversationStartSetupProjectionHandler.SelectionKey(TenantId, ProjectId);
+        if (changed == "selection-etag")
+        {
+            var selection = await store.GetCompactedAsync<ConversationStartSetupProjectionSelection>(storeName, selectionKey, token);
+            proof.OnInspection = () => store.SaveAsync(storeName, selectionKey, selection.Value!, token);
+        }
+        else
+        {
+            var row = await store.GetCompactedAsync<System.Text.Json.Nodes.JsonObject>(storeName, key, token);
+            if (changed == "detail-content") row.Value!["setup"]!["goals"]![0] = "replacement";
+            else row.Value![ConversationStartSetupProjectionRecord.PublicationBatch] = "different-batch";
+            await store.SaveAsync(storeName, key, row.Value!, token);
+        }
+
+        var result = (await handler.ExecuteAsync(Query(), token)).GetPayload().Deserialize<ConversationStartSetupResponse>(JsonOptions).ShouldNotBeNull();
+        result.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Unavailable);
+        result.Setup.ShouldBeNull();
+        proof.Inspections.ShouldBe(changed == "selection-etag" ? 1 : 0);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MembershipAndSourceMustBothRemainCurrentAcrossOwnerInspection(bool revokeMembership)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryReadModelStore store = new();
+        var proof = new ConversationStartSetupProofFixture(store);
+        bool member = true;
+        int checks = 0;
+        var membership = new CurrentProjectConversationMembership(asyncDecision: () =>
+        {
+            checks++;
+            if (checks == 2 && !revokeMembership) proof.Scenario = "lag";
+            return Task.FromResult(member);
+        });
+        proof.OnInspection = () =>
+        {
+            if (revokeMembership) member = false;
+            return Task.CompletedTask;
+        };
+        var detail = Detail(ProjectLifecycle.Active, ProjectSetup.Empty with { Goals = ["protected setup"] }, hasFolder: true);
+        var handler = await CreateHandlerAsync(detail, store, membership: membership, proofs: proof);
+        var result = (await handler.ExecuteAsync(Query(), token)).GetPayload().Deserialize<ConversationStartSetupResponse>(JsonOptions).ShouldNotBeNull();
+        result.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Unavailable);
+        result.Setup.ShouldBeNull();
+        checks.ShouldBe(2);
+        proof.Inspections.ShouldBe(revokeMembership ? 1 : 2);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HeadAdvanceDuringFinalProjectAuthOrRevocationDuringSecondProofWithholdsSetup(bool advanceHead)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryReadModelStore store = new();
+        var proof = new ConversationStartSetupProofFixture(store);
+        int authorizations = 0;
+        bool member = true;
+        var membership = new CurrentProjectConversationMembership(asyncDecision: () => Task.FromResult(member));
+        var validator = new ProjectReadTestAuthorization
+        {
+            Decision = _ =>
+            {
+                if (++authorizations == 3 && advanceHead) proof.Scenario = "lag";
+                return EventStoreAuthorizationValidationResult.Allowed("current-project-authority");
+            },
+        };
+        proof.OnInspection = () =>
+        {
+            if (proof.Inspections == 2 && !advanceHead) member = false;
+            return Task.CompletedTask;
+        };
+        var detail = Detail(ProjectLifecycle.Active, ProjectSetup.Empty with { Goals = ["protected setup"] }, hasFolder: true);
+        var handler = await CreateHandlerAsync(detail, store, validator: validator, membership: membership, proofs: proof);
+        const string name = ConversationStartSetupProjectionHandler.StoreName;
+        string key = ConversationStartSetupProjectionHandler.Key(TenantId, ProjectId);
+        var before = store.SnapshotRaw(name, key);
+        var row = await store.GetAsync<ProjectDetailItem>(name, key, token);
+        var result = (await handler.ExecuteAsync(Query(), token)).GetPayload().Deserialize<ConversationStartSetupResponse>(JsonOptions).ShouldNotBeNull();
+        result.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Unavailable);
+        result.Setup.ShouldBeNull();
+        authorizations.ShouldBe(3);
+        proof.Inspections.ShouldBe(2);
+        store.SnapshotRaw(name, key).ShouldBe(before);
+        (await store.GetAsync<ProjectDetailItem>(name, key, token)).ETag.ShouldBe(row.ETag);
+    }
+
+    [Fact]
+    public async Task CurrentEmptyRowStillAdmitsConversationStart()
+    {
+        var detail = Detail(ProjectLifecycle.Active, ProjectSetup.Empty, hasFolder: true) with { Setup = null };
+        var handler = await CreateHandlerAsync(detail);
+        var result = (await handler.ExecuteAsync(Query(), TestContext.Current.CancellationToken)).GetPayload()
+            .Deserialize<ConversationStartSetupResponse>(JsonOptions).ShouldNotBeNull();
+        result.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Complete);
+        var currentEmpty = result.Setup.ShouldNotBeNull();
+        currentEmpty.Freshness.ShouldBe(ProjectContextFreshness.Fresh);
+        currentEmpty.Goals.ShouldBeEmpty();
+        currentEmpty.UserInstructions.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task LegalSetupLargerThanProofBudgetUsesItsCompactSelection()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        string[] goals = Enumerable.Range(0, 16).Select(index => $"Goal {index:D2} " + new string('a', 500)).ToArray();
+        string[] instructions = Enumerable.Range(0, 16).Select(index => $"Rule {index:D2} " + new string('b', 500)).ToArray();
+        InMemoryReadModelStore store = new();
+        var detail = Detail(ProjectLifecycle.Active, ProjectSetup.Empty with { Goals = goals, UserInstructions = instructions }, hasFolder: true);
+        var handler = await CreateHandlerAsync(detail, store);
+        const string storeName = ConversationStartSetupProjectionHandler.StoreName;
+        string key = ConversationStartSetupProjectionHandler.Key(TenantId, ProjectId);
+        string selectionKey = ConversationStartSetupProjectionHandler.SelectionKey(TenantId, ProjectId);
+        store.SnapshotRaw(storeName, key)!.Length.ShouldBeGreaterThan(16_384);
+        store.SnapshotRaw(storeName, selectionKey)!.Length.ShouldBeLessThan(2_048);
+        var result = (await handler.ExecuteAsync(Query(), token)).GetPayload().Deserialize<ConversationStartSetupResponse>(JsonOptions).ShouldNotBeNull();
+        result.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Complete);
+        result.Setup.ShouldNotBeNull().Goals.ShouldBe(goals);
+    }
+
+    [Fact]
+    public async Task TerminalProjectEvidenceDoesNotOverrideStaleTenantAuthority()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        InMemoryReadModelStore store = new();
+        var proof = new ConversationStartSetupProofFixture(store);
+        var tenants = await SeedTenantAccessStoreAsync();
+        var tenant = (await tenants.GetAsync(TenantId, token)).ShouldNotBeNull();
+        tenant.LastEventTimestamp = ObservedAt.AddMinutes(-10);
+        await tenants.SaveAsync(tenant, token);
+        var detail = Detail(ProjectLifecycle.Active, ProjectSetup.Empty with { Goals = ["current Project"] }, hasFolder: true);
+        var handler = await CreateHandlerAsync(detail, store, tenants: tenants, proofs: proof);
+        var response = await handler.ExecuteAsync(Query(), token);
+        response.Success.ShouldBeTrue();
+        var unavailable = response.GetPayload().Deserialize<ConversationStartSetupResponse>(JsonOptions).ShouldNotBeNull();
+        unavailable.Snapshot.ResponseState.ShouldBe(ConversationStartResponseState.Unavailable);
+        unavailable.Setup.ShouldBeNull();
+        proof.Inspections.ShouldBe(0);
+    }
+
     private static async Task<GetConversationStartSetupQueryHandler> CreateHandlerAsync(
         ProjectDetailItem detail,
         InMemoryReadModelStore? store = null,
@@ -500,21 +724,31 @@ public sealed class GetConversationStartSetupQueryHandlerTests
         IProjectEventStoreAuthorizationValidator? validator = null,
         Action<ClaimsPrincipal>? configurePrincipal = null,
         IReadModelStore? readModelStore = null,
-        IProjectConversationMembershipDirectory? membership = null)
+        IProjectConversationMembershipDirectory? membership = null,
+        ConversationStartSetupProofFixture? proofs = null,
+        bool publish = true)
     {
         store ??= new();
-        await store.SaveAsync(
-            ConversationStartSetupProjectionHandler.StoreName,
-            ConversationStartSetupProjectionHandler.Key(TenantId, ProjectId),
-            detail,
-            TestContext.Current.CancellationToken).ConfigureAwait(true);
+        proofs ??= new(store);
+        if (publish)
+        {
+            await proofs.PublishAsync(detail, TestContext.Current.CancellationToken).ConfigureAwait(true);
+        }
+        else
+        {
+            await store.SaveAsync(
+                ConversationStartSetupProjectionHandler.StoreName,
+                ConversationStartSetupProjectionHandler.Key(TenantId, ProjectId),
+                detail,
+                TestContext.Current.CancellationToken).ConfigureAwait(true);
+        }
         TenantAccessAuthorizer tenantAccess = new(
             tenants ?? await SeedTenantAccessStoreAsync().ConfigureAwait(true),
             new FixedUtcClock(ObservedAt.AddMinutes(1)),
             new TenantAccessOptions());
         return new GetConversationStartSetupQueryHandler(
             ProjectContextQueryTestFactory.Create(readModelStore ?? store, tenantAccess,
-                eventStoreAuthorizationValidator: validator, configurePrincipal: configurePrincipal, membership: membership));
+                eventStoreAuthorizationValidator: validator, configurePrincipal: configurePrincipal, membership: membership, setupProofs: proofs));
     }
 
     private static async Task<InMemoryProjectTenantAccessProjectionStore> SeedTenantAccessStoreAsync()

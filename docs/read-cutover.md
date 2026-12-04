@@ -168,8 +168,36 @@ Snapshot `asOf` and Conversation-start Setup `ObservedAt` are the current comput
 
 ## Recorded repairs and release obligations
 
-DW-57: retained Conversation-start reports its actual Fresh/Stale value and exact
-authorized legacy-source global-position watermark, distinct from supported ProjectVersion. DW-59: its declared handler statuses are 200, 400,
+Retained Conversation-start reports the exact authorized legacy-source global-position
+watermark, distinct from supported ProjectVersion (DW-57). Its journal is not the selected
+SDK setup row, so it reports `Stale` under the existing `Fresh`/`Stale` contract when
+that journal row has no qualified current proof. Tenant freshness does not upgrade the label.
+
+Supported Conversation-start requires the terminal SDK receipt to bind the authorized setup's
+logical content and batch identity to a stable native stream and lifecycle generation. ETags
+check that the detail and selection remain unchanged within the request. They are not printed
+by the receipt or used as source versions. The existing signed owner query supplies proof,
+separately from Tenant, Project, Folder and Conversation authorization. Missing enrollment,
+old rows, lag and rebuilds leave setup unavailable.
+
+Ordinary setup delivery remains incremental. The guarded producer requires a compatible
+EventStore release, an exact owner registration naming `project-reads` as an independent
+sibling, and admission through the guarded catalog. An operator must bootstrap the exact
+setup generation with an admitted native replay and terminal receipt at its preserved delivery
+checkpoint, then qualify the idle lifecycle and activate the scope with the approved writer
+protocol and maintenance fencing. The signed Projects owner query also needs explicit
+workload admission for this query and domain. No release, production enrollment, deployment,
+reader permission change or cutover-mode change has been performed.
+
+The opt-in authenticated matrix still lacks that enrolled publication and readback. Its
+historical Conversation-start parity comparison requires retained `Fresh` and remains unchanged.
+A new qualified setup cell needs to assert the two source verdicts explicitly, retained `Stale`
+with its original global-position watermark and supported `Fresh` with its exact aggregate
+version and selected owner receipt. Keep the existing timestamp, authorization, nondisclosure
+and persisted no-write checks. A local in-memory receipt fixture does not qualify that cell
+or close DW-48.
+
+DW-59: the retained handler statuses are 200, 400,
 safe 404 and retryable 503; Gateway authentication is separate. V1 client method
 signatures remain. DW-60: all retryable context authorization outcomes return 503,
 independent of reason spelling. DW-66: optional reference omissions preserve

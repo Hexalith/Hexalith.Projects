@@ -32,7 +32,8 @@ internal static class ProjectContextQueryTestFactory
         IProjectEventStoreAuthorizationValidator? eventStoreAuthorizationValidator = null,
         Action<ClaimsPrincipal>? configurePrincipal = null,
         string? expectedAudience = "hexalith-eventstore",
-        IProjectConversationMembershipDirectory? membership = null)
+        IProjectConversationMembershipDirectory? membership = null,
+        IConversationStartSetupCurrentProofSource? setupProofs = null)
     {
         ProjectQueryEnvelopePrincipalBinding principalBinding = CreatePrincipalBinding(callbackAudience, configurePrincipal, expectedAudience);
         ProjectAuthorizationGate authorizationGate = new(
@@ -45,7 +46,8 @@ internal static class ProjectContextQueryTestFactory
             readModelStore,
             authorizationGate,
             principalBinding,
-            new ProjectContextInclusionPolicy(), membership ?? new CurrentProjectConversationMembership(), new ProjectReadTestClock(ComputationTime));
+            new ProjectContextInclusionPolicy(), membership ?? new CurrentProjectConversationMembership(),
+            new ProjectReadTestClock(ComputationTime), setupProofs);
     }
 
     /// <summary>Creates a production-shaped callback principal binding for query-handler tests.</summary>

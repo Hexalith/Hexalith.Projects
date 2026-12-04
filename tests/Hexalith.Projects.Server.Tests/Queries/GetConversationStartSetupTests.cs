@@ -54,7 +54,7 @@ public sealed partial class GetConversationStartSetupTests
     private const string CorrelationIdValue = "corr_01HZ9K8YQ3W6V2N4R7T5P0X1XX";
 
     [Fact]
-    public async Task GetConversationStartSetup_HappyPath_Returns200WithBoundedSubset()
+    public async Task GetConversationStartSetup_FreshTenantWithUnprovenLegacyRow_ReturnsBoundedSubsetWithoutFreshLabel()
     {
         ProjectSetup setup = new(
             Goals: new[] { "keep continuity current", "summarize key risks" },
@@ -71,13 +71,13 @@ public sealed partial class GetConversationStartSetupTests
 
             response.StatusCode.ShouldBe(HttpStatusCode.OK);
             response.Headers.GetValues("X-Correlation-Id").Single().ShouldBe(CorrelationIdValue);
-            response.Headers.GetValues("X-Hexalith-Freshness").Single().ShouldBe("Fresh");
+            response.Headers.GetValues("X-Hexalith-Freshness").Single().ShouldBe("Stale");
             response.Headers.GetValues("X-Hexalith-Projection-Watermark").Single().ShouldBe("1");
 
             using JsonDocument document = JsonDocument.Parse(body);
             document.RootElement.GetProperty("projectId").GetString().ShouldBe(ProjectIdValue);
             document.RootElement.GetProperty("lifecycle").GetString().ShouldBe("Active");
-            document.RootElement.GetProperty("freshness").GetString().ShouldBe("Fresh");
+            document.RootElement.GetProperty("freshness").GetString().ShouldBe("Stale");
             document.RootElement.GetProperty("linkedSourcePolicy").GetString().ShouldBe("authorizedReferences");
             document.RootElement.GetProperty("goals").EnumerateArray().Select(e => e.GetString()).ShouldBe(new[] { "keep continuity current", "summarize key risks" });
             document.RootElement.GetProperty("userInstructions").EnumerateArray().Select(e => e.GetString()).ShouldBe(new[] { "use safe project references" });
@@ -413,7 +413,7 @@ public sealed partial class GetConversationStartSetupTests
 
             response.StatusCode.ShouldBe(HttpStatusCode.OK);
             response.Headers.GetValues("X-Correlation-Id").Single().ShouldBe(CorrelationIdValue);
-            response.Headers.GetValues("X-Hexalith-Freshness").Single().ShouldBe("Fresh");
+            response.Headers.GetValues("X-Hexalith-Freshness").Single().ShouldBe("Stale");
             response.Headers.GetValues("X-Hexalith-Projection-Watermark").Single().ShouldBe("47");
         }
         finally

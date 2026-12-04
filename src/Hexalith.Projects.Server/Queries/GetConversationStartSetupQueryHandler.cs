@@ -51,7 +51,11 @@ public sealed class GetConversationStartSetupQueryHandler(ProjectContextQueryExe
             return QueryResult.Failure("safe-denial");
         }
 
-        ProjectSetup? projectSetup = admission.Setup;
+        // A non-null setup is not its own freshness evidence. The executor admits only the
+        // independently proven row, and the snapshot explicitly distinguishes usable outcomes.
+        ProjectSetup? projectSetup = admission.Snapshot.ResponseState is AdmissionResponseState.Complete or AdmissionResponseState.Partial
+            && admission.Snapshot.Components.Any(static component => component is { Name: "Setup", Freshness: EvidenceFreshnessState.Current })
+            ? admission.Setup : null;
         ConversationStartSetup? setup = projectSetup is null
             ? null
             : new ConversationStartSetup(

@@ -46,8 +46,24 @@ public sealed partial class SupportedProjectReadHttpTests
     public async Task ContextRequiresAnExplicitNativeConversationAndNeverFallsBack(string operation)
     {
         using RSA rsa = RSA.Create(2048); var key = new RsaSecurityKey(rsa);
-        var fixture = await CutoverRuntimeAsync(key);
+        var fixture = await CutoverRuntimeAsync(key, configure: services =>
+        {
+            services.AddSingleton<ConversationStartSetupProofFixture>(provider => new(
+                provider.GetRequiredService<Hexalith.EventStore.Testing.Fakes.InMemoryReadModelStore>()));
+            services.AddSingleton<Hexalith.Projects.Server.Queries.IConversationStartSetupCurrentProofSource>(provider =>
+                provider.GetRequiredService<ConversationStartSetupProofFixture>());
+        });
         await using var lifetime = fixture.App.ConfigureAwait(true);
+        if (operation == "conversation-start")
+        {
+            var store = fixture.App.Services.GetRequiredService<Hexalith.EventStore.Testing.Fakes.InMemoryReadModelStore>();
+            var detailRow = await store.GetAsync<Hexalith.Projects.Projections.ProjectDetail.ProjectDetailItem>(
+                Hexalith.Projects.Server.Projections.ConversationStartSetup.ConversationStartSetupProjectionHandler.StoreName,
+                Hexalith.Projects.Server.Projections.ConversationStartSetup.ConversationStartSetupProjectionHandler.Key("tenant-a", "project-a"),
+                TestContext.Current.CancellationToken);
+            await fixture.App.Services.GetRequiredService<ConversationStartSetupProofFixture>()
+                .PublishAsync(detailRow.Value.ShouldNotBeNull(), TestContext.Current.CancellationToken);
+        }
         using HttpClient client = CutoverClient(fixture.App, key);
         var path = operation switch
         {

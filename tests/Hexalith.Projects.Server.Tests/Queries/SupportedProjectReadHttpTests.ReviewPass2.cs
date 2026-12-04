@@ -95,6 +95,7 @@ public sealed partial class SupportedProjectReadHttpTests
     [InlineData("explain", "detail", true)]
     [InlineData("conversation-start", "tenant-revoked", true)]
     [InlineData("conversation-start", "detail", true)]
+    [InlineData("conversation-start", "none", true)]
     [InlineData("context", "none", false)]
     [InlineData("explain", "eventstore-revoked", false)]
     [InlineData("conversation-start", "tenant-revoked", false)]
@@ -104,8 +105,16 @@ public sealed partial class SupportedProjectReadHttpTests
         using var rsa = RSA.Create(2048); var key = new RsaSecurityKey(rsa);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int membershipCalls = 0;
         var membership = new CurrentProjectConversationMembership(asyncDecision: async () =>
-        { entered.TrySetResult(); await release.Task.ConfigureAwait(false); return membershipAllowed; });
+        {
+            if (++membershipCalls == (operation == "conversation-start" && membershipAllowed ? 2 : 1))
+            {
+                entered.TrySetResult();
+                await release.Task.ConfigureAwait(false);
+            }
+            return membershipAllowed;
+        });
         bool changed = false; var validator = new ProjectReadTestAuthorization();
         validator.Decision = _ => changed && change == "eventstore-revoked" ? EventStoreAuthorizationValidationResult.Denied()
             : EventStoreAuthorizationValidationResult.Allowed(changed && change == "eventstore-generation" ? "changed-authority" : "initial-authority");
@@ -113,6 +122,9 @@ public sealed partial class SupportedProjectReadHttpTests
         {
             services.RemoveAll<IProjectConversationMembershipDirectory>(); services.AddSingleton<IProjectConversationMembershipDirectory>(membership);
             services.RemoveAll<IProjectEventStoreAuthorizationValidator>(); services.AddSingleton<IProjectEventStoreAuthorizationValidator>(validator);
+            services.AddSingleton<ConversationStartSetupProofFixture>(provider => new(provider.GetRequiredService<InMemoryReadModelStore>()));
+            services.AddSingleton<Hexalith.Projects.Server.Queries.IConversationStartSetupCurrentProofSource>(provider =>
+                provider.GetRequiredService<ConversationStartSetupProofFixture>());
         });
         await using var lifetime = fixture.App.ConfigureAwait(true);
         using var client = CutoverClient(fixture.App, key);
@@ -122,6 +134,13 @@ public sealed partial class SupportedProjectReadHttpTests
         string type = operation == "context" ? ProjectsServerModule.GetProjectContextQueryType : operation == "explain"
             ? ProjectsServerModule.ExplainContextSelectionQueryType : ProjectsServerModule.GetConversationStartSetupQueryType;
         var store = fixture.App.Services.GetRequiredService<InMemoryReadModelStore>();
+        if (operation == "conversation-start")
+        {
+            var detailRow = await store.GetAsync<ProjectDetailItem>(ConversationStartSetupProjectionHandler.StoreName,
+                ConversationStartSetupProjectionHandler.Key("tenant-a", "project-a"), TestContext.Current.CancellationToken);
+            await fixture.App.Services.GetRequiredService<ConversationStartSetupProofFixture>()
+                .PublishAsync(detailRow.Value.ShouldNotBeNull(), TestContext.Current.CancellationToken);
+        }
         Task<HttpResponseMessage> pending = client.PostAsJsonAsync("/query", CutoverQuery("project-a", type, payload), TestContext.Current.CancellationToken);
         try
         {
@@ -136,14 +155,15 @@ public sealed partial class SupportedProjectReadHttpTests
             var before = Snapshot(store); changed = true; release.TrySetResult();
             using var response = await pending.ConfigureAwait(true);
             string raw = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-            if (change == "tenant-stale" || change == "none")
+            if (change is "tenant-stale" or "none" || operation == "conversation-start" && change == "detail")
             {
                 response.StatusCode.ShouldBe(HttpStatusCode.OK);
                 var result = await response.Content.ReadFromJsonAsync<Hexalith.EventStore.Contracts.Queries.QueryResult>(TestContext.Current.CancellationToken);
                 using var body = JsonDocument.Parse(result!.PayloadBytes!);
                 JsonElement context = operation == "explain" ? body.RootElement.GetProperty("context") : body.RootElement;
-                context.GetProperty("setup").ValueKind.ShouldBe(JsonValueKind.Null);
-                context.GetProperty("snapshot").GetProperty("responseState").GetString().ShouldBe("Unavailable");
+                bool complete = operation == "conversation-start" && change == "none";
+                context.GetProperty("setup").ValueKind.ShouldBe(complete ? JsonValueKind.Object : JsonValueKind.Null);
+                context.GetProperty("snapshot").GetProperty("responseState").GetString().ShouldBe(complete ? "Complete" : "Unavailable");
             }
             else response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
             raw.ShouldNotContain("changed-protected-name");

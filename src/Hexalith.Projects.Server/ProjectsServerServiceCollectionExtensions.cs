@@ -246,6 +246,11 @@ public static class ProjectsServerServiceCollectionExtensions
         services.RemoveAll<IReadModelStore>();
         services.RemoveAll<InMemoryProjectReadModelStore>();
         services.AddEventStoreReadModelStore();
+        // Verify replay input through the existing authenticated Projects range-read authority.
+        // Owner route enrollment, writer activation and workload allow-lists remain deployment-owned.
+        services.AddEventStoreGatewayAuthoritativeEventStreamReader(ProjectsServerModule.DomainName);
+        services.TryAddSingleton<IConversationStartSetupCurrentProofSource>(provider =>
+            new ConversationStartSetupCurrentProofSource(provider.GetRequiredService<IHttpContextAccessor>()));
         services.AddSingleton<IAsyncDomainProjectionHandler, ConversationStartSetupProjectionHandler>();
         services.AddSingleton<ProjectReadProjectionHandler>();
         services.AddSingleton<IAsyncDomainProjectionHandler>(sp => sp.GetRequiredService<ProjectReadProjectionHandler>());

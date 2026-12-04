@@ -481,8 +481,18 @@ The UI.Contracts project owns generation; retained generated output lives under
 - **Rebuild behavior:** N/A — the projector is pure and has no stored state. Re-running the policy
   with the same inputs is the "rebuild" mechanism.
 - **Runtime store:** N/A. The wire body is computed per request from `ProjectContext.Setup`.
-- **Freshness semantics:** inherits `ObservedAt` and `Freshness` from the policy's outer outcome.
-  Empty references-evidence is passed to the policy explicitly (no sibling-ACL calls on the
+- **Freshness semantics:** the retained adapter preserves the policy's computation-time `ObservedAt`.
+  It reports `Stale` for the unproven journal row and keeps the exact authorized global-position
+  watermark. The supported query instead checks the durable `projects-conversation-start-setup`
+  row at `{tenant}:projects:{project}`. The terminal SDK rebuild batch binds that row
+  to the compact owner selection at `{tenant}:projects:{project}:owner` in the same store.
+  The selection contains only the digest of that exact row and its native prefix, not its setup.
+  The receipt binds logical content and batch identity. ETags only reject observed changes
+  within the authorized read. A signed inspection must report the same selection and a stable
+  lifecycle and head. A plain older row and an unenrolled route cannot admit setup. Neither
+  source proof substitutes for authorization. Ordinary setup delivery remains incremental.
+  Authenticated owner qualification still requires an enrolled host and operator bootstrap.
+  Empty references-evidence is passed to the retained policy explicitly (no sibling-ACL calls on the
   conversation-start fast path — by handler-signature construction, asserted by the
   `GetConversationStartSetup_DoesNotCallSiblingAcls` Tier-2 regression guard).
 - **Leakage boundary:** asserted by three Story-3.5-specific wire-shape invariants

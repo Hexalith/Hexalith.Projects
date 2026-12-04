@@ -22,6 +22,8 @@ using Hexalith.Projects.Projections.ProjectDetail;
 using Hexalith.Projects.Server.Projections.ConversationStartSetup;
 using Hexalith.Projects.Server.Conversations;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Hexalith.EventStore.Contracts.Projections;
 
 /// <summary>
 /// Shared zero-write Get/Explain assembly over persisted Project detail and the pure allowlist.
@@ -32,7 +34,8 @@ public sealed class ProjectContextQueryExecutor(
     ProjectQueryEnvelopePrincipalBinding principalBinding,
     ProjectContextInclusionPolicy inclusionPolicy,
     IProjectConversationMembershipDirectory? membership = null,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    IConversationStartSetupCurrentProofSource? setupProofs = null)
 {
     /// <summary>Preserves the original constructor; callers without native evidence remain unavailable.</summary>
     public ProjectContextQueryExecutor(IReadModelStore readModelStore, ProjectAuthorizationGate authorizationGate,
@@ -44,6 +47,12 @@ public sealed class ProjectContextQueryExecutor(
         ProjectQueryEnvelopePrincipalBinding principalBinding, ProjectContextInclusionPolicy inclusionPolicy,
         IProjectConversationMembershipDirectory? membership)
         : this(readModelStore, authorizationGate, principalBinding, inclusionPolicy, membership, null) { }
+
+    /// <summary>Preserves the clock-aware constructor for existing Context and Explain callers.</summary>
+    public ProjectContextQueryExecutor(IReadModelStore readModelStore, ProjectAuthorizationGate authorizationGate,
+        ProjectQueryEnvelopePrincipalBinding principalBinding, ProjectContextInclusionPolicy inclusionPolicy,
+        IProjectConversationMembershipDirectory? membership, TimeProvider? timeProvider)
+        : this(readModelStore, authorizationGate, principalBinding, inclusionPolicy, membership, timeProvider, null) { }
 
     private readonly IReadModelStore _readModelStore = readModelStore ?? throw new ArgumentNullException(nameof(readModelStore));
     private readonly ProjectAuthorizationGate _authorizationGate = authorizationGate ?? throw new ArgumentNullException(nameof(authorizationGate));
@@ -80,6 +89,23 @@ public sealed class ProjectContextQueryExecutor(
             return ProjectContextAdmission.SafeDenial(projectId);
         }
 
+        bool setupRead = operationKind == ProjectContextOperationKind.GetConversationStartSetup;
+        string? rowETag = null;
+        async Task<ProjectDetailItem?> LoadDetailAsync(string tenantId, string target, CancellationToken token)
+        {
+            ReadModelEntry<ProjectDetailItem> read = await _readModelStore.GetAsync<ProjectDetailItem>(
+                ConversationStartSetupProjectionHandler.StoreName,
+                ConversationStartSetupProjectionHandler.Key(tenantId, target), token).ConfigureAwait(false);
+            rowETag = read.ETag;
+            return read.Value;
+        }
+
+        ProjectContextAdmission SetupUnavailable(bool authorizationCurrent)
+            => ProjectContextAdmissionAssembler.Unavailable(projectId, ProjectLifecycle.Active,
+                (timeProvider ?? TimeProvider.System).GetUtcNow(), projectVersion: 0, projectCurrent: false,
+                folderIncluded: false, setupCurrent: false, authorizationCurrent,
+                ProjectContextUnavailableCause.MissingOrStaleRequiredContext);
+
         ProjectAuthorizationResult initialAuthorization = await _authorizationGate
             .AuthorizeSupportedReadAsync(
                 projectId,
@@ -104,6 +130,7 @@ public sealed class ProjectContextQueryExecutor(
             return ProjectContextAdmission.SafeDenial(projectId);
         }
 
+        string? initialETag = rowETag;
         ProjectAuthorizationResult finalAuthorization = await _authorizationGate
             .AuthorizeSupportedReadAsync(
                 projectId,
@@ -162,9 +189,14 @@ public sealed class ProjectContextQueryExecutor(
                 ProjectContextUnavailableCause.CorruptionOrAuthorizationUncertainty);
         }
 
-        if (!HasStableProjectAuthorityMetadata(detail, finalDetail))
+        if (finalDetail.Lifecycle == ProjectLifecycle.Archived || finalDetail.TenantId != query.TenantId || finalDetail.ProjectId != projectId)
         {
             return ProjectContextAdmission.SafeDenial(projectId);
+        }
+
+        if (!HasStableProjectAuthorityMetadata(detail, finalDetail) || setupRead && initialETag != rowETag)
+        {
+            return setupRead ? SetupUnavailable(authorizationCurrent: true) : ProjectContextAdmission.SafeDenial(projectId);
         }
 
         if (HasTooManyCandidates(detail) || HasTooManyCandidates(finalDetail)
@@ -176,7 +208,7 @@ public sealed class ProjectContextQueryExecutor(
                 detail.Lifecycle,
                 asOf,
                 projectVersion: 0,
-                projectCurrent: true,
+                projectCurrent: !setupRead,
                 folderIncluded: false,
                 setupCurrent: false,
                 authorizationCurrent: true,
@@ -185,7 +217,7 @@ public sealed class ProjectContextQueryExecutor(
 
         if (!HasStableProjectAuthorityReferences(detail, finalDetail))
         {
-            return ProjectContextAdmission.SafeDenial(projectId);
+            return setupRead ? SetupUnavailable(authorizationCurrent: true) : ProjectContextAdmission.SafeDenial(projectId);
         }
 
         detail = finalDetail;
@@ -204,7 +236,7 @@ public sealed class ProjectContextQueryExecutor(
         }
 
         if (finalTenantAccess.FreshnessStatus != TenantProjectionFreshnessStatus.Fresh)
-            return ProjectContextAdmissionAssembler.Unavailable(projectId, detail.Lifecycle, asOf,
+            return setupRead ? SetupUnavailable(authorizationCurrent: false) : ProjectContextAdmissionAssembler.Unavailable(projectId, detail.Lifecycle, asOf,
                 detail.Sequence, projectCurrent: true, folderIncluded: false, setupCurrent: false,
                 authorizationCurrent: false, ProjectContextUnavailableCause.MissingOrStaleRequiredContext);
 
@@ -220,12 +252,22 @@ public sealed class ProjectContextQueryExecutor(
         bool currentMembership = !string.IsNullOrWhiteSpace(conversationId) && membership is not null
             && await membership.IsCurrentMemberAsync(query.TenantId, projectId, conversationId,
                 query.OriginalActorId ?? query.UserId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<ProjectContextConversationEvidence> conversations = currentMembership
+        string? selectedETag = rowETag;
+        var setupBefore = setupRead && currentMembership
+            ? await ReadCurrentSetupAsync(detail, selectedETag, cancellationToken).ConfigureAwait(false) : null;
+        if (setupBefore is not null)
+        {
+            currentMembership = await membership!.IsCurrentMemberAsync(query.TenantId, projectId, conversationId!,
+                query.OriginalActorId ?? query.UserId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
+        }
+
+        IReadOnlyList<ProjectContextConversationEvidence> conversations = currentMembership && (!setupRead || setupBefore is not null)
             ? await ProjectContextConversationEvidenceResolver.ResolveAsync(detail.Setup, [], conversationId, membership,
                 query.TenantId, projectId, query.OriginalActorId ?? query.UserId, query.CorrelationId, asOf, cancellationToken)
                 .ConfigureAwait(false)
             : [];
-        if (currentMembership && detail.Setup?.ReferencePolicy?.Any(static rule => rule.Kind == ProjectContextSourceKind.Conversation) == true)
+        if (currentMembership && (!setupRead || setupBefore is not null)
+            && detail.Setup?.ReferencePolicy?.Any(static rule => rule.Kind == ProjectContextSourceKind.Conversation) == true)
         {
             currentMembership = await membership!.IsCurrentMemberAsync(query.TenantId, projectId, conversationId!,
                 query.OriginalActorId ?? query.UserId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
@@ -235,15 +277,37 @@ public sealed class ProjectContextQueryExecutor(
         ProjectAuthorizationResult disclosure = await _authorizationGate.AuthorizeSupportedReadAsync(projectId,
             tenantContext, httpContext, query.CorrelationId, taskId: null, LoadDetailAsync, cancellationToken).ConfigureAwait(false);
         if (disclosure.Retryable || disclosure.IsAllowed && disclosure.TenantAccessResult is { FreshnessStatus: not TenantProjectionFreshnessStatus.Fresh })
-            return ProjectContextAdmissionAssembler.Unavailable(projectId, detail.Lifecycle, asOf, detail.Sequence,
+            return setupRead ? SetupUnavailable(authorizationCurrent: false) : ProjectContextAdmissionAssembler.Unavailable(projectId, detail.Lifecycle, asOf, detail.Sequence,
                 projectCurrent: true, folderIncluded: false, setupCurrent: false, authorizationCurrent: false,
                 ProjectContextUnavailableCause.MissingOrStaleRequiredContext);
         if (!disclosure.IsAllowed || disclosure.ProjectDetail is not { } currentDetail
             || disclosure.TenantAccessResult is not { IsAllowed: true } currentTenant
             || !HasStableTenantAuthorizationEvidence(finalTenantAccess, currentTenant)
             || !HasStableEventStoreAuthorizationEvidence(finalAuthorization.EventStoreValidationResult, disclosure.EventStoreValidationResult)
-            || disclosureDetail != JsonSerializer.Serialize(currentDetail, JsonSerializerOptions.Web))
+            || currentDetail.TenantId != query.TenantId || currentDetail.ProjectId != projectId || currentDetail.Lifecycle == ProjectLifecycle.Archived)
             return ProjectContextAdmission.SafeDenial(projectId);
+        if (disclosureDetail != JsonSerializer.Serialize(currentDetail, JsonSerializerOptions.Web) || setupRead && rowETag != selectedETag)
+            return setupRead ? SetupUnavailable(authorizationCurrent: true) : ProjectContextAdmission.SafeDenial(projectId);
+        if (setupRead)
+        {
+            // Bracket final Project authority with stable owner evidence. The second proof is
+            // also an awaited dependency, so recheck exact membership and both persisted ETags afterwards.
+            if (!currentMembership || setupBefore is null)
+                return SetupUnavailable(authorizationCurrent: currentMembership);
+            var setupAfter = await ReadCurrentSetupAsync(currentDetail, selectedETag, cancellationToken).ConfigureAwait(false);
+            if (setupAfter != setupBefore)
+                return SetupUnavailable(authorizationCurrent: true);
+            currentMembership = await membership!.IsCurrentMemberAsync(query.TenantId, projectId, conversationId!,
+                query.OriginalActorId ?? query.UserId, query.CorrelationId, cancellationToken).ConfigureAwait(false);
+            if (!currentMembership)
+                return SetupUnavailable(authorizationCurrent: false);
+            bool stablePublication = await ReadSelectedSetupAsync(currentDetail, selectedETag, cancellationToken).ConfigureAwait(false)
+                is { } confirmation && confirmation.SelectionETag == setupBefore.Value.SelectionETag
+                && confirmation.Owner == setupBefore.Value.Proof.Owner.Selection && confirmation.Source == setupBefore.Value.Proof.Source;
+            if (!_principalBinding.TryBind(query, out _)) return ProjectContextAdmission.SafeDenial(projectId);
+            if (!stablePublication)
+                return SetupUnavailable(authorizationCurrent: true);
+        }
         detail = currentDetail;
         finalTenantAccess = currentTenant;
         if (!currentMembership)
@@ -275,16 +339,61 @@ public sealed class ProjectContextQueryExecutor(
             ownerBackedTrustAvailable: false));
     }
 
-    private async Task<ProjectDetailItem?> LoadDetailAsync(
-        string tenantId,
-        string projectId,
-        CancellationToken cancellationToken)
-        => (await _readModelStore
-            .GetAsync<ProjectDetailItem>(
+    private async Task<(ProjectionCurrentProof Proof, string SelectionETag)?> ReadCurrentSetupAsync(ProjectDetailItem detail, string? authorizedETag, CancellationToken cancellationToken)
+    {
+        if (setupProofs is null) return null;
+        try
+        {
+            if (await ReadSelectedSetupAsync(detail, authorizedETag, cancellationToken).ConfigureAwait(false) is not { } exact) return null;
+
+            ProjectionCurrentProof? current = await setupProofs.InspectAsync(exact.Owner, cancellationToken).ConfigureAwait(false);
+            var receipt = new ReadModelBatchScope(ConversationStartSetupProjectionHandler.StoreName, exact.Owner.TenantId,
+                exact.Owner.Domain, exact.Owner.AggregateId, "rebuild", exact.Owner.BatchId);
+            if (current is not { Owner: { } owner } || current.Source != exact.Source || owner.Selection != exact.Owner
+                || owner.ReceiptIdentity != receipt.ComputeScopeHash() || string.IsNullOrWhiteSpace(owner.ReceiptFingerprint)
+                || !IsCanonicalDigest(current.CatalogFingerprint))
+                return null;
+
+            return await ReadSelectedSetupAsync(detail, authorizedETag, cancellationToken).ConfigureAwait(false) == exact
+                ? (current, exact.SelectionETag) : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException
+            or NotSupportedException or HttpRequestException or OperationCanceledException or Dapr.DaprException
+            or System.IO.IOException or System.Security.Cryptography.CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<(ProjectionOwnerSelection Owner, Hexalith.EventStore.Contracts.Streams.NativeSourceProof Source, string SelectionETag)?>
+        ReadSelectedSetupAsync(ProjectDetailItem detail, string? authorizedETag, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(authorizedETag)) return null;
+        try
+        {
+            ReadModelEntry<JsonObject> row = await _readModelStore.GetCompactedAsync<JsonObject>(
                 ConversationStartSetupProjectionHandler.StoreName,
-                ConversationStartSetupProjectionHandler.Key(tenantId, projectId),
-                cancellationToken)
-            .ConfigureAwait(false)).Value;
+                ConversationStartSetupProjectionHandler.Key(detail.TenantId, detail.ProjectId), cancellationToken).ConfigureAwait(false);
+            if (row.ETag != authorizedETag || row.Value is null) return null;
+
+            var selection = await _readModelStore.GetCompactedAsync<ConversationStartSetupProjectionSelection>(
+                ConversationStartSetupProjectionHandler.StoreName,
+                ConversationStartSetupProjectionHandler.SelectionKey(detail.TenantId, detail.ProjectId), cancellationToken).ConfigureAwait(false);
+            return !string.IsNullOrEmpty(selection.ETag)
+                && ConversationStartSetupProjectionRecord.Read(row.Value, detail, selection.Value) is { } exact
+                ? (exact.Owner, exact.Source, selection.ETag) : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or ArgumentException
+            or NotSupportedException or HttpRequestException or OperationCanceledException or Dapr.DaprException or System.IO.IOException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsCanonicalDigest(string? digest)
+        => digest is { Length: 64 } && digest.All(Uri.IsHexDigit);
 
     private static bool TargetsMatch(QueryEnvelope query, string projectId)
     {
