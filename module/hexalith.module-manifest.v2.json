@@ -264,6 +264,15 @@
           "executionTimeoutSeconds": 300,
           "stopTimeoutSeconds": 90,
           "mode": "source"
+        },
+        {
+          "name": "durable-story-7-1-package",
+          "executor": "mtp",
+          "entry": "tests/Hexalith.Projects.Platform.IntegrationTests/Hexalith.Projects.Platform.IntegrationTests.csproj",
+          "reportFormat": "trx",
+          "executionTimeoutSeconds": 300,
+          "stopTimeoutSeconds": 90,
+          "mode": "package"
         }
       ]
     }
