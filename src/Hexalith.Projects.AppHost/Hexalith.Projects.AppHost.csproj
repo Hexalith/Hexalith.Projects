@@ -42,8 +42,29 @@
     <PackageReference Include="CommunityToolkit.Aspire.Hosting.Dapr" />
     <PackageReference Include="Hexalith.EventStore.Aspire" Condition="'$(UseHexalithProjectReferences)' != 'true'" />
   </ItemGroup>
+  <ItemGroup Condition="'$(UseHexalithProjectReferences)' != 'true'">
+    <PackageDownload Include="Hexalith.Builds.Module.Cli" Version="[$(HexalithBuildsModuleCliVersion)]" />
+    <Reference Include="Hexalith.Builds.Tooling">
+      <HintPath>$(NuGetPackageRoot)/hexalith.builds.module.cli/$(HexalithBuildsModuleCliVersion)/tools/net11.0/any/Hexalith.Builds.Tooling.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Hexalith.Projects.Integration.Tests" />
   </ItemGroup>
-  <Import Project="../PlatformMtlsHelpers.targets" Condition="'$(UseHexalithProjectReferences)' == 'true'" />
+  <Target Name="RecordProjectsPackageRuntimeTargets" BeforeTargets="GetAssemblyAttributes"
+          Condition="'$(Configuration)' == 'Release' and '$(UseHexalithProjectReferences)' != 'true'">
+    <ItemGroup>
+      <_ProjectsRuntimeProject Include="@(ProjectReference)"
+                               Condition="'%(ProjectReference.IsAspireProjectResource)' != 'false' Or '%(ProjectReference.Filename)' == 'Hexalith.Projects.E2E.Fixtures'" />
+    </ItemGroup>
+    <MSBuild Projects="@(_ProjectsRuntimeProject)" Targets="GetTargetPath"
+             Properties="Configuration=Release;UseHexalithProjectReferences=false;UseNuGetDeps=true">
+      <Output TaskParameter="TargetOutputs" ItemName="_ProjectsRuntimeTarget" />
+    </MSBuild>
+    <ItemGroup>
+      <AssemblyMetadata Include="ProjectsRuntimeTarget:%(_ProjectsRuntimeTarget.MSBuildSourceProjectFile)" Value="%(_ProjectsRuntimeTarget.FullPath)" />
+    </ItemGroup>
+  </Target>
+  <Import Project="../PlatformMtlsHelpers.targets" />
 </Project>

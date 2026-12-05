@@ -21,8 +21,9 @@ internal static class PackageFixtureRun
     internal static async Task RunAsync(string[] arguments, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (arguments.Length != 2 || arguments[0] != "--root")
-            throw new ArgumentException("Expected --root <Projects repository root>.");
+        bool browserOnly = arguments.Length == 3 && arguments[2] == "--actual-owner-browser-only";
+        if ((arguments.Length != 2 && !browserOnly) || arguments[0] != "--root")
+            throw new ArgumentException("Expected --root <Projects repository root> [--actual-owner-browser-only].");
         string root = Path.GetFullPath(arguments[1]);
         if (!File.Exists(Path.Combine(root, "Hexalith.Projects.CI.slnx")))
             throw new InvalidOperationException("Package fixture repository root is missing.");
@@ -42,6 +43,17 @@ internal static class PackageFixtureRun
                 workspace, staticCheck.Token, printOutput: true).ConfigureAwait(false);
         }
         List<string> nativeCompleted = [];
+        if (browserOnly)
+        {
+            string resultFile = Environment.GetEnvironmentVariable("E2E_BROWSER_RESULT_FILE")
+                ?? throw new InvalidOperationException("The selected browser phase requires a private result path.");
+            if (!Path.IsPathFullyQualified(resultFile) || File.Exists(resultFile))
+                throw new InvalidOperationException("The selected browser phase requires a new absolute result path.");
+            string? failure = await RunPhaseAsync(root, entryPoint, true, "browser", nativeCompleted, cancellationToken, resultFile).ConfigureAwait(false);
+            Console.WriteLine("[package-fixtures] phase-cleanup-verified=browser");
+            if (failure is not null) throw new InvalidOperationException("Package fixture phase failed: " + failure);
+            return;
+        }
         IReadOnlyList<string> failedPhases = await PackagePhaseSequence.RunAsync(new[]
         {
             (true, "main"), (true, "duplicate"), (true, "full-replay"),
@@ -58,7 +70,7 @@ internal static class PackageFixtureRun
     // A returned assertion category proves that every await-using scope has disposed.
     // Stop/disposal/removal exceptions escape this method and prohibit later allocation.
     private static async Task<string?> RunPhaseAsync(string root, Type entryPoint, bool actualOwners, string scenario,
-        List<string> nativeCompleted, CancellationToken cancellationToken)
+        List<string> nativeCompleted, CancellationToken cancellationToken, string? browserResultFile = null)
     {
         string? failureCategory = null;
         string workspace = Path.Combine(root, "tests/e2e");
@@ -80,6 +92,7 @@ internal static class PackageFixtureRun
             using (CancellationTokenSource startup = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token))
             {
                 startup.CancelAfter(TimeSpan.FromMinutes(5));
+                Console.WriteLine("[package-fixtures] phase-activation=" + scenario);
                 await factory.StartAsync(startup.Token).ConfigureAwait(false);
                 application = factory.Application ?? throw new InvalidOperationException("AppHost did not publish its built application.");
                 string[] resources = actualOwners
@@ -87,7 +100,9 @@ internal static class PackageFixtureRun
                     : ["eventstore", "tenants", "projects", "projects-workers", "projects-ui", "conversations", "folders", "memories", "live-fixtures"];
                 foreach (string resource in resources)
                     await application.ResourceNotifications.WaitForResourceHealthyAsync(resource, startup.Token).ConfigureAwait(false);
-                await VerifyTelemetryAsync(factory, application, scratch, startup.Token).ConfigureAwait(false);            }
+                await VerifyTelemetryAsync(factory, application, scratch, startup.Token).ConfigureAwait(false);
+                Console.WriteLine("[package-fixtures] phase-ready=" + scenario);
+            }
             FixtureProductChecks checks = new(inputs, scratch, factory);
             await checks.VerifyBootstrapAsync(root, timeout.Token).ConfigureAwait(false);
             if (actualOwners && scenario != "browser")
@@ -139,7 +154,7 @@ internal static class PackageFixtureRun
             };
             if (actualOwners)
                 await BrowserAsync("actual-owner", ["specs/projects-supported-read-browser.spec.ts"], ["--workers", "1"],
-                    workspace, browser, inputs, scratch, timeout.Token).ConfigureAwait(false);
+                    workspace, browser, inputs, scratch, timeout.Token, browserResultFile).ConfigureAwait(false);
             else
             {
                 foreach ((string phase, string[] selectors, string[] extra) in new[]
@@ -239,13 +254,15 @@ internal static class PackageFixtureRun
     }
 
     private static async Task BrowserAsync(string phase, string[] selectors, string[] extra, string workspace,
-        Dictionary<string, string> environment, FixtureInputs inputs, FixtureScratch scratch, CancellationToken cancellationToken)
+        Dictionary<string, string> environment, FixtureInputs inputs, FixtureScratch scratch, CancellationToken cancellationToken,
+        string? browserResultFile = null)
     {
         environment["E2E_RUN_ID"] = phase == "actual-owner" ? scratch.Isolation : scratch.Isolation + "-" + phase;
         environment["E2E_FIXTURE_RETRY_PROBE"] = phase == "retry" ? "1" : "0";
         environment["E2E_FIXTURE_RETRY_DIRECTORY"] = scratch.File("retry-probes");
         environment["E2E_PROPOSAL_OBSERVATIONS_FILE"] = scratch.File(phase + "-proposal-observations.jsonl");
         environment["E2E_PACKAGE_OUTPUT"] = scratch.File(phase + "-output");
+        environment["E2E_BROWSER_RESULT_FILE"] = browserResultFile ?? scratch.File(phase + "-result.json");
         string[] arguments = [Path.Combine(workspace, "node_modules/@playwright/test/cli.js"), "test", .. selectors,
             "--project", "chromium", "--workers", "2", "--retries", "0", .. extra];
         string output = await FixtureProcess.RunAsync("node", arguments, workspace, cancellationToken,

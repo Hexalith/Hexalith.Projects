@@ -5,6 +5,10 @@
 
 namespace Hexalith.Projects.AppHost;
 
+using global::Aspire.Hosting;
+using global::Aspire.Hosting.ApplicationModel;
+using global::Aspire.Hosting.Dotnet;
+
 /// <summary>
 /// Shared helpers for the Hexalith.Projects Aspire AppHost.
 /// </summary>
@@ -14,6 +18,20 @@ public static class ProjectsAppHost
     /// Gets the module name used in host diagnostics.
     /// </summary>
     public static string Name => "Hexalith.Projects.AppHost";
+
+    /// <summary>Selects the built runtime artifact without changing source runs or published composition.</summary>
+    internal static IResourceBuilder<DotnetProjectResource> AddRuntimeProject(
+        IDistributedApplicationBuilder builder, string name, string projectPath, bool hasExplicitHttp = false, string? healthPath = null)
+    {
+#if !SUPPORTED_PROJECT_READ_SOURCE
+        if (builder.ExecutionContext.IsRunMode)
+        {
+            var application = ProjectsPackageRuntimeProject.Add(builder, name, projectPath, !hasExplicitHttp);
+            return healthPath is null || hasExplicitHttp ? application : application.WithHttpHealthCheck(healthPath);
+        }
+#endif
+        return builder.AddDotnetProject(name, projectPath);
+    }
 
     /// <summary>Resolves the Dapr components directory from AppHostDirectory first, then current directory.</summary>
     /// <param name="appHostDirectory">The Aspire AppHost directory.</param>

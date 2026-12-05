@@ -49,7 +49,6 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
         }).Order(StringComparer.Ordinal).ShouldBe(ManifestCallbacks());
     }
 
-#if SUPPORTED_PROJECT_READ_SOURCE
     /// <summary>Pins the receiver grants, workload binding, owner proof trust, credential skip and secret persistence.</summary>
     /// <param name="persistent">Whether the local Keycloak resource persists across sessions.</param>
     [Theory]
@@ -63,6 +62,22 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
         IResource gateway = Resource(builder, "eventstore");
         IResource projects = Resource(builder, "projects");
         IResource tenants = Resource(builder, "tenants");
+#if !SUPPORTED_PROJECT_READ_SOURCE
+        foreach (IResource application in new[] { gateway, projects, tenants, Resource(builder, "projects-workers"), Resource(builder, "projects-ui") })
+        {
+            var runtime = application.Annotations.OfType<Hexalith.Projects.AppHost.ProjectsPackageRuntimeProject>().ShouldHaveSingleItem();
+            runtime.SuppressBuild.ShouldBeTrue();
+            File.Exists(runtime.TargetPath).ShouldBeTrue();
+            File.Exists(Path.ChangeExtension(runtime.TargetPath, "deps.json")).ShouldBeTrue();
+            string.Equals(Path.GetFileNameWithoutExtension(runtime.ProjectPath), Path.GetFileNameWithoutExtension(runtime.TargetPath),
+                StringComparison.Ordinal).ShouldBeTrue();
+        }
+#endif
+        string[] controlPlane = ["dapr-sentry", "dapr-placement-mtls", "dapr-scheduler-mtls"];
+        foreach (string resource in controlPlane)
+        {
+            Resource(builder, resource).ShouldBeAssignableTo<ContainerResource>();
+        }
         var gatewayEnvironment = await EnvironmentAsync(gateway, builder.ExecutionContext).ConfigureAwait(true);
         var projectsEnvironment = await EnvironmentAsync(projects, builder.ExecutionContext).ConfigureAwait(true);
         var tenantsEnvironment = await EnvironmentAsync(tenants, builder.ExecutionContext).ConfigureAwait(true);
@@ -173,6 +188,18 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
         Messages(failure).ShouldContain("Projects:DevelopmentRouteCatalog requires owner custody for the selected Redis backend.");
     }
 
+    /// <summary>Refuses the scheduled fixture profile unless the host has the separate ordinary qualification custody.</summary>
+    [Fact]
+    public async Task ScheduledCompatibilityWithoutQualificationCustodyRefusesAsync()
+    {
+        Dictionary<string, string?> inputs = Inputs(persistent: false);
+        inputs["Projects:E2E:LiveFixtures"] = "true";
+        inputs[Prefix + "Qualification:ScheduledCompatibility"] = "true";
+
+        Exception failure = await Should.ThrowAsync<Exception>(() => CreateAsync(inputs)).ConfigureAwait(true);
+        Messages(failure).ShouldContain("Scheduled compatibility requires private ordinary qualification custody.");
+    }
+
     /// <summary>Refuses an incomplete workload binding before the private catalog inputs are created.</summary>
     /// <param name="key">The omitted workload binding input.</param>
     [Theory]
@@ -234,15 +261,6 @@ public sealed class OrdinaryRunModeCompositionTests : IDisposable
         Directory.Exists(Path.Combine(_directory, "realm")).ShouldBeFalse();
         Directory.Exists(custody).ShouldBeFalse();
     }
-#else
-    /// <summary>Pins the recorded package-mode decision: the ordinary run refuses and names the source-build requirement.</summary>
-    [Fact]
-    public async Task PackageModeOrdinaryRunRefusesWithTheSourceBuildRequirementAsync()
-    {
-        Exception failure = await Should.ThrowAsync<Exception>(() => CreateAsync(Inputs(persistent: false))).ConfigureAwait(true);
-        Messages(failure).ShouldContain(message => message.Contains("only from a local Debug source build", StringComparison.Ordinal));
-    }
-#endif
 
     /// <inheritdoc />
     public void Dispose() => Directory.Delete(_directory, recursive: true);

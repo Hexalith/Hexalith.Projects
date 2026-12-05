@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Managed live AppHost E2E lane. This runner is the only lifecycle owner: it enables the explicit
-# fixture profile, starts the exact Projects AppHost, waits for every required resource, describes
-# the resource graph exactly once, exports the dynamically assigned endpoints, runs the startup/auth
-# smoke and the full Chromium suite with two workers and zero skips, and always stops that AppHost.
+# Select the scheduled Release package lane or one of the local Debug/source lanes.
+# Each selected runner owns its own AppHost lifecycle.
 set -Eeuo pipefail
 
 repository_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 apphost="$repository_root/src/Hexalith.Projects.AppHost/Hexalith.Projects.AppHost.csproj"
 resource_timeout_seconds="${E2E_RESOURCE_TIMEOUT_SECONDS:-600}"
+if test "${CI:-false}" = true; then
+    exec python3 -B "$repository_root/tools/qualification/run_scheduled_package_e2e.py"
+fi
 # The local default owns a fresh backend and its complete private catalog/workload enrollment.
-# Scheduled CI retains its package-reference path; local shared compatibility is explicit.
-if test "${CI:-false}" != true && test "${E2E_SHARED_APPHOST:-0}" != 1 && test "${E2E_SUPPORTED_READS_ONLY:-0}" != 1; then
+# Local shared compatibility is explicit.
+if test "${E2E_SHARED_APPHOST:-0}" != 1 && test "${E2E_SUPPORTED_READS_ONLY:-0}" != 1; then
     exec run-with-temp python3 -B "$repository_root/references/Hexalith.Platform/infrastructure/keycloak-workload-binding/run_owned.py" \
         --owner disposable-projects-acceptance --lifetime-seconds 7200 -- \
         python3 -B "$repository_root/tools/qualification/run_live_project_fixtures.py" \
@@ -83,11 +84,7 @@ source "$repository_root/scripts/prepare-projects-source.sh"
 unset BASE_URL API_URL EVENTSTORE_API_URL KEYCLOAK_URL FIXTURE_API_URL TEST_TENANT_ID TEST_PRINCIPAL_ID
 
 cd "$repository_root"
-if test "${CI:-false}" != true; then
-    projects_prepare_source "$repository_root" "$source_workspace" || exit 2
-else
-    projects_reference_roots "$repository_root"
-fi
+projects_prepare_source "$repository_root" "$source_workspace" || exit 2
 # Never adopt an AppHost this runner did not start: a running instance would be stopped by this run's
 # teardown and could mask a broken start. `aspire describe` exits 0 with empty JSON when nothing runs,
 # so ownership is decided on the described resources, not the exit status.

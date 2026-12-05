@@ -9,8 +9,10 @@ using global::Aspire.Hosting.ApplicationModel;
 using global::Aspire.Hosting.Dotnet;
 using CommunityToolkit.Aspire.Hosting.Dapr;
 using Hexalith.EventStore.Aspire;
+using Hexalith.EventStore.Contracts.Routing;
 using Hexalith.EventStore.ServiceDefaults.Routing;
 using Hexalith.Projects.Aspire;
+using Hexalith.Projects.PackageFixtures.AppHost;
 using Microsoft.Extensions.Configuration;
 
 /// <summary>Enrolls the ordinary local topology using the owner's retained catalog custody.</summary>
@@ -26,16 +28,11 @@ internal static class ProjectsLocalDevelopmentCatalog
         string daprNamespace = "default",
         string? qualificationDirectory = null)
     {
-#if SUPPORTED_PROJECT_READ_SOURCE
         var custody = builder.Configuration.GetSection("Projects:DevelopmentRouteCatalog")
             .Get<DevelopmentRouteCatalogCompositionOptions>()
             ?? throw new InvalidOperationException("Projects:DevelopmentRouteCatalog requires owner custody for the selected Redis backend.");
-        string projectOutput = OwnerOutput(projects);
-        Assembly projectOwner = Load(Path.Combine(projectOutput, "Hexalith.Projects.Contracts.dll"));
-        Assembly projectAdapters = Load(Path.Combine(projectOutput, "Hexalith.Projects.EventStoreExtensions.dll"));
-        string tenantOutput = OwnerOutput(tenants);
-        Assembly tenantOwner = Load(Path.Combine(tenantOutput, "Hexalith.Tenants.Contracts.dll"));
-        Assembly tenantAdapters = Load(Path.Combine(tenantOutput, "Hexalith.Tenants.Server.dll"));
+        var (projectOwner, projectAdapters) = LoadOwner(projects, "Hexalith.Projects.Contracts.dll", "Hexalith.Projects.EventStoreExtensions.dll");
+        var (tenantOwner, tenantAdapters) = LoadOwner(tenants, "Hexalith.Tenants.Contracts.dll", "Hexalith.Tenants.Server.dll");
 
         _ = projects.WithEnvironment("Projects__DevelopmentRouteCatalog__Enabled", "true");
         var setupStore = builder.AddDaprComponent("projects-conversation-start-setup", "state.redis")
@@ -101,13 +98,8 @@ internal static class ProjectsLocalDevelopmentCatalog
         {
             componentDirectory.Delete(recursive: true);
         }
-#else
-        throw new InvalidOperationException("The ordinary local topology composes its route catalog only from a local Debug source build "
-            + "(UseHexalithProjectReferences=true, without CI=true), so package mode cannot start it.");
-#endif
     }
 
-#if SUPPORTED_PROJECT_READ_SOURCE
     private static void ConfigureWorkloadBinding(
         IDistributedApplicationBuilder builder,
         IResourceBuilder<DotnetProjectResource> gateway,
@@ -167,9 +159,27 @@ internal static class ProjectsLocalDevelopmentCatalog
         }
     }
 
-    private static string OwnerOutput(IResourceBuilder<DotnetProjectResource> resource)
+    private static (Assembly Owner, Assembly Adapters) LoadOwner(
+        IResourceBuilder<DotnetProjectResource> resource, string ownerAssembly, string adapterAssembly)
     {
-        string projectPath = resource.Resource.GetProjectMetadata().ProjectPath;
+        IProjectMetadata metadata = resource.Resource.GetProjectMetadata();
+        if (metadata is ProjectsPackageRuntimeProject package)
+        {
+            string directory = Path.GetDirectoryName(package.TargetPath)!;
+            var context = new PackageOwnerLoadContext(package.TargetPath);
+            Assembly owner = context.LoadOwner(Path.Combine(directory, ownerAssembly));
+            Assembly adapters = context.LoadOwner(Path.Combine(directory, adapterAssembly));
+            // Resolve the owner's SDK attribute and declaration types before the catalog
+            // composer wraps dependency-resolution failures as an unavailable inventory.
+            foreach (var source in owner.GetCustomAttributes<RouteCatalogDeclarationSourceAttribute>())
+            {
+                _ = source.SourceType.GetProperty("Routes", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+            }
+
+            return (owner, adapters);
+        }
+
+        string projectPath = metadata.ProjectPath;
         string projectName = Path.GetFileNameWithoutExtension(projectPath);
         string executableName = projectName + ".dll";
         var appHostOutput = new DirectoryInfo(AppContext.BaseDirectory);
@@ -184,10 +194,11 @@ internal static class ProjectsLocalDevelopmentCatalog
             : Path.Combine(Path.GetDirectoryName(projectPath)!, "bin", "Debug", "net11.0", executableName);
         if (!File.Exists(path))
         {
-            throw new InvalidOperationException("Build the selected Debug source owner before composing its catalog: " + path);
+            throw new InvalidOperationException("The selected owner assembly is missing: " + Path.GetFileName(path));
         }
 
-        return Path.GetDirectoryName(path)!;
+        string output = Path.GetDirectoryName(path)!;
+        return (Load(Path.Combine(output, ownerAssembly)), Load(Path.Combine(output, adapterAssembly)));
     }
 
     private static Assembly Load(string path)
@@ -198,13 +209,12 @@ internal static class ProjectsLocalDevelopmentCatalog
         }
 
         Assembly loaded = Assembly.LoadFrom(path);
-        if (!System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(loaded.Location)).AsSpan()
-            .SequenceEqual(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))))
+        if (!SHA256.HashData(File.ReadAllBytes(loaded.Location)).AsSpan()
+            .SequenceEqual(SHA256.HashData(File.ReadAllBytes(path))))
         {
             throw new InvalidOperationException("The loaded owner differs from the selected executable artifact.");
         }
 
         return loaded;
     }
-#endif
 }

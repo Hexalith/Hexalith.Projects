@@ -37,6 +37,7 @@ string? qualificationDirectory = builder.Configuration[qualification + "Director
 string? qualificationPassword = null;
 string daprNamespace = "default";
 HexalithEventStoreSecurityOptions? securityOptions = null;
+bool scheduledCompatibility = builder.Configuration.GetValue<bool>(qualification + "ScheduledCompatibility");
 if (qualificationDirectory is not null)
 {
     string selectedTenant = builder.Configuration[qualification + "Tenant"] ?? string.Empty;
@@ -45,7 +46,7 @@ if (qualificationDirectory is not null)
     if (!OperatingSystem.IsLinux() || !builder.Environment.IsDevelopment() || !builder.ExecutionContext.IsRunMode
         || builder.Configuration.GetValue<bool>("KeycloakPersistent") || !builder.Configuration.GetValue<bool>("EnableKeycloak")
         || IsolatedLiveE2EFixtureProfile.IsEnabled(builder.Configuration) || SupportedProjectReadFixtureProfile.IsEnabled(builder.Configuration)
-        || ProjectsLiveE2EFixtureProfile.IsEnabled(builder.Configuration)
+        || ProjectsLiveE2EFixtureProfile.IsEnabled(builder.Configuration) != scheduledCompatibility
         || !Path.IsPathFullyQualified(qualificationDirectory) || new DirectoryInfo(qualificationDirectory).LinkTarget is not null
         || (File.GetUnixFileMode(qualificationDirectory) & (UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
             | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0
@@ -67,15 +68,35 @@ if (qualificationDirectory is not null)
     user["enabled"] = true;
     user["attributes"]!["tenants"] = new JsonArray(JsonValue.Create(selectedTenant));
     user["attributes"]!["current_tenant"] = new JsonArray(JsonValue.Create(selectedTenant));
+    if (scheduledCompatibility)
+    {
+        // The scheduled browser fixture exercises the same Project operations as the
+        // existing local test account, but only in this freshly provisioned tenant.
+        JsonArray permissions = user["attributes"]!["permissions"]!.AsArray();
+        JsonNode browserRole = realm["users"]!.AsArray().Single(item => item!["id"]!.GetValue<string>() == "admin-user")!;
+        HashSet<string> granted = permissions.Select(item => item!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        foreach (var permission in browserRole["attributes"]!["permissions"]!.AsArray())
+        {
+            string value = permission!.GetValue<string>();
+            if (value.StartsWith("projects:", StringComparison.Ordinal) && granted.Add(value)) permissions.Add(value);
+        }
+
+        permissions.Add("tenants:refresh-access");
+    }
     File.WriteAllBytes(Path.Combine(realmDirectory, realmFile), JsonSerializer.SerializeToUtf8Bytes(realm));
     securityOptions = new() { RealmImportPath = realmDirectory };
 
     accessControlConfigPath = Path.Combine(qualificationDirectory, "discovery.json");
     builder.Configuration["Dapr:Mtls:CertificateDirectory"] = Path.Combine(qualificationDirectory, "mtls");
 }
+else if (scheduledCompatibility)
+{
+    throw new InvalidOperationException("Scheduled compatibility requires private ordinary qualification custody.");
+}
 HexalithEventStoreSecurityResources? security = builder.AddHexalithEventStoreSecurity(securityOptions);
 
-IResourceBuilder<DotnetProjectResource> eventStore = builder.AddDotnetProject(ProjectsAspireModule.EventStoreAppId, new Projects.Hexalith_EventStore().ProjectPath);
+IResourceBuilder<DotnetProjectResource> eventStore = ProjectsAppHost.AddRuntimeProject(
+    builder, ProjectsAspireModule.EventStoreAppId, new Projects.Hexalith_EventStore().ProjectPath, healthPath: "/alive");
 ConfigureProjectsEventStoreDomainRegistrations(eventStore);
 if (ProjectsLiveE2EFixtureProfile.IsEnabled(builder.Configuration))
 {
@@ -87,7 +108,8 @@ if (ProjectsLiveE2EFixtureProfile.IsEnabled(builder.Configuration))
         "250");
 }
 
-IResourceBuilder<DotnetProjectResource> tenants = builder.AddDotnetProject(ProjectsAspireModule.TenantsAppId, new Projects.Hexalith_Tenants().ProjectPath);
+IResourceBuilder<DotnetProjectResource> tenants = ProjectsAppHost.AddRuntimeProject(
+    builder, ProjectsAspireModule.TenantsAppId, new Projects.Hexalith_Tenants().ProjectPath, healthPath: "/alive");
 _ = eventStore
     .WithReference(tenants)
     .WaitFor(tenants);
@@ -96,17 +118,24 @@ _ = eventStore
 // projection goes "stale" once a few minutes pass without new tenant events, so project create/list
 // start failing (safe-denial / read-model-unavailable) even though access is valid. Production keeps
 // the tight defaults; here we set a generous budget so a seeded tenant stays usable.
-IResourceBuilder<DotnetProjectResource> projects = builder.AddDotnetProject(ProjectsAspireModule.ProjectsAppId, new Projects.Hexalith_Projects_Server().ProjectPath)
+IResourceBuilder<DotnetProjectResource> projects = ProjectsAppHost.AddRuntimeProject(
+    builder, ProjectsAspireModule.ProjectsAppId, new Projects.Hexalith_Projects_Server().ProjectPath, healthPath: "/ready")
     .WithEnvironment("Projects__TenantAccess__MutationFreshnessBudget", "7.00:00:00")
     .WithEnvironment("Projects__TenantAccess__DiagnosticStalenessBudget", "7.00:00:00");
-IResourceBuilder<DotnetProjectResource> projectsUi = builder.AddDotnetProject(ProjectsAspireModule.ProjectsUiAppId, new Projects.Hexalith_Projects_UI().ProjectPath);
+IResourceBuilder<DotnetProjectResource> projectsUi = ProjectsAppHost.AddRuntimeProject(
+    builder, ProjectsAspireModule.ProjectsUiAppId, new Projects.Hexalith_Projects_UI().ProjectPath, healthPath: "/_framework/blazor.web.js");
 // The workers host is a Dapr pub/sub subscriber (tenant + project event projections). It must expose
 // an HTTP endpoint so Aspire assigns it a managed port and wires the Dapr sidecar's --app-port; without
 // a declared endpoint the sidecar runs with app-port 0, never calls /dapr/subscribe, and no events are
 // delivered (the tenant-access + projection-journal read models stay empty). The explicit endpoint also
 // avoids the framework default :5000 (which collided with other locally-running apps).
-IResourceBuilder<DotnetProjectResource> projectsWorkers = builder.AddDotnetProject(ProjectsAspireModule.ProjectsWorkersAppId, new Projects.Hexalith_Projects_Workers().ProjectPath)
+IResourceBuilder<DotnetProjectResource> projectsWorkers = ProjectsAppHost.AddRuntimeProject(
+    builder, ProjectsAspireModule.ProjectsWorkersAppId, new Projects.Hexalith_Projects_Workers().ProjectPath, hasExplicitHttp: true)
     .WithHttpEndpoint();
+if (projectsWorkers.Resource.GetProjectMetadata() is ProjectsPackageRuntimeProject)
+{
+    _ = projectsWorkers.WithHttpHealthCheck("/ready");
+}
 
 _ = ProjectsLiveE2EFixtureProfile.AddResources(builder, projects);
 

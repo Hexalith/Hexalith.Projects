@@ -399,6 +399,88 @@ Interpretation:
 Health responses must stay metadata-only. They must not include tenant data, project names, command
 bodies, setup text, paths, tokens, secrets, raw event payloads, or sibling denial detail.
 
+## Scheduled package-mode E2E
+
+The scheduled job starts the ordinary Projects AppHost with its explicit compatibility
+fixtures. Only after readiness, Chromium smoke/full/repeat/retry, and verified
+ordinary cleanup does it run the package-fixture AppHost for the actual-owner
+Chromium proof. The separate default `test:package` nightly entry still runs its
+full package matrix, including its four native scenarios.
+
+Ordinary compatibility requires the scheduled Aspire resource readiness checks,
+Projects `/ready` and the real browser flows. The summary records EventStore
+`/ready` separately. On a fresh compatibility backend the v2 writer marker
+is not activated, so the pinned EventStore can return HTTP 503 with only
+`projection-delivery-writer-protocol` unhealthy. This does not certify EventStore
+v2 readiness. An unhealthy catalog or any unrelated failing readiness check
+still fails the job. The actual-owner package proof retains its existing writer
+activation and readiness checks.
+
+The ordinary smoke also requires the primary `/projects/{id}` Web route to
+render authorized Project data through server-side token relay. The route
+stays `Unavailable` without the existing
+[current read-cutover evidence](../read-cutover.md#selection-and-rollback).
+For this retained compatibility assertion the UI needs the approved
+`LegacyRollback` selection, its exact evidence path, SHA-256, source revision,
+and matching native security receipts. The disposable AppHost, live seed, and
+workflow retry do not provide that evidence. Do not copy stale receipts or
+enable the route without the existing approval. In the local package run
+without this input, ordinary startup and teardown passed, but the token relay
+smoke did not. The remaining browser phases did not run.
+
+[Hexalith.CiCd #18](https://github.com/Hexalith/Hexalith.CiCd/issues/18) owns the
+scheduled job integration. The job delivered before this handoff only installs
+tools/browsers and supplies the old shared-realm test account. On a fresh
+runner, it must do the following for the new entry point:
+
+- Keep `CI=true`, the pinned SDK/Dapr/Aspire/Node tuple, and only the
+  root-declared checkout inputs. Run
+  `dotnet build tests/Hexalith.Projects.Integration.Tests/Hexalith.Projects.Integration.Tests.csproj -c Release`
+  and keep the conventional `bin/Release/net11.0` output trees. This prepares
+  both AppHosts, their exact Projects, EventStore, Tenants and Folders executables,
+  the private package driver and the native assertions that seed the actual-owner
+  browser phase. Alternatively consume complete, verified same-SHA
+  artifacts. Both AppHosts encode MSBuild-evaluated absolute executable paths,
+  so outputs restored elsewhere must be rebuilt or restored at the same paths.
+  Do not point the runner at a Debug host or force sibling library references.
+- Build the pinned Platform Keycloak provider with `mvn -B -ntp package` in
+  `references/Hexalith.Platform/infrastructure/keycloak-workload-binding`.
+  Install locked Node dependencies and Chromium. Invoke the runner as the
+  **direct child** of the Platform enrollment launcher using the command below.
+  That launcher owns the process-bound lease, HTTPS trust and per-run workload
+  credentials. The Projects child creates a fresh loopback Redis instance,
+  private SQLite discovery and catalog custody. It checks the hosted Tenants
+  bootstrap receipt, then makes the disposable Keycloak user's tenant and
+  baseline Project through supported product commands. Do not copy lease
+  files between jobs or supply shared admin credentials instead.
+- Upload only the JSON from the new attempt directory under
+  `tests/e2e/scheduled-package-evidence/` (or
+  `E2E_SCHEDULED_EVIDENCE_ROOT` outside private scratch) on success and failure.
+  Include the workflow run ID, attempt and SHA in the upload name. There is
+  one summary, an ordinary lifecycle receipt, an actual-owner lifecycle
+  receipt if that phase is attempted, and JSON with counts and allowlisted
+  spec locations for attempted browser phases. A zero exit requires that all five phases passed with
+  positive counts and zero skips, and that both owned lifetimes were cleaned
+  up. Distinguish `not-started`, `no-activation-verified` and `unverified`.
+  Never upload raw output, private state, browser sessions, screenshots,
+  traces or the legacy Playwright report directories. Budget cancellation
+  time for exact teardown. A successful unconditional workflow stop cannot
+  turn an unverified runner receipt into a passing job.
+
+```bash
+run-with-temp env CI=true python3 -B references/Hexalith.Platform/infrastructure/keycloak-workload-binding/run_owned.py \
+  --owner disposable-projects-acceptance --lifetime-seconds 3600 -- \
+  bash tests/e2e/run-live-apphost.sh
+```
+
+In the workflow, use equivalent private temporary-directory custody if
+`run-with-temp` is unavailable. The Platform launcher first needs the provider
+JAR and a working Docker runtime. A failure before the Projects child launches
+is a workflow provisioning failure, not an ordinary AppHost stop result.
+Run `47255679907` is fixed at SHA
+`5a42aabc6b35186d180b66dd04e0ca26a3cf3f1d`. This repair and the CiCd handoff
+need a new SHA and a complete new scheduled run for end-to-end acceptance.
+
 ## Dead-Letter Topics
 
 Configured dead-letter topics:

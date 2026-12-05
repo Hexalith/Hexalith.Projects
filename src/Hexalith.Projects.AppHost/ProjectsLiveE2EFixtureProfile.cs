@@ -57,9 +57,16 @@ public static class ProjectsLiveE2EFixtureProfile
             throw new FileNotFoundException("The live E2E fixture project was not found.", resolvedFixtureProjectPath);
         }
 
-        IResourceBuilder<DotnetProjectResource> conversations = AddRole(builder, resolvedFixtureProjectPath, "conversations");
-        IResourceBuilder<DotnetProjectResource> folders = AddRole(builder, resolvedFixtureProjectPath, "folders");
-        IResourceBuilder<DotnetProjectResource> memories = AddRole(builder, resolvedFixtureProjectPath, "memories");
+        IResourceBuilder<DotnetProjectResource> AddFixture(string role) => fixtureProjectPath is null
+            ? ProjectsAppHost.AddRuntimeProject(builder, role, resolvedFixtureProjectPath, hasExplicitHttp: true)
+            : builder.AddDotnetProject(role, resolvedFixtureProjectPath);
+        IResourceBuilder<DotnetProjectResource> AddRole(string role) => AddFixture(role)
+            .WithEnvironment("FixtureRole", role)
+            .WithHttpEndpoint()
+            .WithHttpHealthCheck("/health");
+        IResourceBuilder<DotnetProjectResource> conversations = AddRole("conversations");
+        IResourceBuilder<DotnetProjectResource> folders = AddRole("folders");
+        IResourceBuilder<DotnetProjectResource> memories = AddRole("memories");
 
         _ = projects
             .WithReference(conversations)
@@ -69,8 +76,7 @@ public static class ProjectsLiveE2EFixtureProfile
             .WaitFor(folders)
             .WaitFor(memories);
 
-        return builder
-            .AddDotnetProject(ControlResourceName, resolvedFixtureProjectPath)
+        return AddFixture(ControlResourceName)
             .WithEnvironment("FixtureRole", "control")
             .WithEnvironment("FixtureEndpoints__Conversations", conversations.GetEndpoint("http"))
             .WithEnvironment("FixtureEndpoints__Folders", folders.GetEndpoint("http"))
@@ -85,16 +91,6 @@ public static class ProjectsLiveE2EFixtureProfile
             .WaitFor(folders)
             .WaitFor(memories);
     }
-
-    private static IResourceBuilder<DotnetProjectResource> AddRole(
-        IDistributedApplicationBuilder builder,
-        string fixtureProjectPath,
-        string role)
-        => builder
-            .AddDotnetProject(role, fixtureProjectPath)
-            .WithEnvironment("FixtureRole", role)
-            .WithHttpEndpoint()
-            .WithHttpHealthCheck("/health");
 
     private static string ResolveFixtureProjectPath(string appHostDirectory)
     {
