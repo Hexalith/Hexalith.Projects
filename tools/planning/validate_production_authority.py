@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -16,6 +17,14 @@ from typing import Any
 
 import yaml
 
+
+V7_INITIATIVE = Path("_bmad-output/initiative-projects")
+V7_AUTHORITY_SCHEMA = "hexalith.projects.production-authority.v7"
+ISOLATED_ENTRY_SCOPE = "isolated-sdk-writer-entry"
+V7_PLAN_STATES = {
+    "draft": "backlog", "ready-for-dev": "ready-for-dev", "in-progress": "in-progress",
+    "in-review": "review", "built": "review", "done": "done", "blocked": "blocked",
+}
 
 EXPECTED_PRODUCTION_EPICS = (6, 7, 8)
 HISTORICAL_EPICS = (1, 2, 3, 4, 5)
@@ -115,7 +124,7 @@ P2_PERSISTED_CASES = (
     "admission", "recovery", "provisioning", "compensation",
 )
 STORY_7_1_ENTRY_SCHEMA = "hexalith.projects.7-1-entry-acceptance.v1"
-STORY_7_1_ENTRY_SCOPE = "isolated-sdk-writer-entry"
+STORY_7_1_ENTRY_SCOPE = ISOLATED_ENTRY_SCOPE
 STORY_7_1_ENTRY_PATH = "evidence/epic7/7.1-entry-acceptance.json"
 STORY_7_1_ENTRY_ROLES = ("Projects Owner", "Solution Architect", "Test Architect")
 STORY_7_1_ENTRY_APPROVER = "Jérôme Piquot"
@@ -1090,17 +1099,186 @@ def _validate_optional_readiness_metadata(
             raise GuardViolation("accepted P1R revalidation role_decisions differ from the fixed record")
 
 
+def _v7_file(path: Path, label: str) -> str:
+    if path.is_symlink() or not path.is_file():
+        raise GuardViolation(f"{label} must be a regular file: {path}")
+    return _read_text(path, label)
+
+
+def _v7_frontmatter(path: Path, label: str) -> dict[str, Any]:
+    text = _v7_file(path, label)
+    fields = re.match(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", text, re.S)
+    if fields is None:
+        raise GuardViolation(f"{label} has no complete frontmatter: {path}")
+    return _load_yaml_text(fields[1], str(path))
+
+
+def _v7_ticket_tree(workspace_root: Path, initiative: Path) -> tuple[Any, dict[str, Any]]:
+    """Use the project's vendored BMad reader, without requiring uv or global configuration."""
+    script = workspace_root / "_bmad" / "method" / "scripts" / "tickets.py"
+    if not script.is_file():
+        raise GuardViolation(f"missing BMad v7 ticket reader: {script}")
+    try:
+        spec = importlib.util.spec_from_file_location("projects_bmad_tickets", script)
+        if spec is None or spec.loader is None:
+            raise GuardViolation(f"cannot load BMad v7 ticket reader: {script}")
+        tickets = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tickets)
+    except (ImportError, OSError, SyntaxError) as error:
+        raise GuardViolation(f"cannot load BMad v7 ticket reader: {error}") from error
+    try:
+        tickets.load_shared(argparse.Namespace(project_root=workspace_root, no_workspace=True))
+        tree = tickets.load_tree(initiative, validate_root=True)
+    except (tickets.TicketError, OSError, ValueError) as error:
+        raise GuardViolation(f"invalid BMad v7 ticket tree: {error}") from error
+    if tree["problems"]:
+        raise GuardViolation(f"invalid BMad v7 tickets: {'; '.join(tree['problems'])}")
+    return tickets, tree
+
+
+def _v7_epic_entries(
+    tickets: Any, tree: dict[str, Any], folder: Path, epic: int,
+) -> list[tuple[str, str]]:
+    """Pair BMad's joined state with stable legacy keys, never leaf/tracker status."""
+    if folder.is_symlink() or (folder / "tickets").is_symlink():
+        raise GuardViolation(f"v7 Epic {epic} ticket directories must not be symlinks")
+    breakdown = folder / "tickets" / "tickets.toml"
+    if breakdown.is_symlink() or not breakdown.is_file():
+        raise GuardViolation(f"missing regular v7 Epic {epic} breakdown: {breakdown}")
+    identities: dict[int, str] = {}
+    for entry in tickets.load_breakdown(folder).get("entry", []):
+        number, key = entry["id"], entry.get("v6_key")
+        if (
+            type(number) is not int or number < 1 or number in identities
+            or not isinstance(key, str)
+            or not re.fullmatch(rf"{epic}-{number}-[a-z0-9]+(?:-[a-z0-9]+)*", key)
+        ):
+            raise GuardViolation(f"v7 Epic {epic} has an invalid or duplicate story id/v6_key: {number}")
+        identities[number] = key
+
+    plans: dict[int, tuple[str, str]] = {}
+    for path in (folder / "tickets").glob("*.md"):
+        metadata = _v7_frontmatter(path, "v7 ticket document")
+        if path.name.endswith("-plan.md") or "ticket" in metadata:
+            number = metadata.get("ticket")
+            if (
+                not path.name.endswith("-plan.md") or type(number) is not int
+                or number not in identities or number in plans
+                or metadata.get("type") not in {"feature", "bugfix", "refactor", "chore"}
+                or metadata.get("v6_key", identities[number]) != identities[number]
+            ):
+                raise GuardViolation(f"invalid, stale, or duplicate v7 plan: {path.name}")
+            status = metadata.get("status")
+            if not isinstance(status, str) or status not in V7_PLAN_STATES:
+                raise GuardViolation(f"unsupported v7 plan status in {path.name}: {status!r}")
+            plans[number] = (path.name, status)
+        elif metadata.get("status") or metadata.get("tracker_status"):
+            raise GuardViolation(f"v7 story status belongs in a plan, not {path.name}")
+
+    rows = {r["id"]: r for r in tree["tickets"] if r["epic"] == folder.name}
+    if set(rows) != set(identities):
+        raise GuardViolation(f"v7 Epic {epic} has an unlisted or missing ticket")
+    result = []
+    for number, key in identities.items():
+        name, status = plans.get(number, (None, ""))
+        row = rows[number]
+        if (row.get("plan"), row["status"]) != (name, status):
+            raise GuardViolation(f"BMad v7 plan join disagrees with source files for {epic}.{number}")
+        result.append((key, V7_PLAN_STATES[status] if status else "backlog"))
+    return result
+
+
+def _load_v7_index(workspace_root: Path) -> dict[str, Any]:
+    initiative = workspace_root / V7_INITIATIVE
+    if initiative.is_symlink() or (initiative / "tickets").is_symlink():
+        raise GuardViolation("v7 initiative and tickets directories must not be symlinks")
+    ledger = initiative / "production-authority.yaml"
+    index = _load_yaml_text(_v7_file(ledger, "v7 authority ledger"), str(ledger))
+    if index.pop("schema", None) != V7_AUTHORITY_SCHEMA or "development_status" in index:
+        raise GuardViolation("invalid v7 authority ledger schema or duplicate status source")
+    for field in ("story_7_1_entry", "story_7_1_governed", "p1r_current_revalidation", "qualification_gates"):
+        _mapping(index.get(field), field)
+    _mapping(index["qualification_gates"].get("G-6"), "qualification_gates.G-6")
+    retrospective = _mapping(index.pop("retrospectives", None), "v7 retrospectives")
+    _exact_keys(retrospective, tuple(f"epic-{e}" for e in (*HISTORICAL_EPICS, *EXPECTED_PRODUCTION_EPICS)),
+                "v7 retrospectives")
+
+    root_metadata = _v7_frontmatter(initiative / f"{initiative.name}.md", "v7 initiative")
+    if root_metadata.get("type") != "initiative":
+        raise GuardViolation("v7 authority root is not an initiative")
+    if (initiative / "tickets" / "tickets.toml").is_symlink():
+        raise GuardViolation("v7 initiative breakdown must not be a symlink")
+    tickets, tree = _v7_ticket_tree(workspace_root, initiative)
+    epics = tree["epic_ids"]
+    if (
+        set(epics) != set(tree["containers"]) or set(epics) != {r for r in tree["folders"] if r != initiative.name}
+        or tuple(epics.values()) != (*HISTORICAL_EPICS, *EXPECTED_PRODUCTION_EPICS)
+        or any(type(epic) is not int for epic in epics.values())
+        or any(row["epic"] == initiative.name for row in tree["tickets"])
+    ):
+        raise GuardViolation("v7 epic inventory must be exactly Epics 1-8 in order")
+    development: dict[str, str] = {}
+    for slug, epic in epics.items():
+        folder = initiative / "tickets" / slug
+        container = tree["containers"][slug]
+        if container["type"] != "epic":
+            raise GuardViolation(f"v7 Epic {epic} is not an epic container")
+        status = container["status"] or "backlog"
+        development[f"epic-{epic}"] = status
+        try:
+            development.update(_v7_epic_entries(tickets, tree, folder, epic))
+        except (tickets.TicketError, OSError, ValueError) as error:
+            raise GuardViolation(f"invalid BMad v7 Epic {epic}: {error}") from error
+
+        record = _mapping(retrospective[f"epic-{epic}"], f"Epic {epic} retrospective")
+        _exact_keys(record, ("status", "source", "verdict"), f"Epic {epic} retrospective")
+        expected = "done" if epic <= 6 else "optional"
+        if record["status"] != expected:
+            raise GuardViolation(f"Epic {epic} retrospective disposition must remain {expected}")
+        if expected == "done":
+            source = record["source"]
+            if not isinstance(source, str) or not re.fullmatch(rf"epic-{epic}-retro-\d{{4}}-\d{{2}}-\d{{2}}\.md", source):
+                raise GuardViolation(f"invalid Epic {epic} retrospective source")
+            source_path = workspace_root / P2_ARTIFACTS_DIR / source
+            if epic <= 5:
+                report_text = _v7_file(source_path, "original retrospective")
+                if not report_text.startswith(f"# Epic {epic} Retrospective"):
+                    raise GuardViolation(f"unrecognized Epic {epic} historical retrospective")
+                report = {}
+            else:
+                report = _v7_frontmatter(source_path, "original retrospective")
+                if report.get("epic") != epic:
+                    raise GuardViolation(f"wrong epic in original retrospective {source}")
+            router = _v7_frontmatter(folder / f"{slug}-retrospective.md", "v7 retrospective index")
+            if (
+                router.get("epic") != epic or router.get("verdict") != record["verdict"]
+                or report.get("verdict") != record["verdict"]
+                or (epic == 6 and record["verdict"] != "rejected")
+            ):
+                raise GuardViolation(f"Epic {epic} retrospective verdict differs from recorded evidence")
+        elif record["source"] is not None or record["verdict"] is not None:
+            raise GuardViolation(f"unapproved Epic {epic} retrospective evidence")
+        development[f"epic-{epic}-retrospective"] = record["status"]
+    index["development_status"] = development
+    return index
+
+
 def _validated_index_entries(
-    sprint_status_path: Path = DEFAULT_SPRINT_STATUS,
-    deferred_work_path: Path = DEFAULT_DEFERRED_WORK,
-    p0_artifact_path: Path = DEFAULT_P0_ARTIFACT,
+    sprint_status_path: Path | None = None,
+    deferred_work_path: Path | None = None,
+    p0_artifact_path: Path | None = None,
     *,
     workspace_root: Path = PROJECT_ROOT,
 ) -> list[tuple[str, str]]:
     """Validate one parsed scheduling and acceptance snapshot."""
 
-    sprint_text = _read_text(sprint_status_path, "sprint status")
-    sprint = _load_yaml_text(sprint_text, str(sprint_status_path))
+    if sprint_status_path is None:
+        sprint = _load_v7_index(workspace_root)
+    else:
+        sprint_text = _read_text(sprint_status_path, "sprint status")
+        sprint = _load_yaml_text(sprint_text, str(sprint_status_path))
+    deferred_work_path = deferred_work_path or workspace_root / DEFAULT_DEFERRED_WORK.relative_to(PROJECT_ROOT)
+    p0_artifact_path = p0_artifact_path or workspace_root / DEFAULT_P0_ARTIFACT.relative_to(PROJECT_ROOT)
     deferred = _read_text(deferred_work_path, "deferred-work ledger")
     p0_text = _read_text(p0_artifact_path, "P0 artifact")
     p0_frontmatter = _p0_fields(p0_text, str(p0_artifact_path))
@@ -1119,9 +1297,9 @@ def _validated_index_entries(
 
 
 def validate_index(
-    sprint_status_path: Path = DEFAULT_SPRINT_STATUS,
-    deferred_work_path: Path = DEFAULT_DEFERRED_WORK,
-    p0_artifact_path: Path = DEFAULT_P0_ARTIFACT,
+    sprint_status_path: Path | None = None,
+    deferred_work_path: Path | None = None,
+    p0_artifact_path: Path | None = None,
     *,
     workspace_root: Path = PROJECT_ROOT,
 ) -> tuple[int, ...]:
@@ -1172,9 +1350,9 @@ def assert_story_allowed(story_id: str) -> tuple[int, int]:
 
 def validate_story_request(
     story_id: str,
-    sprint_status_path: Path = DEFAULT_SPRINT_STATUS,
-    deferred_work_path: Path = DEFAULT_DEFERRED_WORK,
-    p0_artifact_path: Path = DEFAULT_P0_ARTIFACT,
+    sprint_status_path: Path | None = None,
+    deferred_work_path: Path | None = None,
+    p0_artifact_path: Path | None = None,
     *,
     workspace_root: Path = PROJECT_ROOT,
 ) -> tuple[int, int]:
@@ -1195,6 +1373,33 @@ def validate_story_request(
     return epic, story
 
 
+def validate_story_start(
+    story_id: str,
+    scope: str = "governed",
+    deferred_work_path: Path | None = None,
+    p0_artifact_path: Path | None = None,
+    *,
+    workspace_root: Path = PROJECT_ROOT,
+) -> tuple[int, int]:
+    """Authorize a scoped entry check against v7, without mutating or dispatching a ticket."""
+    epic, story = assert_story_allowed(story_id)
+    entries = _validated_index_entries(
+        None, deferred_work_path, p0_artifact_path, workspace_root=workspace_root,
+    )
+    matches = [(key, status) for key, status in entries if key.startswith(f"{epic}-{story}-")]
+    if len(matches) != 1:
+        raise GuardViolation(f"Story {epic}.{story} must resolve to exactly one v7 ticket")
+    key, status = matches[0]
+    if status != "ready-for-dev":
+        raise GuardViolation(f"Story {epic}.{story} cannot start from {status}")
+    if key == STORY_7_1_KEY:
+        if scope != ISOLATED_ENTRY_SCOPE:
+            raise GuardViolation("governed Story 7.1 is gated pending matching G-6; isolated SDK-writer entry only")
+    elif scope != "governed":
+        raise GuardViolation(f"{scope!r} is not approved for Story {epic}.{story}")
+    return epic, story
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser."""
 
@@ -1202,9 +1407,11 @@ def build_parser() -> argparse.ArgumentParser:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--validate-index", action="store_true")
     group.add_argument("--story-id")
-    parser.add_argument("--sprint-status", type=Path, default=DEFAULT_SPRINT_STATUS)
-    parser.add_argument("--deferred-work", type=Path, default=DEFAULT_DEFERRED_WORK)
-    parser.add_argument("--p0-artifact", type=Path, default=DEFAULT_P0_ARTIFACT)
+    group.add_argument("--start-story", help="check approved v7 story entry without dispatch")
+    parser.add_argument("--scope", choices=("governed", ISOLATED_ENTRY_SCOPE))
+    parser.add_argument("--sprint-status", type=Path, help="explicit legacy validation input; not a scheduling source")
+    parser.add_argument("--deferred-work", type=Path)
+    parser.add_argument("--p0-artifact", type=Path)
     parser.add_argument("--workspace-root", type=Path, default=PROJECT_ROOT)
     return parser
 
@@ -1212,7 +1419,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     """Run the requested fail-closed validation."""
 
-    arguments = build_parser().parse_args()
+    parser = build_parser()
+    arguments = parser.parse_args()
+    if arguments.start_story is not None and arguments.sprint_status is not None:
+        parser.error("--start-story requires the live v7 authority, not --sprint-status")
+    if arguments.scope is not None and arguments.start_story is None:
+        parser.error("--scope requires --start-story")
     try:
         if arguments.validate_index:
             authority = validate_index(
@@ -1222,6 +1434,13 @@ def main() -> int:
                 workspace_root=arguments.workspace_root,
             )
             print(f"PASS: production-authority index is {list(authority)}")
+        elif arguments.start_story is not None:
+            scope = arguments.scope or "governed"
+            epic, story = validate_story_start(
+                arguments.start_story, scope, arguments.deferred_work, arguments.p0_artifact,
+                workspace_root=arguments.workspace_root,
+            )
+            print(f"PASS: Story {epic}.{story} entry scope {scope}")
         else:
             epic, story = validate_story_request(
                 arguments.story_id,
@@ -1230,7 +1449,7 @@ def main() -> int:
                 arguments.p0_artifact,
                 workspace_root=arguments.workspace_root,
             )
-            print(f"PASS: Story {epic}.{story} is within production authority")
+            print(f"PASS: Story {epic}.{story} is within production authority (membership only)")
     except GuardViolation as error:
         print(f"BLOCKED: {error}", file=sys.stderr)
         return 1

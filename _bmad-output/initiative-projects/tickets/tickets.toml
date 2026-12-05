@@ -1,0 +1,57 @@
+# Projects v7 planning. Entry and release approval use the Projects authority guard.
+
+[[epic]]
+id = 1
+slug = "epic-project-workspace-foundation"
+title = "Project Workspace Foundation"
+description = "Historical workspace foundation: scaffold and contracts, create/open/list/setup/archive, projection replay and operational hosting."
+covers = ["R1", "R2", "R3", "R4", "R5", "R19"]
+
+[[epic]]
+id = 2
+slug = "epic-context-references"
+title = "Context References"
+description = "Historical Conversation, Folder, File and Memory association work, including prerequisite owner ACL and boundary decisions."
+covers = ["R6", "R7", "R8", "R9", "R10", "R11"]
+
+[[epic]]
+id = 3
+slug = "epic-project-context-assembly"
+title = "Project Context Assembly"
+description = "Historical context policy, retrieval, explanation, refresh and Conversation-start setup across allowed Project references."
+covers = ["R16", "R17", "R18", "R20"]
+
+[[epic]]
+id = 4
+slug = "epic-project-resolution"
+title = "Project Resolution"
+description = "Historical scoring and suggestion capability across Conversation/File inputs, with explicit ambiguity and new-Project decisions."
+covers = ["R12", "R13", "R14", "R15"]
+
+[[epic]]
+id = 5
+slug = "epic-operational-console-audit-cli-mcp-web"
+title = "Operational Console & Audit (CLI / MCP / Web)"
+description = "Historical operator console, audit, diagnostic export and parity implementation over safe Project metadata."
+covers = ["R21", "R22"]
+
+[[epic]]
+id = 6
+slug = "epic-chatbot-and-operators-retrieve-authorized-project-truth"
+title = "Chatbot and Operators Retrieve Authorized Project Truth"
+description = "Authorization-filtered list, open, Conversation-start setup, Get/Explain and bounded advisory resolution via supported EventStore query handlers and authenticated read surfaces."
+covers = ["R1", "R2", "R5", "R12", "R13", "R14", "R15", "R16", "R17", "R18", "R19", "R20", "R21", "R22", "R27", "R31", "R35", "R36"]
+
+[[epic]]
+id = 7
+slug = "epic-users-complete-durable-project-decisions-and-recover-them"
+title = "Users Complete Durable Project Decisions and Recover Them"
+description = "Run Projects-owned writes as platform Durable Tasks with explicit confirmation, restart recovery, owner receipts and a single fenced writer cutover."
+covers = ["R1", "R3", "R4", "R6", "R7", "R8", "R9", "R10", "R11", "R14", "R15", "R19", "R23", "R25", "R26", "R27", "R30", "R34", "R36"]
+
+[[epic]]
+id = 8
+slug = "epic-operators-run-projects-safely-and-release-owners-decide-from-evidence"
+title = "Operators Run Projects Safely and Release Owners Decide from Evidence"
+description = "Establish bounded operator diagnostics and current surface behavior. Then qualify packages, authenticated isolation, accessibility, performance, resilience, deployment, rollback and stakeholder acceptance."
+covers = ["R21", "R22", "R24", "R26", "R27", "R28", "R29", "R30", "R31", "R32", "R33", "R34", "R35", "R36", "R37"]

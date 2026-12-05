@@ -8,10 +8,10 @@
       "Bash(aspire run *)"
     ],
     "deny": [
-      "Read(./Hexalith.*/_bmad/**)",
-      "Read(./Hexalith.*/_bmad-output/**)",
-      "Read(./Hexalith.*/.claude/skills/bmad-*/**)",
-      "Read(./Hexalith.*/.codex/**)",
+      "Read(./references/Hexalith.*/_bmad/**)",
+      "Read(./references/Hexalith.*/_bmad-output/**)",
+      "Read(./references/Hexalith.*/.claude/skills/bmad-*/**)",
+      "Read(./references/Hexalith.*/.codex/**)",
       "Bash(git submodule update --init --recursive)",
       "Bash(git submodule update --recursive)",
       "Bash(git submodule update --init --remote --recursive)"
@@ -19,15 +19,6 @@
   },
   "hooks": {
     "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "env PROJECT_ROOT=/home/administrator/projects/hexalith/projects /home/administrator/projects/hexalith/projects/.claude/skills/bmad-story-automator/scripts/story-automator stop-hook",
-            "timeout": 10
-          }
-        ]
-      },
       {
         "hooks": [
           {

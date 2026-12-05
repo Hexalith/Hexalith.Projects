@@ -1,0 +1,61 @@
+# Projects v7 planning. Entry and release approval use the Projects authority guard.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Context-assembly policy & allowlist"
+description = "Context-assembly policy & allowlist. Intent — a pure, allowlist-based `ProjectContext` assembly policy that includes a reference only after tenant, project, lifecycle, authorization, and freshness checks all pass."
+verify = "It is computed as an assembled read result (never a persisted aggregate), and a reference is included only when tenant + project + lifecycle + authorization + freshness all pass (allowlist inclusion)."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-31-context-assembly-policy--allowlist", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/3-1-context-assembly-policy-allowlist.md"]
+v6_key = "3-1-context-assembly-policy-allowlist"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Get Project Context"
+description = "Get Project Context. Intent — to request the assembled Project Context for a Project."
+verify = "It returns Project Setup plus authorized references to conversations, the Project Folder, file references, and memories — tenant-scoped, authorization-filtered, references+metadata only."
+covers = ["R1"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-32-get-project-context", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/3-2-get-project-context.md"]
+v6_key = "3-2-get-project-context"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Explain Context Selection"
+description = "Explain Context Selection. Intent — metadata explaining why each conversation, folder, file, or memory reference was included or excluded from Project Context."
+verify = "It returns, per reference, the inclusion/exclusion state + reason code + safe evidence (e.g. lastCheckedAt, owner context) sufficient to troubleshoot."
+covers = ["R2"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-33-explain-context-selection", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/3-3-explain-context-selection.md"]
+v6_key = "3-3-explain-context-selection"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Refresh Project Context"
+description = "Refresh Project Context. Intent — to request a refreshed Project Context after links, setup, or resource availability change."
+verify = "The result reflects current Project links and lifecycle state and preserves all tenant authorization checks."
+covers = ["R3"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-34-refresh-project-context", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/3-4-refresh-project-context.md"]
+v6_key = "3-4-refresh-project-context"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Retrieve Conversation-Start Setup"
+description = "Retrieve Conversation-Start Setup. Intent — to retrieve the subset of Project Setup needed to start or resume a conversation."
+verify = "It returns project goals, instructions, context preferences, and the default linked-source policy."
+covers = ["R4"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-35-retrieve-conversation-start-setup", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/3-5-retrieve-conversation-start-setup.md"]
+v6_key = "3-5-retrieve-conversation-start-setup"

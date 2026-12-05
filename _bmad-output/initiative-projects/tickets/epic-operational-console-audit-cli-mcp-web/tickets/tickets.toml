@@ -1,0 +1,145 @@
+# Projects v7 planning. Entry and release approval use the Projects authority guard.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Audit timeline projection & metadata-only audit events"
+description = "Audit timeline projection & metadata-only audit events. Intent — every Project lifecycle and context-reference change recorded as a metadata-only audit event in a queryable timeline."
+verify = "The ProjectAuditTimelineProjection records an audit event including tenant, Project identity, operation type, timestamp, actor identity where available, and affected reference identifiers."
+covers = ["R1"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-51-audit-timeline-projection--metadata-only-audit-events", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-1-audit-timeline-projection-metadata-only-audit-events.md"]
+v6_key = "5-1-audit-timeline-projection-metadata-only-audit-events"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Operator read access"
+description = "Operator read access. Intent — authorization-gated, tenant-scoped read access to Project metadata, lifecycle, references, resolution outcomes, and audit metadata."
+verify = "They expose metadata only, are authorization-gated and tenant-scoped, and provide no write capability beyond archive/troubleshooting workflows explicitly exposed."
+covers = ["R2"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-52-operator-read-access", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-2-operator-read-access.md"]
+v6_key = "5-2-operator-read-access"
+
+[[entry]]
+id = 3
+type = "story"
+title = "FrontComposer console shell & shared rendering"
+description = "FrontComposer console shell & shared rendering. Intent — a FrontComposer-composed operational console shell with shared state-badge rendering and consistent empty/feedback patterns."
+verify = "Generated RegisterDomain wiring builds nav groups, and the Project Diagnostic Header (UX-DR13) shows tenant scope, project identity, lifecycle badge, warning count, last-updated timestamp, and mode indicator (read-only/dry-run/maintenance) with copyable IDs."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-53-frontcomposer-console-shell--shared-rendering", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-3-frontcomposer-console-shell-shared-rendering.md"]
+v6_key = "5-3-frontcomposer-console-shell-shared-rendering"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Project inventory & detail views"
+description = "Project inventory & detail views. Intent — a filterable project inventory and a project detail inspector."
+verify = "It shows tenant scope, lifecycle state, warnings, updated timestamp, and supports filters (tenant, lifecycle, reason code, warning, reference type, timestamp), generated at FrontComposer Level 1."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-54-project-inventory--detail-views", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-4-project-inventory-detail-views.md"]
+v6_key = "5-4-project-inventory-detail-views"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Reference inventory & health view"
+description = "Reference inventory & health view. Intent — a reference health matrix showing each linked conversation, folder, file, and memory with its inclusion/health state and reason code."
+verify = "Each row shows reference type, reference ID, bounded-context owner, inclusion state, health state, reason code, last-checked timestamp, and available safe actions — with explicit grid headers and non-color-only status."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-55-reference-inventory--health-view", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-5-reference-inventory-health-view.md"]
+v6_key = "5-5-reference-inventory-health-view"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Resolution Trace Workbench"
+description = "Resolution Trace Workbench. Intent — a resolution trace view that shows evaluated inputs, candidate projects, reason codes, inclusion/exclusion evidence, and the final outcome."
+verify = "It shows input summary, candidate list, reason-code badges, inclusion/exclusion evidence, and an outcome panel (Resolved/NoMatch/MultipleCandidates/Excluded/FailedClosed), with side-by-side candidate comparison."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-56-resolution-trace-workbench", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-6-resolution-trace-workbench.md"]
+v6_key = "5-6-resolution-trace-workbench"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Audit timeline view & Safe Diagnostic Export"
+description = "Audit timeline view & Safe Diagnostic Export. Intent — an audit timeline view and a safe metadata export."
+verify = "Each entry shows timestamp, actor/source surface, operation, previous→new state, affected references, correlation ID, and audit event ID, remains understandable as a list for screen readers, with copyable timestamps/IDs."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-57-audit-timeline-view--safe-diagnostic-export", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-7-audit-timeline-view-safe-diagnostic-export.md"]
+v6_key = "5-7-audit-timeline-view-safe-diagnostic-export"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Warnings queue & operational dashboard"
+description = "Warnings queue & operational dashboard. Intent — a warnings/maintenance queue and a cross-project operational dashboard."
+verify = "It lists pending items needing intervention with reason codes, kept in sync with the shared enum (unknown member names fail the build, not silently no-match)."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-58-warnings-queue--operational-dashboard", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-8-warnings-queue-operational-dashboard.md"]
+v6_key = "5-8-warnings-queue-operational-dashboard"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Audit-first maintenance actions"
+description = "Audit-first maintenance actions. Intent — to restore, move, replace-folder, and unlink through confirmed maintenance actions and to refresh context through a separate read-only action."
+verify = "The panel shows action name, tenant scope, target identifiers, current state, proposed state, warnings, dry-run result, expected audit event, and a confirmation control, progressing through panel states Preview→DryRunRequired→DryRunPassed/DryRunBlocked→ConfirmationRequired→Executing→Succeeded/Failed."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-59-audit-first-maintenance-actions", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-9-audit-first-maintenance-actions.md"]
+v6_key = "5-9-audit-first-maintenance-actions"
+
+[[entry]]
+id = 10
+type = "story"
+title = "MCP & CLI parity surfaces"
+description = "MCP & CLI parity surfaces. Intent — MCP resources/tools and CLI commands that expose the same safe operational model as the Web console."
+verify = "Read-only resources (project metadata, references, resolution traces, audit events, RefreshContext) are separated from mutating tools (archive/restore/move/replace-folder/unlink)."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-510-mcp--cli-parity-surfaces", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-10-mcp-cli-parity-surfaces.md"]
+v6_key = "5-10-mcp-cli-parity-surfaces"
+
+[[entry]]
+id = 11
+type = "story"
+title = "Cross-surface parity, responsive design & accessibility hardening"
+description = "Cross-surface parity, responsive design & accessibility hardening. Intent — verified cross-surface parity, responsive behavior, WCAG 2.2 AA accessibility, and a new-surface tenant-isolation/leakage pass."
+verify = "All three expose equivalent state names, reason codes, timestamps, warnings, and audit identifiers (asserted by shared enums + schema-fingerprint tests), and stable component keys/data-testid exist for automation."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-511-cross-surface-parity-responsive-design--accessibility-hardening", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/5-11-cross-surface-parity-responsive-design-accessibility-hardening.md"]
+v6_key = "5-11-cross-surface-parity-responsive-design-accessibility-hardening"
+
+[[entry]]
+id = 12
+type = "story"
+title = "Live AppHost operational-console verification"
+description = "Live AppHost operational-console verification. Intent — the AppHost browser endpoint provisioned and the deferred operational-console Playwright cases executable through an explicit live lane."
+verify = "It uses root-declared submodules only, aligns its AppHost SDK with the shared Aspire hosting version, and never requires nested submodule initialization."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-512-live-apphost-operational-console-verification", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/spec-5-12-live-apphost-operational-console-verification.md"]
+v6_key = "5-12-live-apphost-operational-console-verification"

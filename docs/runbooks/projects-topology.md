@@ -258,10 +258,22 @@ and SHA fields identify that candidate; `g6_current_qualification` describes its
 measured result; `g6_ci_jobs` and `g6_acceptance_procedure` record the then-current
 workflow and procedure. They are historical context, not new decision records.
 Preserve these observations and record a successor under its own source/evidence
-identity. A future sprint-index update must use the candidate-workspace
-validation procedure in `_bmad-output/project-context.md` before publication,
-then rerun `python3 tools/planning/validate_production_authority.py --validate-index`.
-This task changes no index fields.
+identity. The active v7 planning store is `_bmad-output/initiative-projects/`.
+Epic and story status comes from its v7 tickets and plans. Qualification gates,
+retrospective dispositions, work packages, and acceptance coordinates are in
+`production-authority.yaml`. The final v6 sprint index is retained unchanged
+for historical verification, not used as a scheduling input.
+
+Stage a candidate tree with its fixed evidence inputs and run
+`python3 tools/planning/validate_production_authority.py --validate-index --workspace-root <dir>`.
+Run `--validate-index` again against the published checkout. Explicit legacy
+`--sprint-status` validation is only for replay and rollback comparison.
+
+For a proposed start, use `--start-story <epic.story>`. A BMad board result
+or a passing `--story-id` membership check does not approve dispatch. Story
+7.1 is limited to the explicit `--scope isolated-sdk-writer-entry` check.
+Governed entry remains gated. Do not start or resume BMad Loop runs unless
+their dispatch path enforces this repository guard.
 
 ## Expected Resources
 

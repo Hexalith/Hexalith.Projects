@@ -58,8 +58,13 @@ Before working in a Hexalith repository, locate, read, and follow
 
 ## Shared Entry Points
 
-- Keep `AGENTS.md`, `CLAUDE.md`, and `.github/copilot-instructions.md`
-  synchronized as normalized text when intentionally updating this shared
-  baseline.
-- Keep repository-specific instructions in repository documentation or
-  configuration, not in these universal entry points.
+- Keep the shared Hexalith baseline above `<!-- bmad:context -->` in `AGENTS.md`
+  and in `.github/copilot-instructions.md`; keep `CLAUDE.md` importing
+  `@AGENTS.md`.
+- Keep repository-specific instructions inside `<!-- bmad:context -->` in
+  `AGENTS.md` (managed by `bmad-project-context`), or in repository documentation
+  and configuration.
+
+## Repository Context
+
+Read `AGENTS.md` (the `<!-- bmad:context -->` block) for `Hexalith.Projects`-specific policy, entry points, verification commands, conventions, and known pitfalls.

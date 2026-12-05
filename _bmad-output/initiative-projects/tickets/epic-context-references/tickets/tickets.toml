@@ -1,0 +1,85 @@
+# Projects v7 planning. Entry and release approval use the Projects authority guard.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Conversation Reference Read ACL (Projects → Conversations)"
+description = "Conversation Reference Read ACL (Projects → Conversations). Intent — a tenant-scoped, fail-closed read path that lists a Project's conversations by querying `Hexalith.Conversations` by `ProjectId` behind a Projects-owned ACL."
+verify = "It returns a Projects-shaped ProjectConversationsPage (not Conversations' ConversationListResult), and Hexalith.Conversations.* types appear only inside the ACL — never in Projects domain/projection/UI/contract code."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-21-conversation-reference-read-acl-projects--conversations", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/2-1-conversation-reference-read-acl.md"]
+v6_key = "2-1-conversation-reference-read-acl"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Conversation project (re)assignment — upstream capability *(enabler / PR-1 / AR-G1)*"
+description = "Conversation project (re)assignment — upstream capability *(enabler / PR-1 / AR-G1)*. Intent — `Hexalith.Conversations` to support setting or changing a conversation's `ProjectId` after creation via an additive command + event."
+verify = "A new additive command (e.g."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-22-conversation-project-reassignment--upstream-capability-enabler--pr-1--ar-g1", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/2-2-conversation-project-reassignment-upstream-capability.md"]
+v6_key = "2-2-conversation-project-reassignment-upstream-capability"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Link & Move Conversation (write-side)"
+description = "Link & Move Conversation (write-side). Intent — to link an existing conversation to a Project, move it between Projects on explicit confirmation, and unlink it."
+verify = "The link records stable conversation identity + metadata (no transcript copy), enforces single-project membership in v1, and fails closed if conversation tenant authorization cannot be established."
+covers = ["R1", "R2", "R6"]
+after = [2]
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-23-link--move-conversation-write-side", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/2-3-link-move-conversation-write-side.md"]
+v6_key = "2-3-link-move-conversation-write-side"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Set & auto-create Project Folder"
+description = "Set & auto-create Project Folder. Intent — to set the single authorized Project Folder for a Project, and to have one auto-created with the Project name when none is supplied at creation."
+verify = "ProjectFolderSet records stable Folder identity + metadata (no file contents/unrestricted paths), the Project has exactly one Project Folder, replacing it happens only via an explicit update, and folder authorization remains delegated to Hexalith.Folders via the Folders ACL."
+covers = ["R3"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-24-set--auto-create-project-folder", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/2-4-set-auto-create-project-folder.md"]
+v6_key = "2-4-set-auto-create-project-folder"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Link/Unlink File Reference"
+description = "Link/Unlink File Reference. Intent — to link authorized file references to a Project and unlink them without changing the Project Folder."
+verify = "FileReferenceLinked records stable File identity + metadata, file references are optional and do not replace the Project Folder, authorization remains delegated to Hexalith.Folders, and the reference index is extended."
+covers = ["R4", "R6"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-25-linkunlink-file-reference", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/2-5-link-unlink-file-reference.md"]
+v6_key = "2-5-link-unlink-file-reference"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Memories linkage decision spike *(enabler / PR-4 / AR-G4)*"
+description = "Memories linkage decision spike *(enabler / PR-4 / AR-G4)*. Intent — a decision on whether a Project Memory link maps to a Memories `Case` or to individual `MemoryUnit` references."
+verify = "An ADR records whether a Project Memory link targets a Case or MemoryUnit(s), the rationale, and the eventual-consistency handling strategy (deterministic convergence assertions, not sleeps)."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-26-memories-linkage-decision-spike-enabler--pr-4--ar-g4", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/2-6-memories-linkage-decision-spike.md"]
+v6_key = "2-6-memories-linkage-decision-spike"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Link/Unlink Memory"
+description = "Link/Unlink Memory. Intent — to link authorized memory references to a Project and unlink them."
+verify = "MemoryLinked records stable Memory identity + metadata (no payload copy), authorization remains delegated to Hexalith.Memories via the Memories ACL, and the reference index is extended."
+covers = ["R5", "R6"]
+after = [6]
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-27-linkunlink-memory", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/2-7-link-unlink-memory.md"]
+v6_key = "2-7-link-unlink-memory"

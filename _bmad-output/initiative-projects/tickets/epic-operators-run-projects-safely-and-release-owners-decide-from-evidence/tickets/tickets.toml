@@ -1,0 +1,141 @@
+# Projects v7 planning. Entry and release approval use the Projects authority guard.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Inspect task, audit, and reconciliation truth"
+description = "Inspect task, audit, and reconciliation truth. Intent — to inspect Durable Task status, metadata-only audit timeline, and reconciliation outcomes through authorized read surfaces.\n\nScope — The index records 7.1-P2 as accepted. Internal read implementation still awaits Story 7.15 and governed acceptance evidence. Epic 7 need not finish first."
+verify = "Verify Tenant-scoped metadata-only task, audit, and reconciliation truth, retention and generalized denial. Keep telemetry separate from durable audit."
+covers = ["R1", "R2", "R12", "R15"]
+after = ["7.15"]
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-81-inspect-task-audit-and-reconciliation-truth", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/spec-8-1-inspect-task-audit-and-reconciliation-truth.md", "Evidence row fr-21 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Evidence row nfr-8 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Prerequisites and deferred gates — _bmad-output/implementation-artifacts/deferred-work.md"]
+v6_key = "8-1-inspect-task-audit-and-reconciliation-truth"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Create a bounded Safe Diagnostic Export"
+description = "Create a bounded Safe Diagnostic Export. Intent — to create a synchronous, bounded, non-retained `projects.safe-diagnostic-export.v1` export via Web, CLI, or MCP.\n\nOriginal acceptance criteria and verification:\n\n**Acceptance Criteria:**\n\n**Given** a caller with the **separate** export permission (distinct from FR-22 read; Chatbot rejected), **When** export runs, **Then** it produces one synchronous snapshot ≤ 1 MiB encoded, ≤ 500 reference rows, ≤ 100 audit rows, with stable/deterministic reference ordering and newest-first audit rows, truncation metadata reporting included/omitted counts + safe reasons, **no continuation cursor, no retained bytes/tasks**, under a two-lease per-Tenant gate; every attempt and outcome is audited metadata-only. The field allow-list is surrogates and Tenant-salted pseudonymous actors, enumerated reason codes, and no Descriptive Metadata.\n\n**Given** upstream component unavailability, **When** export runs, **Then** unavailable components are marked safely without raw errors or fabricated completeness.\n\n**Given** two exports are executing for a Tenant, **When** a third export is requested, **Then** it is rejected by the two-lease gate with structured retry guidance and no partial snapshot is produced.\n\n**Given** an export response is lost or the caller repeats the request, **When** no separately approved export-idempotency contract exists, **Then** the adapter does not claim exactly-once delivery or return retained bytes; a new authorized request may produce a new current snapshot, and every attempt and outcome is audited metadata-only.\n\n- **Estimate:** L. **Completion boundary:** bounded, non-retained, separately authorized export with equivalent Web/CLI/MCP semantics."
+verify = "It produces one synchronous snapshot ≤ 1 MiB encoded, ≤ 500 reference rows, ≤ 100 audit rows, with stable/deterministic reference ordering and newest-first audit rows, truncation metadata reporting included/omitted counts + safe reasons, no continuation cursor, no retained bytes/tasks, under a two-lease per-Tenant gate."
+covers = ["R3", "R10", "R12"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-82-create-a-bounded-safe-diagnostic-export", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Evidence row fr-24 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml"]
+v6_key = "8-2-create-a-bounded-safe-diagnostic-export"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Integrate conformant Project maintenance in the Web console"
+description = "Integrate conformant Project maintenance in the Web console. Intent — an authenticated FrontComposer/Fluent V5 Web presentation adapter over the canonical operator actions and Durable Task truth.\n\nOriginal acceptance criteria and verification:\n\n**Acceptance Criteria:**\n\n**Given** the accepted 8.3-P1/P2/P3 packages and an authenticated operator, **When** the console composes a canonical action, **Then** it applies the action's exact admission class, role visibility, safe denial, and recovery semantics without reimplementing Epic 7 server logic or adding Preview/confirmation to task-only actions. Operator views are Safe Metadata by default; Descriptive fields appear only under inspection authorization.\n\n**Given** `RefreshContext`, **When** the operator invokes it, **Then** it is presented separately as a read-only diagnostic recomputation with a new AD-32 snapshot and no confirmation, task, or maintenance audit.\n\n**Given** a denied action or stale confirmation, **When** attempted, **Then** the UI fails closed with a safe reason code (`409`/`RenewPreview` for stale) and no client-supplied authority.\n\n**Given** Fluent V5 governance (G-6) and the required `FluentAccordion` section pattern, **When** the console composes sibling sections, **Then** it uses Fluent 2 tokens and treats the HTML prototype as non-normative.\n\n- **Estimate:** M. **Completion boundary:** bounded integration of accepted lifecycle and association packages in the authenticated FrontComposer console, with canonical action classification and read-only `RefreshContext`; no server workflow implementation.\n\nScope — 8.3-P1, 8.3-P2 and 8.3-P3 require accepted immutable revisions. Their prerequisites are managed in the work-package ledger, not collapsed into this story."
+verify = "It applies the action's exact admission class, role visibility, safe denial, and recovery semantics without reimplementing Epic 7 server logic or adding Preview/confirmation to task-only actions."
+covers = ["R2", "R13"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-83-integrate-conformant-project-maintenance-in-the-web-console", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Prerequisites and deferred gates — _bmad-output/implementation-artifacts/deferred-work.md"]
+v6_key = "8-3-integrate-conformant-project-maintenance-in-the-web-console"
+refine = true
+
+[[entry]]
+id = 4
+type = "story"
+title = "Operate Projects through a deterministic CLI contract"
+description = "Operate Projects through a deterministic CLI contract. Intent — an authenticated CLI with deterministic machine output, stable exit codes, and canonical admission semantics.\n\nOriginal acceptance criteria and verification:\n\n**Acceptance Criteria:**\n\n**Given** an enrolled CLI operation, **when** invoked, **then** use credential-bound Tenant and actor scope, explicit target IDs as applicable, stable exit codes and deterministic Safe Metadata JSON. Descriptive output requires its inspection authorization. Exercise requests for confirmation and selection with an interactive claim and after release: return a safe refusal without a token, task or domain effect.\n\n**Given** `refresh-context`, **When** invoked, **Then** it is a read command with no confirmation, task, or maintenance audit; any retained `reevaluate` alias maps byte-for-byte to the same canonical request and semantics.\n\n**Given** partial failure, freshness, or denial, **When** a command runs, **Then** failure semantics, freshness vocabulary, recovery actions, and partial behavior conform directly to the canonical generated contract and deterministic fixture with safe reason codes and no payload echo.\n\n**Given** the CLI conformance lane, **When** Story 8.4 completes, **Then** it depends on no future MCP story and records no three-surface parity claim.\n\n- **Estimate:** M. **Completion boundary:** independently verified authenticated CLI contract; cross-surface comparison follows in Story 8.5."
+verify = "Use credential-bound Tenant and actor scope, explicit target IDs as applicable, stable exit codes and deterministic Safe Metadata JSON."
+covers = ["R2"]
+after = ["6.8"]
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-84-operate-projects-through-a-deterministic-cli-contract", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml"]
+v6_key = "8-4-operate-projects-through-a-deterministic-cli-contract"
+refine = true
+
+[[entry]]
+id = 5
+type = "story"
+title = "Operate Projects through agent-safe MCP contracts"
+description = "Operate Projects through agent-safe MCP contracts. Intent — agent-safe MCP resources and tools that preserve the canonical action contract and cannot expand authority or self-confirm end-user decisions.\n\nOriginal acceptance criteria and verification:\n\n**Acceptance Criteria:**\n\n**Given** MCP read **resources** and action **tools**, **When** a tool is invoked, **Then** it consumes the canonical action classification, requires explicit action, target IDs, and Tenant scope, carries structured safe metadata plus a short safe explanation, applies the action's exact admission contract, and cannot bypass required Preview/Confirmation/admission or expand permissions.\n\n**Given** either a human or agent caller, **when** the public MCP head receives a confirmation-required or selection request, **then** refuse it with a safe explanation and no artifact, task or domain effect. Repeat with A-7 present and terminal release accepted. Eligible reads still require Gateway authorization.\n\n**Given** Web and public McpCli conformance evidence, **when** comparing surfaces, **then** verify shared classification, reason codes, denial, redaction and task semantics for enrolled operations. Verify that only registered confidential UI can confirm and that both public heads refuse the same attempted confirmation.\n\n**Given** an unknown tool, **When** called, **Then** it is rejected with suggestions.\n\n- **Estimate:** M. **Completion boundary:** Agent-safe MCP contracts and verified Web, CLI and MCP behavior for eligible calls and mandatory refusals."
+verify = "It consumes the canonical action classification, requires explicit action, target IDs, and Tenant scope, carries structured safe metadata plus a short safe explanation, applies the action's exact admission contract, and cannot bypass required Preview/Confirmation/admission or expand permissions."
+covers = ["R2"]
+after = ["6.8"]
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-85-operate-projects-through-agent-safe-mcp-contracts", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml"]
+v6_key = "8-5-operate-projects-through-agent-safe-mcp-contracts"
+refine = true
+
+[[entry]]
+id = 6
+type = "story"
+title = "Observe truthful dependency and projection health"
+description = "Observe truthful dependency and projection health. Intent — health, readiness, telemetry, and generated structured logging that report real dependency and projection state with bounded metadata-only signals.\n\nOriginal acceptance criteria and verification:\n\n**Acceptance Criteria:**\n\n**Given** real dependency/projection state (including stale/rebuilding/unavailable), **When** health/readiness/telemetry report, **Then** signals reflect true state (no always-green), are bounded and metadata-only, and structured logs are source-generated (never payloads/names/tokens).\n\n**Given** incomplete identity/audience/signing/key configuration (AD-20/AD-28), **When** the host starts, **Then** it **fails fast** rather than admitting work with partial authority.\n\n**Given** a dependency outage, **When** observed, **Then** readiness degrades truthfully and supports the RTO/recovery evidence in 8.10.\n\n**Given** each shipped host role and a disposable state dependency required by that role, **when** the dependency stops and recovers, **then** bounded read-only checks drive `/ready` through 200 → 503 → 200 while process liveness stays healthy. Exercise the role’s other mandatory dependencies individually. Report a quarantined Tenant through an authorized, metadata-only diagnostic and verify that an unaffected Tenant remains serviceable.\n\n- **Estimate:** M. **Completion boundary:** truthful bounded health/telemetry/logging with fail-fast admission."
+verify = "Signals reflect true state (no always-green), are bounded and metadata-only, and structured logs are source-generated (never payloads/names/tokens)."
+covers = ["R6", "R7", "R15"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-86-observe-truthful-dependency-and-projection-health", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml"]
+v6_key = "8-6-observe-truthful-dependency-and-projection-health"
+refine = true
+
+[[entry]]
+id = 7
+type = "story"
+title = "Consume reproducible packages and supply-chain evidence"
+description = "Consume reproducible packages and supply-chain evidence. Intent — the target package graph, versions, signing, and supply-chain evidence to match the supported ownership and public-surface model.\n\nOriginal acceptance criteria and verification:\n\n**Acceptance Criteria:**\n\n**Given** the AD-24 target inventory (packable `Contracts`/`Projects`/`Testing`; non-packable `UI.Contracts`; two-line `Server` host; conditional generated `Client`), **When** the release manifest is validated, **Then** the exact inventory is enforced, `Projects.Client.Generation`/`.Shared` are retired only after the generator reproduces output + compatibility fingerprints, and central package versions (incl. Builds-owned NSwag 14.7.1 / Fluxor 6.9.0) are used with production fail-fast.\n\n**Given** Release-mode CI (package references) vs local Debug (project references), **When** built, **Then** artifacts are reproducible, signed, and provenance-evidenced; each test project runs individually.\n\n**Given** a boundary violation (e.g. `Contracts` depending on Shell/Fluxor/Fluent/ASP.NET/Dapr/Aspire), **When** CI runs, **Then** it fails closed.\n\n**Given** a fresh checkout with only root-declared submodules, **when** a contributor follows the root quick start and runs ordinary `npm ci` in `tests/e2e`, **then** the E2E workspace disables dependency lifecycle scripts by default. Verify unchanged gitlinks, no nested registrations, an explicit browser install and one passing test. Derive the documented SDK, target framework and Dapr pins from the repository and keep audit checks enabled.\n\n**Given** the root and E2E lockfiles and the three Builds policy-workflow references, **when** the affected parents and workflow revisions are updated, **then** retain both audit results, the release dry run, the offline browser result and required-check results at reviewed immutable workflow commits. Coordinate the workflow pins with Hexalith.CiCd and Builds.\n\n**Given** a full release candidate with green push CI, **when** exact-revision managed journey evidence is missing, unsuccessful, skipped or belongs to a different revision, **then** the full-release source check blocks. A passing authenticated journey with persisted state and recovery at the candidate SHA may satisfy this check and proceed to existing publication controls. Exercise full, Contracts-prerequisite and verification-only profiles separately.\n\n- **Estimate:** M. **Completion boundary:** reproducible, correctly bounded package graph + supply-chain evidence matching AD-24."
+verify = "The exact inventory is enforced, Projects.Client.Generation/.Shared are retired only after the generator reproduces output + compatibility fingerprints, and central package versions (incl."
+covers = ["R6", "R14", "R15"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-87-consume-reproducible-packages-and-supply-chain-evidence", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml"]
+v6_key = "8-7-consume-reproducible-packages-and-supply-chain-evidence"
+refine = true
+
+[[entry]]
+id = 8
+type = "story"
+title = "Integrate authenticated isolation, privacy, parity, and accessibility evidence"
+description = "Integrate authenticated isolation, privacy, parity, and accessibility evidence. Intent — the accepted 8.8-P1, 8.8-P2, and 8.8-P3 evidence packages validated together.\n\nScope — 8.8-P1 and 8.8-P2 are open. 8.8-P3 is blocked externally. An accepted host-only 8.8-P3-H pin cannot stand in for the full Chatbot journey."
+verify = "Validate accepted package manifests and reject host-only, missing, unpinned, skipped, or failing evidence. Require authorization, parity, privacy and accessibility evidence."
+covers = ["R4", "R5", "R13", "R15"]
+after = [3, 4, 5]
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-88-integrate-authenticated-isolation-privacy-parity-and-accessibility-evidence", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Evidence row fr-26 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Evidence row nfr-1 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Evidence row nfr-9 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Prerequisites and deferred gates — _bmad-output/implementation-artifacts/deferred-work.md"]
+v6_key = "8-8-integrate-authenticated-isolation-privacy-parity-and-accessibility-evidence"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Meet bounded performance and back-pressure objectives"
+description = "Meet bounded performance and back-pressure objectives. Intent — verified performance at supported scale and enforced per-Tenant back-pressure, quotas, timeouts, and pagination bounds.\n\nOriginal acceptance criteria and verification:\n\n**Acceptance Criteria:**\n\n**Given** supported scale (10,000 Projects/Tenant, 5,000 refs/Project, 100,000 audit records), **When** the performance lane runs, **Then** metadata reads meet p95 < 500 ms (at 1,000 Projects / 500 refs) and < 1 s at max, and task admission p95 < 500 ms warm, at small/median/max shapes.\n\n**Given** authorized Conversation, single-Folder and multiple-Folder inputs with known matching Projects, **When** the managed performance lane exercises each at the NFR-5 data shapes, **Then** require the expected disclosable candidates and report p95 separately for each path and shape. Require p95 below 500 ms at 1,000 Projects per Tenant and 500 Context References per Project, excluding its Folder, and below 1 s at the supported maximum. Report sample counts, incomplete or unavailable outcomes and timeouts alongside p95. An HTTP success without the expected candidates fails the positive check.\n\n**Given** cursor paging, **When** exercised, **Then** default 50 / cap 200 holds with opaque scoped cursors; Safe Diagnostic Export bounds (8.2) are enforced.\n\n**Given** per-Tenant limits (100 reads/s burst 200, 20 mutations/s burst 40, 1,000 nonterminal tasks, 2 export leases, 2 s interactive / 10 s durable timeouts, ≤ 3 retries in 30 s), **When** exceeded, **Then** platform admission rejects **before** partial durable work with structured retry guidance; domain handlers carry no retry/quota logic.\n\n**Given** the duplicate-heavy advisory fixture, **when** testing candidate selection, **then** control the deadline and assert the bounded distinct lookups independently of a cancellation test. Measure authenticated supported and rollback reads and concurrent appends on the G-5-selected production state-store class at the PRD shapes. Record bytes, allocation, p95 and write conflicts by path. If a required path misses its budget, compare the affected keyed view or checkpoint against full replay before switching readers.\n\n- **Estimate:** L. **Completion boundary:** authenticated performance + back-pressure evidence at supported scale."
+verify = "Metadata reads meet p95 < 500 ms (at 1,000 Projects / 500 refs) and < 1 s at max, and task admission p95 < 500 ms warm, at small/median/max shapes."
+covers = ["R9", "R10", "R11", "R15"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-89-meet-bounded-performance-and-back-pressure-objectives", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Evidence row nfr-5 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Evidence row nfr-6 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Evidence row nfr-7 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml"]
+v6_key = "8-9-meet-bounded-performance-and-back-pressure-objectives"
+refine = true
+
+[[entry]]
+id = 10
+type = "story"
+title = "Prove cross-workflow resilience"
+description = "Prove cross-workflow resilience. Intent — durable workflow and projection correctness proven across restart, retry, duplicate delivery, concurrency, partial failure, lost response, and reconciliation.\n\nOriginal acceptance criteria and verification:\n\n**Acceptance Criteria:**\n\n**Given** an accepted Durable Task, **When** the worker restarts or a second instance runs, **Then** it resumes or reaches truthful `NeedsAttention` within 5 min (RTO 15 min), with fenced ownership and no duplicate durable effect (RPO 0 for committed events).\n\n**Given** duplicate delivery / lost response / concurrency, **When** retried, **Then** equivalent retries converge to the original durable truth and changed requests conflict; no silent drop or duplicate.\n\n**Given** a mid-saga partial failure, **When** recovered, **Then** compensation or `NeedsAttention` applies and reconciliation (7.15) reaches a terminal disposition.\n\n**Given** a malformed or conflicted legacy journal and a healthy control Tenant in a persistent store, **when** an operator follows the recovery runbook, **then** rebuild the affected Tenant into a fresh generation, verify list/detail parity against authoritative replay through a recorded watermark and inspection audit by count (excluded from the rebuild), and atomically switch readers. Interrupt and restart the rebuild, including delivery during catch-up. Verify the affected Tenant stays fail-closed until validation, the control stays readable and the old generation remains available for investigation.\n\n- **Estimate:** L. **Completion boundary:** adversarial resilience evidence for the durable-workflow platform path."
+verify = "It resumes or reaches truthful NeedsAttention within 5 min (RTO 15 min), with fenced ownership and no duplicate durable effect (RPO 0 for committed events)."
+covers = ["R7", "R8", "R15"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-810-prove-cross-workflow-resilience", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Evidence row nfr-3 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Evidence row nfr-4 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml"]
+v6_key = "8-10-prove-cross-workflow-resilience"
+refine = true
+
+[[entry]]
+id = 11
+type = "story"
+title = "Record the terminal production-release decision"
+description = "Record the terminal production-release decision. Intent — to evaluate the complete AD-30 evidence set and record a dated terminal decision.\n\nScope — The preceding Epic 8 stories, 8.11-P1/P2/P3 and the full AD-30 critical evidence remain prerequisites. Both release owners must record a dated explicit decision. Fail closed if any critical evidence is unavailable or not accepted."
+verify = "Validate every AD-30 critical evidence row and its prerequisites. Require both release-owner decisions and reject incomplete or unavailable evidence."
+covers = ["R6", "R15"]
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+hitl = true
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-811-record-the-terminal-production-release-decision", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Evidence row nfr-2 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Evidence row nfr-11 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Prerequisites and deferred gates — _bmad-output/implementation-artifacts/deferred-work.md"]
+v6_key = "8-11-record-the-terminal-production-release-decision"

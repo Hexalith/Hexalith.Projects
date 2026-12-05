@@ -56,6 +56,7 @@ ACCEPTANCE_PATH = PROJECT_ROOT / (
 )
 CURRENT_OWNER_PACKET_PATH = PROJECT_ROOT / "_bmad-output/implementation-artifacts/6-1-p1r-current-exact-baseline-candidate.md"
 SPRINT_STATUS_PATH = PROJECT_ROOT / "_bmad-output/implementation-artifacts/sprint-status.yaml"
+AUTHORITY_LEDGER_PATH = PROJECT_ROOT / "_bmad-output/initiative-projects/production-authority.yaml"
 OWNER_PACKET_PATH = PROJECT_ROOT / "_bmad-output/implementation-artifacts/6-1-p1r-3109-exact-baseline-candidate.md"
 REPOSITORY_API = "https://api.github.com/repos/Hexalith/Hexalith.EventStore/"
 OPEN_DISPOSITION = "open-eventstore-owner-disposition"
@@ -299,6 +300,7 @@ class SelectedPublishedEvidenceTests(unittest.TestCase):
         self.assertEqual(SELECTED_RECORD["release_validation_bypass"]["status"], "already-accepted")
         self.assertIn(selected["builds_revision"], CURRENT_OWNER_PACKET_PATH.read_text(encoding="utf-8"))
         self.assertIn(SELECTED_RECORD_PATH.parent.name, SPRINT_STATUS_PATH.read_text(encoding="utf-8"))
+        self.assertIn(SELECTED_RECORD_PATH.parent.name, AUTHORITY_LEDGER_PATH.read_text(encoding="utf-8"))
         self.assertIn("usable_as_prerequisite remains false", SELECTED_RECORD["open_limitations"])
 
     def test_selected_release_uses_commitlint_proof_and_separate_push_ci(self) -> None:

@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1781,6 +1782,154 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                 )
                 self.assertEqual(expected, completed.returncode, completed.stderr)
 
+
+
+class V7ProductionAuthorityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.workspace = Path(directory.name)
+        self.initiative = self.workspace / GUARD.V7_INITIATIVE
+        source = PROJECT_ROOT / GUARD.V7_INITIATIVE
+        shutil.copytree(source, self.initiative)
+        relative = Path("_bmad/method/scripts")
+        for name in ("tickets.py", "frontmatter.py"):
+            target = self.workspace / relative / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(PROJECT_ROOT / relative / name, target)
+        artifacts = self.workspace / GUARD.P2_ARTIFACTS_DIR
+        artifacts.mkdir(parents=True, exist_ok=True)
+        for report in (PROJECT_ROOT / GUARD.P2_ARTIFACTS_DIR).glob("epic-?-retro-*.md"):
+            shutil.copyfile(report, artifacts / report.name)
+        self.legacy = artifacts / GUARD.DEFAULT_SPRINT_STATUS.name
+        shutil.copyfile(GUARD.DEFAULT_SPRINT_STATUS, self.legacy)
+
+    def plan(self, key: str) -> Path:
+        name = f"story-{key.split('-', 2)[2]}-plan.md"
+        return next(self.initiative.glob(f"tickets/*/tickets/{name}"))
+
+    def replace(self, path: Path, old: str, new: str) -> None:
+        before = path.read_text(encoding="utf-8")
+        self.assertIn(old, before)
+        path.write_text(before.replace(old, new, 1), encoding="utf-8")
+
+    def index(self) -> dict[str, Any]:
+        return GUARD._load_v7_index(self.workspace)
+
+    def test_v7_keeps_historical_status_and_order_immutable(self) -> None:
+        entries = GUARD.parse_development_status(self.index())
+        history = [pair for pair in entries if GUARD.tracking_key_epic(pair[0]) in GUARD.HISTORICAL_EPICS]
+        self.assertTrue(all(status == "done" for _, status in history))
+        self.assertEqual(38, sum(1 for key, _ in history if not key.startswith("epic-")))
+        self.assertEqual(GUARD.EXPECTED_HISTORICAL_STATUS_SHA256, GUARD.historical_status_sha256(entries))
+
+    def test_default_authority_does_not_read_altered_legacy_index(self) -> None:
+        expected = self.index()
+        self.legacy.write_text("invalid YAML [", encoding="utf-8")
+        self.assertEqual(expected, self.index())
+        with mock.patch.object(GUARD, "_load_v7_index", return_value=self.index()):
+            self.assertEqual((6, 7, 8), GUARD.validate_index())
+            with self.assertRaisesRegex(GUARD.GuardViolation, "cannot start from blocked"):
+                GUARD.validate_story_start("8.1")
+
+    def test_missing_v7_ledger_does_not_fall_back_to_valid_legacy(self) -> None:
+        (self.initiative / "production-authority.yaml").unlink()
+        with self.assertRaisesRegex(GUARD.GuardViolation, "v7 authority ledger"):
+            GUARD.validate_index(workspace_root=self.workspace)
+
+    def test_ledger_cannot_supply_a_second_status_source(self) -> None:
+        ledger = self.initiative / "production-authority.yaml"
+        with ledger.open("a", encoding="utf-8") as f:
+            f.write("\ndevelopment_status: {}\n")
+        with self.assertRaisesRegex(GUARD.GuardViolation, "duplicate status source"):
+            self.index()
+
+    def test_story_identity_cannot_drift_from_v6_key(self) -> None:
+        original = self.plan(GUARD.STORY_6_1_KEY).parent / "tickets.toml"
+        self.replace(original, f'v6_key = "{GUARD.STORY_6_1_KEY}"', 'v6_key = "6-2-wrong-story"')
+        with self.assertRaisesRegex(GUARD.GuardViolation, "invalid or duplicate story id/v6_key"):
+            self.index()
+
+    def test_duplicate_entry_is_rejected_by_bmad_reader(self) -> None:
+        original = self.plan(GUARD.STORY_6_1_KEY).parent / "tickets.toml"
+        with original.open("a", encoding="utf-8") as f:
+            f.write('\n[[entry]]\nid = 1\ntype = "story"\ntitle = "Duplicate"\n')
+        with self.assertRaisesRegex(GUARD.GuardViolation, "two entries with id 1"):
+            self.index()
+
+    def test_orphan_plan_is_rejected_by_bmad_reader(self) -> None:
+        self.replace(self.plan(GUARD.STORY_6_1_KEY), "ticket: 1", "ticket: 900")
+        with self.assertRaisesRegex(GUARD.GuardViolation, "names no entry"):
+            self.index()
+
+    def test_duplicate_plan_is_rejected_by_bmad_reader(self) -> None:
+        path = self.plan(GUARD.STORY_6_1_KEY)
+        shutil.copyfile(path, path.with_name("story-duplicate-plan.md"))
+        with self.assertRaisesRegex(GUARD.GuardViolation, "both plans for ticket"):
+            self.index()
+
+    def test_stale_plan_identity_is_rejected_even_when_bmad_joins_it(self) -> None:
+        self.replace(self.plan(GUARD.STORY_6_1_KEY), GUARD.STORY_6_1_KEY, "6-1-stale-key")
+        with self.assertRaisesRegex(GUARD.GuardViolation, "stale"):
+            self.index()
+
+    def test_duplicate_plan_status_is_rejected(self) -> None:
+        self.replace(self.plan(GUARD.STORY_6_1_KEY), 'status: "done"', 'status: "blocked"\nstatus: "done"')
+        with self.assertRaisesRegex(GUARD.GuardViolation, "duplicate YAML key"):
+            self.index()
+
+    def test_v7_dropped_status_requires_a_separate_policy_decision(self) -> None:
+        self.replace(self.plan(GUARD.STORY_6_1_KEY), 'status: "done"', 'status: "dropped"')
+        with self.assertRaisesRegex(GUARD.GuardViolation, "unsupported v7 plan status"):
+            self.index()
+
+    def test_v7_allowed_fixture_transition_is_observed_by_authority(self) -> None:
+        path = self.plan(GUARD.STORY_6_5_KEY)
+        current = GUARD._v7_frontmatter(path, "fixture")["status"]
+        candidate = "in-progress" if current == "in-review" else "in-review"
+        expected = GUARD.V7_PLAN_STATES[candidate]
+        original_line = next(line for line in path.read_text().splitlines() if line.startswith("status: "))
+        self.replace(path, original_line, f"status: {candidate}")
+        observed = self.index()
+        self.assertEqual(expected, observed["development_status"][GUARD.STORY_6_5_KEY])
+        # Feed the candidate tree into the live evidence checks without duplicating
+        # the accepted P1R, P0 and 7.1 evidence trees in each unit-test fixture.
+        with mock.patch.object(GUARD, "_load_v7_index", return_value=observed):
+            self.assertIn((GUARD.STORY_6_5_KEY, expected), GUARD._validated_index_entries())
+
+    def test_v7_plan_cannot_open_an_immutable_historical_story(self) -> None:
+        key = "1-1-module-scaffold-build-ci-wiring"
+        self.replace(self.plan(key), 'status: "done"', 'status: "ready-for-dev"')
+        with mock.patch.object(GUARD, "_load_v7_index", return_value=self.index()):
+            with self.assertRaisesRegex(GUARD.GuardViolation, "historical .* remain done"):
+                GUARD.validate_index()
+
+    def test_retrospective_rejection_cannot_be_promoted_on_board(self) -> None:
+        retro = next(self.initiative.glob("tickets/epic-chatbot*/*-retrospective.md"))
+        self.replace(retro, '"rejected"', '"accepted"')
+        with self.assertRaisesRegex(GUARD.GuardViolation, "verdict differs"):
+            self.index()
+
+    def test_start_rejects_backlog_blocked_and_done_without_changing_membership(self) -> None:
+        for story, status in (("7.2", "backlog"), ("8.1", "blocked"), ("8.8", "blocked"),
+                              ("8.11", "blocked"), ("6.7", "done")):
+            with self.subTest(story=story):
+                self.assertEqual(GUARD.requested_story_parts(story), GUARD.validate_story_request(story))
+                with self.assertRaisesRegex(GUARD.GuardViolation, f"cannot start from {status}"):
+                    GUARD.validate_story_start(story)
+
+    def test_story_7_1_requires_explicit_isolated_scope(self) -> None:
+        with self.assertRaisesRegex(GUARD.GuardViolation, "pending matching G-6"):
+            GUARD.validate_story_start("7.1")
+        self.assertEqual((7, 1), GUARD.validate_story_start("7.1", GUARD.ISOLATED_ENTRY_SCOPE))
+
+    def test_cli_rejects_legacy_as_a_start_input(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(GUARD_PATH), "--start-story", "7.1", "--sprint-status", str(self.legacy)],
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(2, result.returncode)
+        self.assertIn("requires the live v7 authority", result.stderr)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,61 @@
+# Projects v7 planning. Entry and release approval use the Projects authority guard.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Resolution engine (compute-on-demand)"
+description = "Resolution engine (compute-on-demand). Intent — a pure, compute-on-demand resolution engine that scores candidate Projects and returns a typed outcome with reason codes, persisting nothing."
+verify = "It returns a Resolution Result of NoMatch, SingleCandidate, or MultipleCandidates, and each candidate carries one or more reason codes from the shared vocabulary (ConversationLinked, ProjectFolderMatched, FileReferenceMatched, MemoryMatched, MetadataMatched)."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-41-resolution-engine-compute-on-demand", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/4-1-resolution-engine-compute-on-demand.md"]
+v6_key = "4-1-resolution-engine-compute-on-demand"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Resolve Project From Conversation"
+description = "Resolve Project From Conversation. Intent — to ask Projects to resolve candidate Projects for a conversation that has no explicit Project."
+verify = "It returns NoMatch/SingleCandidate/MultipleCandidates with reason code(s), and excludes archived Projects unless explicitly requested."
+covers = ["R1"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-42-resolve-project-from-conversation", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/4-2-resolve-project-from-conversation.md"]
+v6_key = "4-2-resolve-project-from-conversation"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Resolve Project From Attachments"
+description = "Resolve Project From Attachments. Intent — to ask Projects to resolve candidate Projects from an attached Project Folder or file references."
+verify = "Matching considers existing Project Folder and File References and tags ProjectFolderMatched/FileReferenceMatched reason codes where applicable."
+covers = ["R2"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-43-resolve-project-from-attachments", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/4-3-resolve-project-from-attachments.md"]
+v6_key = "4-3-resolve-project-from-attachments"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Confirm Ambiguous Project"
+description = "Confirm Ambiguous Project. Intent — to present multiple candidate Projects and record the user's confirmed choice."
+verify = "Projects does not silently attach the conversation."
+covers = ["R3"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-44-confirm-ambiguous-project", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/4-4-confirm-ambiguous-project.md"]
+v6_key = "4-4-confirm-ambiguous-project"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Propose New Project"
+description = "Propose New Project. Intent — to propose creating a new Project from the current conversation, attachments, and setup metadata when no suitable Project exists."
+verify = "It includes a suggested Project name and initial setup metadata when available, and no Project is created from inference until an authorized user action confirms creation."
+covers = ["R4"]
+after = ["2.2"]
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-45-propose-new-project", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/4-5-propose-new-project.md"]
+v6_key = "4-5-propose-new-project"

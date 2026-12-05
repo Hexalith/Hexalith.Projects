@@ -1,0 +1,109 @@
+# Projects v7 planning. Entry and release approval use the Projects authority guard.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Module scaffold & build/CI wiring"
+description = "Module scaffold & build/CI wiring. Intent — the `Hexalith.Projects` module scaffolded from the established Hexalith sibling shape with build, package, and CI wiring in place."
+verify = "The project set exists per the architecture tree — Contracts, Client, core Hexalith.Projects, Server, Workers, Mcp, Cli, UI, ServiceDefaults, Aspire, AppHost, Testing — plus tests/ (Contracts.Tests, Tests Tier-1, Server.Tests Tier-2, Integration.Tests Tier-3, e2e)."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-11-module-scaffold--buildci-wiring", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/1-1-module-scaffold-build-ci-wiring.md"]
+v6_key = "1-1-module-scaffold-build-ci-wiring"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Shared vocabulary, identifiers & payload taxonomy"
+description = "Shared vocabulary, identifiers & payload taxonomy. Intent — the single shared state/reason-code vocabulary, the `ProjectId` identifier, the rejection-event taxonomy, the payload-classification allowlist, and the canonical identity-derivation helper defined once."
+verify = "It is a sealed record value object with eager boundary validation (throws on empty/invalid) and a custom System.Text.Json converter."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-12-shared-vocabulary-identifiers--payload-taxonomy", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/1-2-shared-vocabulary-identifiers-payload-taxonomy.md"]
+v6_key = "1-2-shared-vocabulary-identifiers-payload-taxonomy"
+
+[[entry]]
+id = 3
+type = "story"
+title = "OpenAPI Contract Spine + generated typed client"
+description = "OpenAPI Contract Spine + generated typed client. Intent — the OpenAPI 3.1 Contract Spine to be the single source of truth driving a generated typed client, with idempotency, correlation, freshness headers, and RFC 9457 errors."
+verify = "The NSwag-generated client lives under Client/Generated/*.g.cs and is never hand-edited."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-13-openapi-contract-spine--generated-typed-client", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/1-3-openapi-contract-spine-generated-typed-client.md"]
+v6_key = "1-3-openapi-contract-spine-generated-typed-client"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Create Project (end-to-end tracer bullet)"
+description = "Create Project (end-to-end tracer bullet). Intent — to create a Project with tenant context and a Project name and have it durably recorded as `Active`."
+verify = "ProjectAggregate.Handle emits ProjectCreated (pure, persist-then-publish), Apply sets lifecycle Active, and ProjectListProjection/ProjectDetailProjection reflect it after projection update."
+covers = ["R1", "R6"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-14-create-project-end-to-end-tracer-bullet", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/1-4-create-project-end-to-end-tracer-bullet.md"]
+v6_key = "1-4-create-project-end-to-end-tracer-bullet"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Projection rebuild/replay & idempotency"
+description = "Projection rebuild/replay & idempotency. Intent — deterministic projection rebuild and idempotent handling of duplicate command and projection-event delivery proven on the trivial event set."
+verify = "The rebuilt state is identical to the incrementally-applied state (same events → same state) and rebuild is a tested, repeatable operation."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-15-projection-rebuildreplay--idempotency", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/1-5-projection-rebuild-replay-idempotency.md"]
+v6_key = "1-5-projection-rebuild-replay-idempotency"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Tenant access & layered fail-closed authorization"
+description = "Tenant access & layered fail-closed authorization. Intent — tenant membership/status projected locally from Tenants events and a layered, fail-closed authorization chain enforced on every Projects operation."
+verify = "Handlers are idempotent (dedupe by message id), tolerate out-of-order/at-least-once delivery, and write through a durable-store interface (in-memory only for tests)."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-16-tenant-access--layered-fail-closed-authorization", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/1-6-tenant-access-layered-fail-closed-authorization.md"]
+v6_key = "1-6-tenant-access-layered-fail-closed-authorization"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Open & List Projects"
+description = "Open & List Projects. Intent — to open a Project and list the Projects visible to my tenant/user context."
+verify = "It returns Project metadata, lifecycle state, setup, and the references visible to the requesting context, carrying freshness/trust state."
+covers = ["R2", "R5"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-17-open--list-projects", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/1-7-open-list-projects.md"]
+v6_key = "1-7-open-list-projects"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Update Project Setup & Archive Project"
+description = "Update Project Setup & Archive Project. Intent — to update a Project's durable setup and to archive a Project."
+verify = "ProjectSetupUpdated is emitted; setup may include project goals, user-facing instructions, preferred/excluded context sources, and conversation-start defaults; updates are durable and additive/serialization-tolerant."
+covers = ["R3", "R4", "R6"]
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-18-update-project-setup--archive-project", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/1-8-update-project-setup-archive-project.md"]
+v6_key = "1-8-update-project-setup-archive-project"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Aspire/Dapr/Workers topology & operational skeleton"
+description = "Aspire/Dapr/Workers topology & operational skeleton. Intent — the local Aspire topology, Dapr components, Workers host, and service defaults wired with resiliency, dead-letter, and observability."
+verify = "It boots eventstore, tenants, projects, workers, Keycloak, and Dapr sidecars/components as a coherent local topology."
+covers = []
+after = []
+hitl = false
+references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-19-aspiredaprworkers-topology--operational-skeleton", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/1-9-aspire-dapr-workers-topology-operational-skeleton.md"]
+v6_key = "1-9-aspire-dapr-workers-topology-operational-skeleton"
