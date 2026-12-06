@@ -55,3 +55,7 @@ Preserve G-1/G-2 and applicable identity/hosting gates. Isolated Story 7.1 entry
 - Epic specification — [Epic 7 entry and acceptance criteria](../../../planning-artifacts/epics.md#epic-7-users-complete-durable-project-decisions-and-recover-them)
 - Planning sources — [Architecture spine](../../../planning-artifacts/architecture/architecture-projects-2026-07-15/ARCHITECTURE-SPINE.md), [UX design specification](../../../planning-artifacts/ux-design-specification.md), and [AD-30 requirements and evidence](../../../planning-artifacts/implementation-readiness-traceability-matrix.yaml)
 - Tracking evidence — [Final v6 sprint index](../../../implementation-artifacts/sprint-status.yaml) and [deferred-work ledger](../../../implementation-artifacts/deferred-work.md)
+
+## Notes
+
+- Decision: 2026-12-06 — Accept the signed G-6 attempt 1 for Story 7.1 governed-entry checks only on Projects `5a42aabc` with its exact gitlinks and Dapr 1.19.2 tuple. Current main does not inherit that acceptance. Story status, dispatch, release and writer cutover are unchanged. [Authority record](../../production-authority.yaml#story_7_1_governed) · [Signed G-6 job](https://github.com/Hexalith/Hexalith.Projects/actions/runs/47255679907/job/144784042997)

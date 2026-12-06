@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -126,6 +127,10 @@ P2_PERSISTED_CASES = (
 STORY_7_1_ENTRY_SCHEMA = "hexalith.projects.7-1-entry-acceptance.v1"
 STORY_7_1_ENTRY_SCOPE = ISOLATED_ENTRY_SCOPE
 STORY_7_1_ENTRY_PATH = "evidence/epic7/7.1-entry-acceptance.json"
+STORY_7_1_G6_SIGN_OFF = {
+    "path": "evidence/epic7/7.1-g6-sign-off-47255679907.json",
+    "sha256": "d8e3656d9f966369c8e6c593c7fa5a9e9d1fa6cc534fba5a705d7ae91949e155",
+}
 STORY_7_1_ENTRY_ROLES = ("Projects Owner", "Solution Architect", "Test Architect")
 STORY_7_1_ENTRY_APPROVER = "Jérôme Piquot"
 STORY_7_1_EVIDENCE_COMPLETED_UTC = "2026-11-28T15:55:27Z"
@@ -461,13 +466,105 @@ def _validate_gate_coordinates(sprint: dict[str, Any]) -> None:
     if gate["rollback"] is not None:
         raise GuardViolation("sprint rollback must be null under AD-17 forward recovery")
 
-    governed = _mapping(sprint.get("story_7_1_governed"), "story_7_1_governed")
-    if governed != {
+
+def _validate_story_7_1_governed(
+    sprint: dict[str, Any], p1r: dict[str, Any] | None, workspace_root: Path, *, v7: bool
+) -> dict[str, Any] | None:
+    """Validate candidate-only G-6 acceptance without qualifying this checkout."""
+
+    context = "governed Story 7.1"
+    governed = _mapping(sprint.get("story_7_1_governed"), context)
+    if governed == {
         "status": "gated",
         "matching_g6": "pending",
         "dapr_runtime_version": SELECTED_TUPLE["dapr_runtime_version"],
     }:
-        raise GuardViolation("governed Story 7.1 requires matching G-6 on Dapr runtime 1.19.2")
+        return None
+    if not v7 or governed.get("sign_off") != STORY_7_1_G6_SIGN_OFF:
+        raise GuardViolation(f"{context} requires matching G-6 on Dapr runtime 1.19.2")
+    artifacts_root = workspace_root.resolve() / P2_ARTIFACTS_DIR
+    receipt = _read_digest_bound_artifact(governed["sign_off"], artifacts_root, f"{context} G-6 sign-off")
+    # The reviewed digest binds the owner decisions, checkout, tuple and exact hosted result.
+    candidate = json.loads(receipt)["candidate"]
+    if governed != {
+        "status": "candidate-only",
+        "matching_g6": "accepted-exact-candidate",
+        "dapr_runtime_version": SELECTED_TUPLE["dapr_runtime_version"],
+        "projects_revision": candidate["projectsRevision"],
+        "sign_off": STORY_7_1_G6_SIGN_OFF,
+    }:
+        raise GuardViolation(f"{context} ledger differs from the accepted G-6 candidate")
+    p1r_metadata = _mapping(sprint.get("p1r_current_revalidation"), "p1r_current_revalidation")
+    if p1r is None or p1r_metadata.get("usable_as_prerequisite") is not True:
+        raise GuardViolation(f"{context} requires the accepted matching P1R result")
+    selected = p1r["selected"]
+    matching_inputs = {
+        "builds_revision": candidate["platformSelectedBuildsCatalogRevision"],
+        "builds_catalog_sha256": candidate["platformSelectedBuildsCatalogSha256"],
+        "dapr_runtime_version": candidate["daprRuntime"],
+        "dapr_cli_version": candidate["daprCli"],
+        "dapr_dotnet_packages_version": candidate["daprDotnetPackages"],
+    }
+    if any(selected[key] != value for key, value in matching_inputs.items()) or any(
+        candidate["rootGitlinks"][f"references/{module}"] != selected["eventstore_revision"]
+        for module in ("Hexalith.EventStore", "Hexalith.EventStore.PackageMode")
+    ):
+        raise GuardViolation(f"{context} G-6 candidate differs from the accepted P1R inputs")
+    if "story_7_1_entry" not in sprint:
+        raise GuardViolation(f"{context} requires the accepted isolated entry prerequisites")
+    return candidate
+
+
+def _checkout_git(checkout: Path, *args: str) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(checkout), "-c", "core.fsmonitor=false", *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0"},
+        )
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        raise GuardViolation(f"governed Story 7.1 cannot verify source checkout with git {args[0]}") from error
+    return result.stdout
+
+
+def _validate_story_7_1_checkout(checkout: Path, candidate: dict[str, Any]) -> None:
+    """Check a real source checkout, independently of the v7 authority workspace."""
+
+    context = "governed Story 7.1"
+    checkout = checkout.resolve()
+    root, revision = _checkout_git(checkout, "rev-parse", "--show-toplevel", "HEAD").splitlines()
+    if Path(root).resolve() != checkout:
+        raise GuardViolation(f"{context} requires a Projects checkout root")
+    expected_revision = candidate["projectsRevision"]
+    if revision != expected_revision:
+        raise GuardViolation(f"{context} requires qualified Projects revision {expected_revision}; checkout is {revision}")
+
+    expected_links = candidate["rootGitlinks"]
+    gitlinks = {}
+    for entry in _checkout_git(checkout, "ls-tree", "-rz", "HEAD").split("\0"):
+        if entry.startswith("160000 commit "):
+            metadata, path = entry.split("\t", 1)
+            gitlinks[path] = metadata.split()[2]
+    if gitlinks != expected_links:
+        raise GuardViolation(f"{context} committed root gitlinks differ from the qualified candidate")
+
+    checked_out = {}
+    for line in _checkout_git(checkout, "submodule", "status").splitlines():
+        if line.startswith(" "):
+            commit, path, *_ = line.split()
+            checked_out[path] = commit
+    if checked_out != expected_links:
+        mismatches = ", ".join(sorted(path for path in expected_links if checked_out.get(path) != expected_links[path]))
+        raise GuardViolation(f"{context} requires every root submodule checked out at its qualified gitlink: {mismatches}")
+    # These index flags can hide source changes from Git status.
+    for repository in (checkout, *(checkout / path for path in expected_links)):
+        files = _checkout_git(repository, "ls-files", "-vz").split("\0")
+        if any(entry.startswith("S ") or entry[:1].islower() for entry in files):
+            raise GuardViolation(f"{context} cannot use skip-worktree or assume-unchanged source files")
+    if _checkout_git(checkout, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"):
+        raise GuardViolation(f"{context} requires a clean qualified Projects checkout and root submodules")
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1034,7 +1131,7 @@ def _validate_closure_boundary(
 
 
 def _validate_optional_readiness_metadata(
-    sprint: dict[str, Any], record: dict[str, Any] | None
+    sprint: dict[str, Any], record: dict[str, Any] | None, *, governed_g6_accepted: bool = False
 ) -> None:
     """Keep optional planning summaries consistent without accepting future candidates."""
 
@@ -1050,9 +1147,16 @@ def _validate_optional_readiness_metadata(
         gates = _mapping(sprint["qualification_gates"], "qualification_gates")
         if "G-6" in gates:
             g6 = _mapping(gates["G-6"], "qualification_gates.G-6")
-            for field in ("status", "current_checkout_status"):
-                if field in g6 and g6[field] != "pending-matching-story-7-1":
-                    raise GuardViolation(f"qualification_gates.G-6.{field} must record matching G-6 pending")
+            statuses = dict.fromkeys(("status", "current_checkout_status"), "pending-matching-story-7-1")
+            if governed_g6_accepted:
+                statuses = {
+                    "status": "accepted-for-exact-story-7-1-candidate",
+                    "current_checkout_status": "not-qualified-by-story-7-1-acceptance",
+                }
+            for field, expected in statuses.items():
+                if (field in g6 or governed_g6_accepted) and g6.get(field) != expected:
+                    disposition = expected if governed_g6_accepted else "matching G-6 pending"
+                    raise GuardViolation(f"qualification_gates.G-6.{field} must record {disposition}")
             for field in ("current_candidate_usable", "current_checkout_usable"):
                 require_flag(g6, field, False, "qualification_gates.G-6")
 
@@ -1269,6 +1373,7 @@ def _validated_index_entries(
     p0_artifact_path: Path | None = None,
     *,
     workspace_root: Path = PROJECT_ROOT,
+    governed_checkout: Path | None = None,
 ) -> list[tuple[str, str]]:
     """Validate one parsed scheduling and acceptance snapshot."""
 
@@ -1292,7 +1397,12 @@ def _validated_index_entries(
     _validate_closure_boundary(
         sprint, deferred, p0_frontmatter, record is not None, workspace_root
     )
-    _validate_optional_readiness_metadata(sprint, record)
+    candidate = _validate_story_7_1_governed(sprint, record, workspace_root, v7=sprint_status_path is None)
+    _validate_optional_readiness_metadata(sprint, record, governed_g6_accepted=candidate is not None)
+    if governed_checkout is not None:
+        if candidate is None:
+            raise GuardViolation("governed Story 7.1 is gated pending matching G-6; isolated SDK-writer entry only")
+        _validate_story_7_1_checkout(governed_checkout, candidate)
     return entries
 
 
@@ -1380,11 +1490,18 @@ def validate_story_start(
     p0_artifact_path: Path | None = None,
     *,
     workspace_root: Path = PROJECT_ROOT,
+    source_checkout: Path | None = None,
 ) -> tuple[int, int]:
     """Authorize a scoped entry check against v7, without mutating or dispatching a ticket."""
     epic, story = assert_story_allowed(story_id)
+    governed_7_1 = (epic, story) == (7, 1) and scope == "governed"
+    if source_checkout is not None and not governed_7_1:
+        raise GuardViolation("a separate source checkout is only supported for the governed Story 7.1 entry check")
+    if governed_7_1 and (deferred_work_path is not None or p0_artifact_path is not None):
+        raise GuardViolation("governed Story 7.1 requires the live v7 prerequisite ledgers")
     entries = _validated_index_entries(
         None, deferred_work_path, p0_artifact_path, workspace_root=workspace_root,
+        governed_checkout=(source_checkout or workspace_root) if governed_7_1 else None,
     )
     matches = [(key, status) for key, status in entries if key.startswith(f"{epic}-{story}-")]
     if len(matches) != 1:
@@ -1392,10 +1509,7 @@ def validate_story_start(
     key, status = matches[0]
     if status != "ready-for-dev":
         raise GuardViolation(f"Story {epic}.{story} cannot start from {status}")
-    if key == STORY_7_1_KEY:
-        if scope != ISOLATED_ENTRY_SCOPE:
-            raise GuardViolation("governed Story 7.1 is gated pending matching G-6; isolated SDK-writer entry only")
-    elif scope != "governed":
+    if scope != "governed" and not (key == STORY_7_1_KEY and scope == ISOLATED_ENTRY_SCOPE):
         raise GuardViolation(f"{scope!r} is not approved for Story {epic}.{story}")
     return epic, story
 
@@ -1413,6 +1527,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--deferred-work", type=Path)
     parser.add_argument("--p0-artifact", type=Path)
     parser.add_argument("--workspace-root", type=Path, default=PROJECT_ROOT)
+    parser.add_argument(
+        "--source-checkout", type=Path,
+        help="separate clean Git checkout for the governed Story 7.1 check (defaults to --workspace-root)",
+    )
     return parser
 
 
@@ -1425,6 +1543,8 @@ def main() -> int:
         parser.error("--start-story requires the live v7 authority, not --sprint-status")
     if arguments.scope is not None and arguments.start_story is None:
         parser.error("--scope requires --start-story")
+    if arguments.source_checkout is not None and arguments.start_story is None:
+        parser.error("--source-checkout requires --start-story")
     try:
         if arguments.validate_index:
             authority = validate_index(
@@ -1439,6 +1559,7 @@ def main() -> int:
             epic, story = validate_story_start(
                 arguments.start_story, scope, arguments.deferred_work, arguments.p0_artifact,
                 workspace_root=arguments.workspace_root,
+                source_checkout=arguments.source_checkout,
             )
             print(f"PASS: Story {epic}.{story} entry scope {scope}")
         else:

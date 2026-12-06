@@ -4,14 +4,14 @@
 id = 1
 type = "story"
 title = "Activate a Project with exactly one authorized Folder"
-description = "Activate a Project with exactly one authorized Folder. Intent — an accepted creation request to activate through the proven Folder-first Durable Task path.\n\nScope — Ready for isolated SDK-writer entry only. Governed entry remains gated by matching G-6. Preserve the exact accepted P1R scope, 7.1-P1/P2 and DW-63 evidence, and separate G-4 and 7.16 closure gates. Do not turn 7.16 into an entry dependency on the whole story."
+description = "Activate a Project with exactly one authorized Folder. Intent — an accepted creation request to activate through the proven Folder-first Durable Task path.\n\nScope — Isolated SDK-writer entry is separately accepted. Governed entry requires the exact G-6-qualified source recorded in the Projects authority ledger. Preserve the exact accepted P1R scope, 7.1-P1/P2 and DW-63 evidence, and separate G-4 and 7.16 closure gates. Do not turn 7.16 into an entry dependency on the whole story."
 verify = "Verify Folder-first activation on the scoped SDK writer with restart/retry, authorization denial, and fencing evidence. Do not infer governed entry or release acceptance."
 covers = ["R1", "R6", "R11", "R12", "R14", "R16", "R17"]
 after = ["6.7"]
 hitl = false
 references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-71-activate-a-project-with-exactly-one-authorized-folder", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/7-1-p2-owner-scope-proposals.md", "Build/work-package record — _bmad-output/implementation-artifacts/spec-7-1-activate-a-project-with-exactly-one-authorized-folder-2.md", "Build/work-package record — _bmad-output/implementation-artifacts/spec-7-1-activate-a-project-with-exactly-one-authorized-folder.md", "Build/work-package record — _bmad-output/implementation-artifacts/spec-7-1-p1-qualify-projects-creation-contracts.md", "Build/work-package record — _bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md", "Evidence row fr-1 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Evidence row fr-19 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Prerequisites and deferred gates — _bmad-output/implementation-artifacts/deferred-work.md"]
 v6_key = "7-1-activate-a-project-with-exactly-one-authorized-folder"
-unknown = "Governed entry remains gated by matching G-6. Isolated SDK-writer entry only, through the Projects start guard."
+unknown = "Current main has no matching G-6 acceptance for governed entry. Check the separately qualified source with the Projects start guard."
 
 [[entry]]
 id = 2

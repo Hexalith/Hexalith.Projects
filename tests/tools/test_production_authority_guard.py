@@ -1918,10 +1918,112 @@ class V7ProductionAuthorityTests(unittest.TestCase):
                 with self.assertRaisesRegex(GUARD.GuardViolation, f"cannot start from {status}"):
                     GUARD.validate_story_start(story)
 
-    def test_story_7_1_requires_explicit_isolated_scope(self) -> None:
-        with self.assertRaisesRegex(GUARD.GuardViolation, "pending matching G-6"):
-            GUARD.validate_story_start("7.1")
+    def test_story_7_1_pending_g6_allows_only_isolated_scope(self) -> None:
+        index = self.index()
+        index["story_7_1_governed"] = {
+            "status": "gated",
+            "matching_g6": "pending",
+            "dapr_runtime_version": "1.19.2",
+        }
+        g6 = index["qualification_gates"]["G-6"]
+        g6["status"] = g6["current_checkout_status"] = "pending-matching-story-7-1"
+        with mock.patch.object(GUARD, "_load_v7_index", return_value=index):
+            with self.assertRaisesRegex(GUARD.GuardViolation, "pending matching G-6"):
+                GUARD.validate_story_start("7.1")
+            self.assertEqual((7, 1), GUARD.validate_story_start("7.1", GUARD.ISOLATED_ENTRY_SCOPE))
+
+    def test_story_7_1_governed_acceptance_does_not_open_other_scopes(self) -> None:
         self.assertEqual((7, 1), GUARD.validate_story_start("7.1", GUARD.ISOLATED_ENTRY_SCOPE))
+        for story, scope in (("7.1", GUARD.ISOLATED_ENTRY_SCOPE), ("7.2", "governed")):
+            with self.subTest(story=story, scope=scope), self.assertRaisesRegex(
+                GUARD.GuardViolation, "only supported for the governed Story 7.1"
+            ):
+                GUARD.validate_story_start(story, scope, source_checkout=self.workspace)
+
+    def test_story_7_1_requires_exact_governed_source(self) -> None:
+        path = PROJECT_ROOT / GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_SIGN_OFF["path"]
+        candidate = json.loads(path.read_bytes())["candidate"]
+        links = candidate["rootGitlinks"]
+        qualified = candidate["projectsRevision"]
+        checkout = self.workspace.resolve()
+        revision_output = f"{checkout}\n{qualified}\n"
+        tree_output = "".join(f"160000 commit {commit}\t{name}\0" for name, commit in links.items())
+        submodule_output = "".join(f" {commit} {name} (tag)\n" for name, commit in links.items())
+        verified_checkouts = [revision_output, tree_output, submodule_output]
+        clean_indexes = [""] * (len(links) + 1)
+        with mock.patch.object(
+            GUARD, "_checkout_git", side_effect=[*verified_checkouts, *clean_indexes, ""]
+        ) as git:
+            self.assertEqual((7, 1), GUARD.validate_story_start("7.1", source_checkout=checkout))
+            self.assertEqual(checkout, git.call_args_list[0].args[0])
+
+        cases = (
+            ("checkout root", [f"{checkout.parent}\n{qualified}\n"]),
+            ("qualified Projects revision", [f"{checkout}\n{'0' * 40}\n"]),
+            ("committed root gitlinks", [revision_output, tree_output.split("\0", 1)[1]]),
+            ("every root submodule", [revision_output, tree_output, "+" + submodule_output[1:]]),
+            ("every root submodule", [revision_output, tree_output, "-" + submodule_output[1:]]),
+            ("skip-worktree or assume-unchanged", [*verified_checkouts, "S source\0"]),
+            ("skip-worktree or assume-unchanged", [*verified_checkouts, "", "h source\0"]),
+            ("clean qualified Projects checkout", [*verified_checkouts, *clean_indexes, " M source\n"]),
+            ("clean qualified Projects checkout", [*verified_checkouts, *clean_indexes, "?? local\n"]),
+        )
+        for error, outputs in cases:
+            with self.subTest(error=error, outputs=len(outputs)), mock.patch.object(
+                GUARD, "_checkout_git", side_effect=outputs
+            ), self.assertRaisesRegex(GUARD.GuardViolation, error):
+                GUARD.validate_story_start("7.1", source_checkout=checkout)
+        with mock.patch.object(
+            GUARD, "_checkout_git", return_value=f"{PROJECT_ROOT}\n{'0' * 40}\n"
+        ) as git, self.assertRaisesRegex(GUARD.GuardViolation, "qualified Projects revision"):
+            GUARD.validate_story_start("7.1")
+        git.assert_called_once_with(PROJECT_ROOT, "rev-parse", "--show-toplevel", "HEAD")
+
+    def test_story_7_1_governed_disallows_prerequisite_overrides(self) -> None:
+        for override in ({"deferred_work_path": self.workspace / "deferred"},
+                         {"p0_artifact_path": self.workspace / "p0"}):
+            with self.subTest(override=override), self.assertRaisesRegex(
+                GUARD.GuardViolation, "requires the live v7 prerequisite ledgers",
+            ):
+                GUARD.validate_story_start("7.1", source_checkout=self.workspace, **override)
+
+    def test_story_7_1_governed_index_rejects_mismatched_metadata(self) -> None:
+        for section, field, value, error in (
+            ("governed", "projects_revision", "0" * 40, "differs from the accepted G-6 candidate"),
+            ("governed", "sign_off", {"path": "unreviewed.json"}, "requires matching G-6"),
+            ("governed", "dapr_runtime_version", "1.19.3", "differs from the accepted G-6 candidate"),
+            ("p1r", "usable_as_prerequisite", False, "requires the accepted matching P1R"),
+            ("g6", "current_checkout_usable", True, "current_checkout_usable must be false"),
+            ("g6", "status", "accepted", "must record accepted-for-exact-story-7-1-candidate"),
+        ):
+            with self.subTest(section=section, field=field):
+                index = self.index()
+                sections = {
+                    "governed": index["story_7_1_governed"],
+                    "p1r": index["p1r_current_revalidation"],
+                    "g6": index["qualification_gates"]["G-6"],
+                }
+                sections[section][field] = value
+                with mock.patch.object(GUARD, "_load_v7_index", return_value=index), self.assertRaisesRegex(
+                    GUARD.GuardViolation, error
+                ):
+                    GUARD.validate_index()
+
+    def test_story_7_1_governed_requires_byte_exact_sign_off(self) -> None:
+        index = self.index()
+        path = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_SIGN_OFF["path"]
+        receipt = self.workspace / path
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        p1r = {"selected": GUARD.SELECTED_TUPLE}
+        with self.assertRaisesRegex(GUARD.GuardViolation, "G-6 sign-off artifact cannot be resolved"):
+            GUARD._validate_story_7_1_governed(index, p1r, self.workspace, v7=True)
+        receipt.write_bytes((PROJECT_ROOT / path).read_bytes() + b"\n")
+        with self.assertRaisesRegex(GUARD.GuardViolation, "G-6 sign-off .*SHA-256 differs"):
+            GUARD._validate_story_7_1_governed(index, p1r, self.workspace, v7=True)
+        shutil.copyfile(PROJECT_ROOT / path, receipt)
+        mismatched = {"selected": {**GUARD.SELECTED_TUPLE, "dapr_runtime_version": "1.19.3"}}
+        with self.assertRaisesRegex(GUARD.GuardViolation, "differs from the accepted P1R inputs"):
+            GUARD._validate_story_7_1_governed(index, mismatched, self.workspace, v7=True)
 
     def test_cli_rejects_legacy_as_a_start_input(self) -> None:
         result = subprocess.run(

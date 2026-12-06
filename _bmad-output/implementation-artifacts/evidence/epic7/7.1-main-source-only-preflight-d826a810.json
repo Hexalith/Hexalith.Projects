@@ -1,0 +1,69 @@
+{
+  "schema": "hexalith.projects.7-1-source-only-preflight.v1",
+  "recordedOnUtc": "2026-12-06T16:13:49Z",
+  "status": "blocked-before-persisted-qualification",
+  "approval": {
+    "source": "Story 7.1 governed-entry conversation",
+    "reply": "I approve",
+    "scope": "Try a source-only successor qualification of pinned EventStore a08ca16d without changing pins. Approval is of the qualification basis, not of any result, hosted policy change, or release."
+  },
+  "candidate": {
+    "projectsRevision": "d826a810763d9f31040605681a64887596254863",
+    "rootGitlinks": {
+      "references/Hexalith.AI.Tools": "592c4e12b91e014676a06290f3c426a29196a743",
+      "references/Hexalith.Builds": "d7dac1562a8c637b8ec7cb48666c4b2bf4f0a785",
+      "references/Hexalith.CiCd": "e48c9e9337389de4e0c1be5215b2d90353adf443",
+      "references/Hexalith.Commons": "69948bfd6b1efbd2a1a06d797cd03c9ea80a98dd",
+      "references/Hexalith.Conversations": "43faacab14e05a4bd73a948a50e4e53d1210e4c4",
+      "references/Hexalith.EventStore": "a08ca16db0cd6dd8c372084019c69d2e997f6301",
+      "references/Hexalith.EventStore.PackageMode": "a08ca16db0cd6dd8c372084019c69d2e997f6301",
+      "references/Hexalith.Folders": "74b74eb7d49ce0d82a447ab751fda3da72afdd8e",
+      "references/Hexalith.FrontComposer": "90bd0f62c12412184299abade0dd91f18d8301fb",
+      "references/Hexalith.McpCli": "14fd904c82d65a9730447525d7bac12bc7a0b983",
+      "references/Hexalith.Memories": "91c34b00488070067e7a0564e40f795248161408",
+      "references/Hexalith.Parties": "cc8a91e896a680cc1df8e24a8658277adbca8153",
+      "references/Hexalith.Platform": "806982badcf4d380480084246d9e895baf817695",
+      "references/Hexalith.Tenants": "c6c774f0a50bc096f496bd71a54f79cdb7476c97"
+    },
+    "daprRuntimeTarget": "1.19.3",
+    "daprCliTarget": "1.19.1",
+    "daprDotnetPackagesTarget": "1.19.1"
+  },
+  "completedPreflight": {
+    "eventStoreWireRegression": {
+      "configuration": "Debug source-mode, disposable checkout of exact Projects-declared EventStore, Builds, Commons and Tenants",
+      "buildCommand": "env -u CI dotnet build tests/Hexalith.EventStore.Contracts.Tests/Hexalith.EventStore.Contracts.Tests.csproj -c Debug -m:1 -nr:false -p:UseHexalithProjectReferences=true --nologo",
+      "testCommand": "dotnet tests/Hexalith.EventStore.Contracts.Tests/bin/Debug/net11.0/Hexalith.EventStore.Contracts.Tests.dll -class Hexalith.EventStore.Contracts.Tests.Queries.P1RWireRegressionTests",
+      "buildExit": 0,
+      "testExit": 0,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "limitation": "Wire round-trips only. No persisted recovery or runtime proof."
+    },
+    "daprRuntimeArchives": {
+      "upstreamRelease": "https://github.com/dapr/dapr/releases/tag/v1.19.3",
+      "verifiedLinuxAmd64Sha256": {
+        "daprd_linux_amd64.tar.gz": "11b76f0f4795f49fab54fdab46c991169068541c610d7c7f9280e39a6dbe3b23",
+        "placement_linux_amd64.tar.gz": "34f7d2d76d406b6d6729ba8db0ccde20d27ff0124eb1067ba8fc305ab186791a",
+        "scheduler_linux_amd64.tar.gz": "8f0bbd0f0b95f6f215591d7f704dd07beac96f0491fb1247a7f0e0b7541e7ade",
+        "sentry_linux_amd64.tar.gz": "469790916ef5a361443eb11056b16e8f5da8cd9b9a159ab34b5fa05ea24857c5"
+      },
+      "producerCatalogRevision": "66bafeb09d3c2871118887e5e2fae842335201c2",
+      "producerCatalogSha256": "ad8f86ad6530b2eac937d14dba0764a9a31d06d2b4dad91054466b753b696095",
+      "limitation": "Downloaded bytes match upstream release metadata. The listed producer catalog identities also match. Projects does not pin this producer catalog revision, and these checks do not qualify the runtime."
+    },
+    "priorP1rFixturePatch": {
+      "sha256": "94a8b6089d4bde5675edfbe87f1eb83620d2ad581151032e515c5a96d49defff",
+      "applyCheckExit": 0,
+      "limitation": "git apply --check only. The previous fixture still hard-codes EventStore 5.8.0 and requires package and tagged-source evidence, so it is not the successor source-only lane."
+    }
+  },
+  "blockers": [
+    "Persisted source-only P1R fixture must be adapted and reviewed for the exact EventStore source, preserving the relevant actor authority, replay, projection and recovery checks. Fixed P1R acceptance remains unchanged.",
+    "Current G-6 installer has no pinned archive route for the selected Dapr pair. The committed installer rejects 1.19.1/1.19.3 (exit 1). The pinned Builds snapshot lacks the 1.19.3 archive identities. Select a reviewed Builds archive receipt without repinning, and explicitly design the successor runner to keep the governed checks rather than taking the existing non-governed path.",
+    "Hosted CI run 47647625182 failed Validate shared skill renderer before G-6. G-6 was skipped and no G-6 artifact exists for this run."
+  ],
+  "hostedCiRun": "https://github.com/Hexalith/Hexalith.Projects/actions/runs/47647625182",
+  "authorityEffect": "Preflight evidence only. No accepted P1R or G-6 result, change of pins, Story 7.1 start or dispatch, release, or cutover authority."
+}

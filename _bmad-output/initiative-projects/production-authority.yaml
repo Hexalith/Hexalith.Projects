@@ -231,9 +231,13 @@ story_7_1_entry:
   record: _bmad-output/implementation-artifacts/evidence/epic7/7.1-entry-acceptance.json
 
 story_7_1_governed:
-  status: gated
-  matching_g6: pending
+  status: candidate-only
+  matching_g6: accepted-exact-candidate
   dapr_runtime_version: "1.19.2"
+  projects_revision: 5a42aabc6b35186d180b66dd04e0ca26a3cf3f1d
+  sign_off:
+    path: evidence/epic7/7.1-g6-sign-off-47255679907.json
+    sha256: d8e3656d9f966369c8e6c593c7fa5a9e9d1fa6cc534fba5a705d7ae91949e155
 
 story_6_1_prerequisite_chain: "usable supported SDK reads + authenticated actor/Folder authority -> focused story readiness -> finish/review 6.1 and accept recorded feature evidence -> 6.5 readiness against accepted 6.1-6.4 contracts and FrontComposer auth seam"
 entry_gate_correction: "Jerome approved E1-E7 on 2026-11-02; sprint-change-proposal-2026-11-01.md. Bounded 6.1/6.5 development exception only; historical NOT_READY, false P1R usability and all release obligations remain. P4 superseded, not accepted."
@@ -243,11 +247,11 @@ sprint_reconciliation: _bmad-output/planning-artifacts/sprint-change-proposal-20
 
 qualification_gates:
   G-6:
-    status: pending-matching-story-7-1
+    status: accepted-for-exact-story-7-1-candidate
     historical_status: accepted
     accepted_scope: "Historical 2026-09-06 scope remains preserved. Attempt 16 is separately accepted by Jérôme Piquot at 2026-10-01T14:58:12Z on reviewed hash b7f940e512e17bcad98b021e4a7d4b9acce4f0c9fba4d3dc23f9d160245be139, for its exact committed beta.910 source and approved tuple only; current preview.1.261001-0243, published P1R archives, rollback, G-4/G-5, downstream work, release, deployment and Workflow remain outside this acceptance."
     applicability_policy: "Approved 2026-10-02: effective controlled tuple plus matching reviewed material-input fingerprint and passing focused PostgreSQL two-sidecar proof; initial v3 disables evidence reuse pending Platform transitive-graph closure; release reruns at exact source SHA; historical packet/gitlinks remain immutable provenance."
-    current_checkout_status: pending-matching-story-7-1
+    current_checkout_status: not-qualified-by-story-7-1-acceptance
     current_checkout_usable: false
     historical_checkout_status: qualified
     historical_checkout_usable: true
