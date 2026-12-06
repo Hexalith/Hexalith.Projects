@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8'?>
+<assemblies>
+  <assembly total="3" passed="3" failed="0" skipped="0" not-run="0" errors="0">
+    <collection>
+      <test name="Hexalith.Projects.Client.Tests.ClientGenerationTests.FingerprintVerifiesCurrentForCheckedInArtifacts" result="Pass" type="Hexalith.Projects.Client.Tests.ClientGenerationTests" method="FingerprintVerifiesCurrentForCheckedInArtifacts" />
+    </collection>
+    <collection>
+      <test name="Hexalith.Projects.Client.Tests.ReadClientCompatibilityTests.ExistingConstructorsAndDeconstructorsRemainCallable" result="Pass" type="Hexalith.Projects.Client.Tests.ReadClientCompatibilityTests" method="ExistingConstructorsAndDeconstructorsRemainCallable" />
+      <test name="Hexalith.Projects.Client.Tests.ReadClientCompatibilityTests.AdditiveMetadataMethodsHaveDefaultBodiesForExistingClientImplementers" result="Pass" type="Hexalith.Projects.Client.Tests.ReadClientCompatibilityTests" method="AdditiveMetadataMethodsHaveDefaultBodiesForExistingClientImplementers" />
+    </collection>
+  </assembly>
+</assemblies>

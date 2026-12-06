@@ -1,0 +1,97 @@
+{
+  "supported": {
+    "requestedMode": "Supported",
+    "packetSha256": "8656c61f0a976efc779bee2ea014e174293721d7f8357d76e8af88d6321e5ce0",
+    "sourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+    "contractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+    "hostListenedOnLoopback": true,
+    "selections": [
+      {
+        "mode": "Supported",
+        "refusalReason": "none"
+      }
+    ],
+    "hostReaped": true,
+    "exitCode": 0
+  },
+  "stale-v3-candidate-coordinates": {
+    "requestedMode": "Supported",
+    "packetSha256": "4da43f49c093a833b36a366570eadc5b6d7407d2f186be0d8b6306b1c7162d0c",
+    "sourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+    "contractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+    "hostListenedOnLoopback": true,
+    "selections": [
+      {
+        "mode": "Unavailable",
+        "refusalReason": "supported-gate-rejected"
+      }
+    ],
+    "hostReaped": true,
+    "exitCode": 0
+  },
+  "stale-v3-original-coordinates": {
+    "requestedMode": "Supported",
+    "packetSha256": "4da43f49c093a833b36a366570eadc5b6d7407d2f186be0d8b6306b1c7162d0c",
+    "sourceRevision": "85ff97950a7cb290288d56618ed7da8152f5a2c6",
+    "contractHash": "daaff4ad3f3ddaa303f2b58e06f8e5f27fb240ea5ddbb8d4344fc7e3d1fb319e",
+    "hostListenedOnLoopback": true,
+    "selections": [
+      {
+        "mode": "Unavailable",
+        "refusalReason": "supported-gate-rejected"
+      }
+    ],
+    "hostReaped": true,
+    "exitCode": 0
+  },
+  "missing-v4-cell": {
+    "requestedMode": "Supported",
+    "packetSha256": "f5de2c72d057ba4630515270aa524bbccc843adb276d9f8e2fca4fa2c3b5d7be",
+    "sourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+    "contractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+    "hostListenedOnLoopback": true,
+    "selections": [
+      {
+        "mode": "Unavailable",
+        "refusalReason": "supported-gate-rejected"
+      }
+    ],
+    "hostReaped": true,
+    "exitCode": 0,
+    "removedCell": {
+      "operation": "resolve-attachments",
+      "scenario": "no-domain-writes"
+    }
+  },
+  "legacy-rollback": {
+    "requestedMode": "LegacyRollback",
+    "packetSha256": "8656c61f0a976efc779bee2ea014e174293721d7f8357d76e8af88d6321e5ce0",
+    "sourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+    "contractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+    "hostListenedOnLoopback": true,
+    "selections": [
+      {
+        "mode": "LegacyRollback",
+        "refusalReason": "none"
+      }
+    ],
+    "hostReaped": true,
+    "exitCode": 0
+  },
+  "missing-legacy-security": {
+    "requestedMode": "LegacyRollback",
+    "packetSha256": "d3b03b6295295455c9a42c94a1a2d3373413ebc839c93ef1ec2bc428367e79e6",
+    "sourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+    "contractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+    "hostListenedOnLoopback": true,
+    "selections": [
+      {
+        "mode": "Unavailable",
+        "refusalReason": "legacy-security-rejected"
+      }
+    ],
+    "hostReaped": true,
+    "exitCode": 0,
+    "removedOperation": "resolve-attachments"
+  }
+}

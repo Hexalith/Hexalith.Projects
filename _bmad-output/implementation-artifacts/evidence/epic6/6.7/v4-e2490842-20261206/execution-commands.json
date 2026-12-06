@@ -1,0 +1,246 @@
+[
+  {
+    "step": "Matrix sidecar",
+    "command": [
+      "$HOME/.dapr/bin/daprd",
+      "--app-id",
+      "story67-v4-matrix",
+      "--resources-path",
+      "$TMPDIR/Matrix-components",
+      "--dapr-listen-addresses",
+      "127.0.0.1",
+      "--dapr-http-port",
+      "39047",
+      "--dapr-grpc-port",
+      "56077",
+      "--metrics-port",
+      "60135",
+      "--dapr-internal-grpc-port",
+      "57537",
+      "--log-level",
+      "warn"
+    ],
+    "components": {
+      "statestore": "state.in-memory/v1",
+      "projects-conversation-start-setup": "state.in-memory/v1"
+    }
+  },
+  {
+    "step": "Matrix",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.Server.Tests/debug/Hexalith.Projects.Server.Tests.dll",
+      "-xml",
+      "$TMPDIR/Matrix.xml",
+      "-method",
+      "Hexalith.Projects.Server.Tests.Queries.SupportedProjectGatewayHttpTests.NativeConversationMembershipUsesTheRealGatewayOwnerAndPersistedNativeSource"
+    ],
+    "environment": {
+      "STORY67_MATRIX_OBSERVATIONS": "$TMPDIR/Matrix-observations.json",
+      "STORY61_DAPR_HTTP_ENDPOINT": "http://127.0.0.1:39047",
+      "STORY61_DAPR_GRPC_ENDPOINT": "http://127.0.0.1:56077"
+    },
+    "exitCode": 0
+  },
+  {
+    "step": "Host-contract",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.Server.Tests/debug/Hexalith.Projects.Server.Tests.dll",
+      "-xml",
+      "$TMPDIR/Host-contract.xml",
+      "-method",
+      "Hexalith.Projects.Server.Tests.Queries.ReadCutoverTests.EveryDeclaredSupportedQueryHasTheSameTypedResultInTheHost"
+    ],
+    "environment": {},
+    "exitCode": 0
+  },
+  {
+    "step": "Client-contract",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.Client.Tests/debug/Hexalith.Projects.Client.Tests.dll",
+      "-xml",
+      "$TMPDIR/Client-contract.xml",
+      "-method",
+      "Hexalith.Projects.Client.Tests.ClientGenerationTests.FingerprintVerifiesCurrentForCheckedInArtifacts",
+      "-method",
+      "Hexalith.Projects.Client.Tests.ReadClientCompatibilityTests.AdditiveMetadataMethodsHaveDefaultBodiesForExistingClientImplementers",
+      "-method",
+      "Hexalith.Projects.Client.Tests.ReadClientCompatibilityTests.ExistingConstructorsAndDeconstructorsRemainCallable"
+    ],
+    "environment": {},
+    "exitCode": 0
+  },
+  {
+    "step": "Identity-history",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.Tests/debug/Hexalith.Projects.Tests.dll",
+      "-xml",
+      "$TMPDIR/Identity-history.xml",
+      "-class",
+      "Hexalith.Projects.Tests.SchemaEvolution.ReadCutoverHistoryTests"
+    ],
+    "environment": {},
+    "exitCode": 0
+  },
+  {
+    "step": "Identity-ULID",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.Contracts.Tests/debug/Hexalith.Projects.Contracts.Tests.dll",
+      "-xml",
+      "$TMPDIR/Identity-ULID.xml",
+      "-method",
+      "Hexalith.Projects.Contracts.Tests.Identifiers.ProjectIdTests.ConstructorAcceptsValidUlidShapedValue"
+    ],
+    "environment": {},
+    "exitCode": 0
+  },
+  {
+    "step": "supported",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.UI/debug/Hexalith.Projects.UI.dll",
+      "--urls",
+      "http://127.0.0.1:0"
+    ],
+    "environment": {
+      "Projects__Reads__Mode": "Supported",
+      "Projects__Reads__EvidencePath": "$TMPDIR/packet/read-cutover-v4.json",
+      "Projects__Reads__EvidenceHash": "8656c61f0a976efc779bee2ea014e174293721d7f8357d76e8af88d6321e5ce0",
+      "Projects__Reads__SourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+      "Projects__Reads__ContractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8"
+    },
+    "hostEnvironment": "Development"
+  },
+  {
+    "step": "stale-v3-candidate-coordinates",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.UI/debug/Hexalith.Projects.UI.dll",
+      "--urls",
+      "http://127.0.0.1:0"
+    ],
+    "environment": {
+      "Projects__Reads__Mode": "Supported",
+      "Projects__Reads__EvidencePath": "$SOURCE/_bmad-output/implementation-artifacts/evidence/epic6/6.7/review-pass2-fixes/read-cutover-final-1.json",
+      "Projects__Reads__EvidenceHash": "4da43f49c093a833b36a366570eadc5b6d7407d2f186be0d8b6306b1c7162d0c",
+      "Projects__Reads__SourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+      "Projects__Reads__ContractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8"
+    },
+    "hostEnvironment": "Development"
+  },
+  {
+    "step": "stale-v3-original-coordinates",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.UI/debug/Hexalith.Projects.UI.dll",
+      "--urls",
+      "http://127.0.0.1:0"
+    ],
+    "environment": {
+      "Projects__Reads__Mode": "Supported",
+      "Projects__Reads__EvidencePath": "$SOURCE/_bmad-output/implementation-artifacts/evidence/epic6/6.7/review-pass2-fixes/read-cutover-final-1.json",
+      "Projects__Reads__EvidenceHash": "4da43f49c093a833b36a366570eadc5b6d7407d2f186be0d8b6306b1c7162d0c",
+      "Projects__Reads__SourceRevision": "85ff97950a7cb290288d56618ed7da8152f5a2c6",
+      "Projects__Reads__ContractHash": "daaff4ad3f3ddaa303f2b58e06f8e5f27fb240ea5ddbb8d4344fc7e3d1fb319e"
+    },
+    "hostEnvironment": "Development"
+  },
+  {
+    "step": "missing-v4-cell",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.UI/debug/Hexalith.Projects.UI.dll",
+      "--urls",
+      "http://127.0.0.1:0"
+    ],
+    "environment": {
+      "Projects__Reads__Mode": "Supported",
+      "Projects__Reads__EvidencePath": "$TMPDIR/packet/control-missing-cell.json",
+      "Projects__Reads__EvidenceHash": "f5de2c72d057ba4630515270aa524bbccc843adb276d9f8e2fca4fa2c3b5d7be",
+      "Projects__Reads__SourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+      "Projects__Reads__ContractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8"
+    },
+    "hostEnvironment": "Development"
+  },
+  {
+    "step": "legacy-rollback",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.UI/debug/Hexalith.Projects.UI.dll",
+      "--urls",
+      "http://127.0.0.1:0"
+    ],
+    "environment": {
+      "Projects__Reads__Mode": "LegacyRollback",
+      "Projects__Reads__EvidencePath": "$TMPDIR/packet/read-cutover-v4.json",
+      "Projects__Reads__EvidenceHash": "8656c61f0a976efc779bee2ea014e174293721d7f8357d76e8af88d6321e5ce0",
+      "Projects__Reads__SourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+      "Projects__Reads__ContractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8"
+    },
+    "hostEnvironment": "Development"
+  },
+  {
+    "step": "missing-legacy-security",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.UI/debug/Hexalith.Projects.UI.dll",
+      "--urls",
+      "http://127.0.0.1:0"
+    ],
+    "environment": {
+      "Projects__Reads__Mode": "LegacyRollback",
+      "Projects__Reads__EvidencePath": "$TMPDIR/packet/control-missing-legacy-slice.json",
+      "Projects__Reads__EvidenceHash": "d3b03b6295295455c9a42c94a1a2d3373413ebc839c93ef1ec2bc428367e79e6",
+      "Projects__Reads__SourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+      "Projects__Reads__ContractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8"
+    },
+    "hostEnvironment": "Development"
+  },
+  {
+    "step": "Rollback sidecar",
+    "command": [
+      "$HOME/.dapr/bin/daprd",
+      "--app-id",
+      "story67-v4-rollback",
+      "--resources-path",
+      "$TMPDIR/Rollback-components",
+      "--dapr-listen-addresses",
+      "127.0.0.1",
+      "--dapr-http-port",
+      "60259",
+      "--dapr-grpc-port",
+      "58981",
+      "--metrics-port",
+      "39457",
+      "--dapr-internal-grpc-port",
+      "58925",
+      "--log-level",
+      "warn"
+    ],
+    "components": {
+      "statestore": "state.in-memory/v1",
+      "projects-conversation-start-setup": "state.in-memory/v1"
+    }
+  },
+  {
+    "step": "Rollback",
+    "command": [
+      "dotnet",
+      "$ARTIFACTS/bin/Hexalith.Projects.Server.Tests/debug/Hexalith.Projects.Server.Tests.dll",
+      "-xml",
+      "$TMPDIR/Rollback.xml",
+      "-method",
+      "Hexalith.Projects.Server.Tests.Queries.SupportedProjectGatewayHttpTests.NativeConversationMembershipUsesTheRealGatewayOwnerAndPersistedNativeSource"
+    ],
+    "environment": {
+      "STORY67_MATRIX_OBSERVATIONS": "$TMPDIR/Rollback-observations.json",
+      "STORY61_DAPR_HTTP_ENDPOINT": "http://127.0.0.1:60259",
+      "STORY61_DAPR_GRPC_ENDPOINT": "http://127.0.0.1:58981"
+    },
+    "exitCode": 0
+  }
+]

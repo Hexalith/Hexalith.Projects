@@ -388,3 +388,9 @@ Package-mode Debug builds (`CI=true`, isolated NuGet cache, `-warnaserror`, arti
 | Server.Tests, disposable in-memory daprd | 1527 / 1527, 0 skipped |
 
 Removing the new recheck from `GetProjectContextEndpoint` fails all six `/context` change cases of `Review3LegacyContextRechecksAuthorityAfterBlockedNativeMembership`; restoring it passes them. The E2E helpers pass `npm run typecheck`; the managed lane was not run. The accepted evidence packet no longer qualifies Supported activation: the source changed and normalization advanced to v4, so a fresh source-mode matrix run is required.
+
+### v4 qualification follow-up — 2026-12-06
+
+The first pinned source run observed 73 passing comparisons of 77, with four Context and Explain fixture failures. The selector refused the failed and incomplete packets. No qualifying v4 packet or rollback proof was issued. This follow-up does not change Story 6.7's historical completion. [Story 6.7 / NFR-10 evidence](evidence/epic6/6.7/v4-d5f8417b-20261206/README.md)
+
+Successor evidence for Projects `e2490842fffba312e1d6caf13cc883ce4e828bde` only records 77/77 authenticated v4 cells, positive Supported startup and 7/7 actual authenticated retained reads after explicit LegacyRollback with the same packet. The stale and incomplete controls selected Unavailable. This does not change Story 6.7's historical completion or deployment settings. [Story 6.7 / NFR-10 successor evidence](evidence/epic6/6.7/v4-e2490842-20261206/README.md)

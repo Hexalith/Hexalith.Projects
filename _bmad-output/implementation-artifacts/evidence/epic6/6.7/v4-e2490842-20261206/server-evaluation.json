@@ -1,0 +1,22 @@
+{
+  "Properties": {
+    "Configuration": "Debug",
+    "UseHexalithProjectReferences": "true",
+    "UseNuGetDeps": "false",
+    "HexalithEventStoreRoot": "$TMPDIR/source/references/Hexalith.EventStore",
+    "DefineConstants": "TRACE;HEXALITH_SOURCE_FIXTURE;DEBUG",
+    "HEXALITH_SOURCE_MAPPING_HASH": "652fb907e6771ed0d05728a1e4be7e4e8c525f160d3a4f03de35cc0bfd59e540"
+  },
+  "ProjectReferences": [
+    "$TMPDIR/source/src/Hexalith.Projects.Server/Hexalith.Projects.Server.csproj",
+    "$TMPDIR/source/src/Hexalith.Projects.Client/Hexalith.Projects.Client.csproj",
+    "$TMPDIR/source/src/Hexalith.Projects.Workers/Hexalith.Projects.Workers.csproj",
+    "$TMPDIR/source/src/Hexalith.Projects.Testing/Hexalith.Projects.Testing.csproj",
+    "$TMPDIR/source/references/Hexalith.EventStore/src/Hexalith.EventStore.Gateway/Hexalith.EventStore.Gateway.csproj",
+    "$TMPDIR/source/references/Hexalith.EventStore/src/Hexalith.EventStore.Testing/Hexalith.EventStore.Testing.csproj",
+    "$TMPDIR/source/references/Hexalith.Conversations/src/Hexalith.Conversations.Client/Hexalith.Conversations.Client.csproj",
+    "$TMPDIR/source/references/Hexalith.Conversations/src/Hexalith.Conversations.Contracts/Hexalith.Conversations.Contracts.csproj",
+    "$TMPDIR/source/references/Hexalith.Folders/src/Hexalith.Folders.Server/Hexalith.Folders.Server.csproj",
+    "$TMPDIR/source/references/Hexalith.Conversations/src/Hexalith.Conversations.Server/Hexalith.Conversations.Server.csproj"
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "Hexalith.Projects.Server.Tests": {
+    "assemblySha256": "9b10f29c9574420dae227fad7ce4020e0cc3ca23bcfdd87fe05cfa77b37eabe1",
+    "assetsSha256": "275c705076cba66540072d59810d69bbab739ed1d729510aeb26afef67c1e2e4",
+    "projectReferences": {
+      "Hexalith.Commons.Diagnostics": "references/Hexalith.Commons/src/libraries/Hexalith.Commons.Diagnostics/Hexalith.Commons.Diagnostics.csproj",
+      "Hexalith.Commons.Http": "references/Hexalith.Commons/src/libraries/Hexalith.Commons.Http/Hexalith.Commons.Http.csproj",
+      "Hexalith.Commons.Publication": "references/Hexalith.Commons/src/libraries/Hexalith.Commons.Publication/Hexalith.Commons.Publication.csproj",
+      "Hexalith.Commons.Serialization": "references/Hexalith.Commons/src/libraries/Hexalith.Commons.Serialization/Hexalith.Commons.Serialization.csproj",
+      "Hexalith.Commons.TenantAccess": "references/Hexalith.Commons/src/libraries/Hexalith.Commons.TenantAccess/Hexalith.Commons.TenantAccess.csproj",
+      "Hexalith.Commons.UniqueIds": "references/Hexalith.Commons/src/libraries/Hexalith.Commons.UniqueIds/Hexalith.Commons.UniqueIds.csproj",
+      "Hexalith.Conversations": "references/Hexalith.Conversations/src/Hexalith.Conversations/Hexalith.Conversations.csproj",
+      "Hexalith.Conversations.Client": "references/Hexalith.Conversations/src/Hexalith.Conversations.Client/Hexalith.Conversations.Client.csproj",
+      "Hexalith.Conversations.Contracts": "references/Hexalith.Conversations/src/Hexalith.Conversations.Contracts/Hexalith.Conversations.Contracts.csproj",
+      "Hexalith.Conversations.EventStoreExtensions": "references/Hexalith.Conversations/src/Hexalith.Conversations.EventStoreExtensions/Hexalith.Conversations.EventStoreExtensions.csproj",
+      "Hexalith.Conversations.Server": "references/Hexalith.Conversations/src/Hexalith.Conversations.Server/Hexalith.Conversations.Server.csproj",
+      "Hexalith.EventStore.Admin.Abstractions": "references/Hexalith.EventStore/src/Hexalith.EventStore.Admin.Abstractions/Hexalith.EventStore.Admin.Abstractions.csproj",
+      "Hexalith.EventStore.Client": "references/Hexalith.EventStore/src/Hexalith.EventStore.Client/Hexalith.EventStore.Client.csproj",
+      "Hexalith.EventStore.Contracts": "references/Hexalith.EventStore/src/Hexalith.EventStore.Contracts/Hexalith.EventStore.Contracts.csproj",
+      "Hexalith.EventStore.DomainService": "references/Hexalith.EventStore/src/Hexalith.EventStore.DomainService/Hexalith.EventStore.DomainService.csproj",
+      "Hexalith.EventStore.Gateway": "references/Hexalith.EventStore/src/Hexalith.EventStore.Gateway/Hexalith.EventStore.Gateway.csproj",
+      "Hexalith.EventStore.Server": "references/Hexalith.EventStore/src/Hexalith.EventStore.Server/Hexalith.EventStore.Server.csproj",
+      "Hexalith.EventStore.ServiceDefaults": "references/Hexalith.EventStore/src/Hexalith.EventStore.ServiceDefaults/Hexalith.EventStore.ServiceDefaults.csproj",
+      "Hexalith.EventStore.Testing": "references/Hexalith.EventStore/src/Hexalith.EventStore.Testing/Hexalith.EventStore.Testing.csproj",
+      "Hexalith.Folders": "references/Hexalith.Folders/src/Hexalith.Folders/Hexalith.Folders.csproj",
+      "Hexalith.Folders.Client": "references/Hexalith.Folders/src/Hexalith.Folders.Client/Hexalith.Folders.Client.csproj",
+      "Hexalith.Folders.Contracts": "references/Hexalith.Folders/src/Hexalith.Folders.Contracts/Hexalith.Folders.Contracts.csproj",
+      "Hexalith.Folders.EventStoreExtensions": "references/Hexalith.Folders/src/Hexalith.Folders.EventStoreExtensions/Hexalith.Folders.EventStoreExtensions.csproj",
+      "Hexalith.Folders.Server": "references/Hexalith.Folders/src/Hexalith.Folders.Server/Hexalith.Folders.Server.csproj",
+      "Hexalith.Folders.ServiceDefaults": "references/Hexalith.Folders/src/Hexalith.Folders.ServiceDefaults/Hexalith.Folders.ServiceDefaults.csproj",
+      "Hexalith.McpCli.Abstractions": "references/Hexalith.McpCli/src/Hexalith.McpCli.Abstractions/Hexalith.McpCli.Abstractions.csproj",
+      "Hexalith.Memories.Client.Rest": "references/Hexalith.Memories/src/Hexalith.Memories.Client.Rest/Hexalith.Memories.Client.Rest.csproj",
+      "Hexalith.Memories.Contracts": "references/Hexalith.Memories/src/Hexalith.Memories.Contracts/Hexalith.Memories.Contracts.csproj",
+      "Hexalith.Projects": "src/Hexalith.Projects/Hexalith.Projects.csproj",
+      "Hexalith.Projects.Client": "src/Hexalith.Projects.Client/Hexalith.Projects.Client.csproj",
+      "Hexalith.Projects.Contracts": "src/Hexalith.Projects.Contracts/Hexalith.Projects.Contracts.csproj",
+      "Hexalith.Projects.EventStoreExtensions": "src/Hexalith.Projects.EventStoreExtensions/Hexalith.Projects.EventStoreExtensions.csproj",
+      "Hexalith.Projects.Infrastructure": "src/Hexalith.Projects.Infrastructure/Hexalith.Projects.Infrastructure.csproj",
+      "Hexalith.Projects.Server": "src/Hexalith.Projects.Server/Hexalith.Projects.Server.csproj",
+      "Hexalith.Projects.ServiceDefaults": "src/Hexalith.Projects.ServiceDefaults/Hexalith.Projects.ServiceDefaults.csproj",
+      "Hexalith.Projects.Testing": "src/Hexalith.Projects.Testing/Hexalith.Projects.Testing.csproj",
+      "Hexalith.Projects.Workers": "src/Hexalith.Projects.Workers/Hexalith.Projects.Workers.csproj",
+      "Hexalith.Tenants.Client": "references/Hexalith.Tenants/src/Hexalith.Tenants.Client/Hexalith.Tenants.Client.csproj",
+      "Hexalith.Tenants.Contracts": "references/Hexalith.Tenants/src/Hexalith.Tenants.Contracts/Hexalith.Tenants.Contracts.csproj"
+    }
+  },
+  "Hexalith.Projects.Client.Tests": {
+    "assemblySha256": "17417fc9db91a4fa4f4ff4d8b29b7aa6a5f2a9d71512b89cab9d6ffd1ddaa20c",
+    "assetsSha256": "d9f022fa968f082aee47fa36ae2e9cfe0b2b4978e24176f64c49f10d2050998e",
+    "projectReferences": {
+      "Hexalith.Commons.UniqueIds": "references/Hexalith.Commons/src/libraries/Hexalith.Commons.UniqueIds/Hexalith.Commons.UniqueIds.csproj",
+      "Hexalith.EventStore.Client": "references/Hexalith.EventStore/src/Hexalith.EventStore.Client/Hexalith.EventStore.Client.csproj",
+      "Hexalith.EventStore.Contracts": "references/Hexalith.EventStore/src/Hexalith.EventStore.Contracts/Hexalith.EventStore.Contracts.csproj",
+      "Hexalith.McpCli.Abstractions": "references/Hexalith.McpCli/src/Hexalith.McpCli.Abstractions/Hexalith.McpCli.Abstractions.csproj",
+      "Hexalith.Projects": "src/Hexalith.Projects/Hexalith.Projects.csproj",
+      "Hexalith.Projects.Client": "src/Hexalith.Projects.Client/Hexalith.Projects.Client.csproj",
+      "Hexalith.Projects.Client.Generation.Shared": "src/Hexalith.Projects.Client/Generation/Shared/Hexalith.Projects.Client.Generation.Shared.csproj",
+      "Hexalith.Projects.Contracts": "src/Hexalith.Projects.Contracts/Hexalith.Projects.Contracts.csproj"
+    }
+  },
+  "Hexalith.Projects.Tests": {
+    "assemblySha256": "a2455b2fe95b87319d170d84a58ec30ef0209e852ee71c3729602aaf6db70b00",
+    "assetsSha256": "e762b4b56aeebcb852853cfa3c13ede43816c74a9c76faf8b57fc590ce2aca0b",
+    "projectReferences": {
+      "Hexalith.Commons.UniqueIds": "references/Hexalith.Commons/src/libraries/Hexalith.Commons.UniqueIds/Hexalith.Commons.UniqueIds.csproj",
+      "Hexalith.EventStore.Client": "references/Hexalith.EventStore/src/Hexalith.EventStore.Client/Hexalith.EventStore.Client.csproj",
+      "Hexalith.EventStore.Contracts": "references/Hexalith.EventStore/src/Hexalith.EventStore.Contracts/Hexalith.EventStore.Contracts.csproj",
+      "Hexalith.EventStore.DomainService": "references/Hexalith.EventStore/src/Hexalith.EventStore.DomainService/Hexalith.EventStore.DomainService.csproj",
+      "Hexalith.EventStore.ServiceDefaults": "references/Hexalith.EventStore/src/Hexalith.EventStore.ServiceDefaults/Hexalith.EventStore.ServiceDefaults.csproj",
+      "Hexalith.Folders": "references/Hexalith.Folders/src/Hexalith.Folders/Hexalith.Folders.csproj",
+      "Hexalith.Folders.Contracts": "references/Hexalith.Folders/src/Hexalith.Folders.Contracts/Hexalith.Folders.Contracts.csproj",
+      "Hexalith.FrontComposer.Contracts": "references/Hexalith.FrontComposer/src/Hexalith.FrontComposer.Contracts/Hexalith.FrontComposer.Contracts.csproj",
+      "Hexalith.FrontComposer.Contracts.UI": "references/Hexalith.FrontComposer/src/Hexalith.FrontComposer.Contracts.UI/Hexalith.FrontComposer.Contracts.UI.csproj",
+      "Hexalith.FrontComposer.Shell": "references/Hexalith.FrontComposer/src/Hexalith.FrontComposer.Shell/Hexalith.FrontComposer.Shell.csproj",
+      "Hexalith.McpCli.Abstractions": "references/Hexalith.McpCli/src/Hexalith.McpCli.Abstractions/Hexalith.McpCli.Abstractions.csproj",
+      "Hexalith.Projects": "src/Hexalith.Projects/Hexalith.Projects.csproj",
+      "Hexalith.Projects.Contracts": "src/Hexalith.Projects.Contracts/Hexalith.Projects.Contracts.csproj",
+      "Hexalith.Projects.SdkWriter": "tests/Hexalith.Projects.SdkWriter/Hexalith.Projects.SdkWriter.csproj",
+      "Hexalith.Projects.Testing": "src/Hexalith.Projects.Testing/Hexalith.Projects.Testing.csproj",
+      "Hexalith.Projects.UI.Contracts": "src/Hexalith.Projects.UI.Contracts/Hexalith.Projects.UI.Contracts.csproj"
+    }
+  },
+  "Hexalith.Projects.Contracts.Tests": {
+    "assemblySha256": "bd7e4e029dc28b0a820506199bd1796947b2ffea3f0c575bb8fd0d0ed37fcabd",
+    "assetsSha256": "fd562344eb159d3277986c2fb8542d7b1b186e76782c7494375d12eba7e2e6e4",
+    "projectReferences": {
+      "Hexalith.Commons.UniqueIds": "references/Hexalith.Commons/src/libraries/Hexalith.Commons.UniqueIds/Hexalith.Commons.UniqueIds.csproj",
+      "Hexalith.EventStore.Contracts": "references/Hexalith.EventStore/src/Hexalith.EventStore.Contracts/Hexalith.EventStore.Contracts.csproj",
+      "Hexalith.McpCli.Abstractions": "references/Hexalith.McpCli/src/Hexalith.McpCli.Abstractions/Hexalith.McpCli.Abstractions.csproj",
+      "Hexalith.Projects.Contracts": "src/Hexalith.Projects.Contracts/Hexalith.Projects.Contracts.csproj"
+    }
+  },
+  "Hexalith.Projects.UI": {
+    "assemblySha256": "408cfbd89891a4a1799f437dfa54ffad6448a3cf60aae3d54bcfc7d3ba1fa2bf",
+    "assetsSha256": "3764e4d7d667258ad8fc45de7bdf96172de2b109f8925a7e48f8d520e4cd7a53",
+    "projectReferences": {
+      "Hexalith.Commons.UniqueIds": "references/Hexalith.Commons/src/libraries/Hexalith.Commons.UniqueIds/Hexalith.Commons.UniqueIds.csproj",
+      "Hexalith.EventStore.Client": "references/Hexalith.EventStore/src/Hexalith.EventStore.Client/Hexalith.EventStore.Client.csproj",
+      "Hexalith.EventStore.Contracts": "references/Hexalith.EventStore/src/Hexalith.EventStore.Contracts/Hexalith.EventStore.Contracts.csproj",
+      "Hexalith.FrontComposer.Contracts": "references/Hexalith.FrontComposer/src/Hexalith.FrontComposer.Contracts/Hexalith.FrontComposer.Contracts.csproj",
+      "Hexalith.FrontComposer.Contracts.UI": "references/Hexalith.FrontComposer/src/Hexalith.FrontComposer.Contracts.UI/Hexalith.FrontComposer.Contracts.UI.csproj",
+      "Hexalith.FrontComposer.Shell": "references/Hexalith.FrontComposer/src/Hexalith.FrontComposer.Shell/Hexalith.FrontComposer.Shell.csproj",
+      "Hexalith.McpCli.Abstractions": "references/Hexalith.McpCli/src/Hexalith.McpCli.Abstractions/Hexalith.McpCli.Abstractions.csproj",
+      "Hexalith.Projects.Client": "src/Hexalith.Projects.Client/Hexalith.Projects.Client.csproj",
+      "Hexalith.Projects.Contracts": "src/Hexalith.Projects.Contracts/Hexalith.Projects.Contracts.csproj",
+      "Hexalith.Projects.UI.Contracts": "src/Hexalith.Projects.UI.Contracts/Hexalith.Projects.UI.Contracts.csproj"
+    }
+  }
+}

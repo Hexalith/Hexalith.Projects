@@ -1,0 +1,18 @@
+{
+  "inputPath": "$TMPDIR/Rollback-observations.routing-proof.json",
+  "discoveryEnvironment": {
+    "STORY67_MATRIX_OBSERVATIONS": "$TMPDIR/Rollback-observations.json"
+  },
+  "originalInputSha256": "f26631c0b35cb86e5ff2a48599a37d50c41f592b6e57ec8df3195e6f2d3b38a6",
+  "configurationWithScratchPathsRedacted": {
+    "sourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+    "contractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+    "evidencePath": "$TMPDIR/packet/read-cutover-v4.json",
+    "evidenceHash": "8656c61f0a976efc779bee2ea014e174293721d7f8357d76e8af88d6321e5ce0",
+    "regressionPath": "$TMPDIR/packet/control-missing-cell.json",
+    "regressionHash": "f5de2c72d057ba4630515270aa524bbccc843adb276d9f8e2fca4fa2c3b5d7be",
+    "missingLegacyPath": "$TMPDIR/packet/control-missing-legacy-slice.json",
+    "missingLegacyHash": "d3b03b6295295455c9a42c94a1a2d3373413ebc839c93ef1ec2bc428367e79e6",
+    "outputPath": "$TMPDIR/Rollback-raw-proof.json"
+  }
+}

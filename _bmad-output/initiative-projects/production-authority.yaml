@@ -605,9 +605,11 @@ action_items:
       revision, then explicitly select rollback and execute all seven retained reads
       against the new packet hash."
     owner: "Projects maintainer / Test Architect"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-6-retro-2026-11-22.md"
     plan: "_bmad-output/planning-artifacts/sprint-change-proposal-2026-11-22.md"
+    resolution: "On 2026-12-06, the Projects maintainer and Test Architect confirmed e2490842fffba312e1d6caf13cc883ce4e828bde as the intended acceptance revision. The isolated Debug source run passed 77/77 v4 comparisons and selected Supported. Separate explicit rollback used the same packet hash and executed 7/7 retained authenticated GETs with no unexpected writes. Qualification applies to this exact source build only."
+    evidence: "_bmad-output/implementation-artifacts/epic-6-reassessment-2026-12-06.md"
   - id: "epic-6-retro-correct-cutover-runbook"
     epic: 6
     action: "Mark the v3 receipts as historical in the cutover runbook and identify

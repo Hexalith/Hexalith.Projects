@@ -619,7 +619,7 @@ rows:
     fixture: epic6/6.7-read-cutover
     verification_command: "6.7 E1 lane (extended 2026-11-16): individual Debug Projects test projects named in the 6.7 spec, run as built xUnit v3 assemblies with native XML; no common runner."
     evidence_artifact: evidence/epic6/6.7-read-cutover.json
-    notes: "Epic 6 v4 qualification is open. Record the intended source and gitlinks, 77 passing source-mode comparisons, positive Supported selection, and seven executed retained reads after explicit LegacyRollback bound to the same new packet SHA-256. The pass-2 v3 packet is historical."
+    notes: "Epic 6 v4 qualification remains open. The first pinned candidate d5f8417be88bd6696c9bf17ac5eebd06c78d8d33 executed 77 cells: 73 passed; Context and Explain failed in two scenarios each. Refusal was verified, but no v4 qualification packet or accepted rollback proof was produced. Story 6.7 follow-up: evidence/epic6/6.7/v4-d5f8417b-20261206/README.md. The v3 packet and broader Epic 8 requirements remain unchanged. Revision-only successor handoff for Projects e2490842fffba312e1d6caf13cc883ce4e828bde passed 77/77 v4 comparisons and 7/7 actual retained rollback GETs: evidence/epic6/6.7/v4-e2490842-20261206/README.md."
     estimate: L
     status: blocked-external
     blocker: "6.7 must consume supported list/open output and existing comparator, prove exhaustive legacy output/key/watermark/cursor equivalence with finite approved normalization, consumer compatibility and reversible routing; Epic 8 retains package/rollback qualification. 6.1 only requires additive compatibility and retained routing."

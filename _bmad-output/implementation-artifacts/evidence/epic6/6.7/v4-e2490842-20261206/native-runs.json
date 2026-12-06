@@ -1,0 +1,125 @@
+{
+  "Matrix": {
+    "exitCode": 0,
+    "nativeXmlProduced": true,
+    "originalNativeXmlSha256": "88b7929d38295e910da5d5a0132c95afe4ce52537168c55771012676b7a61c61",
+    "nativeCounts": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "not-run": 0,
+      "errors": 0
+    },
+    "tests": [
+      "Hexalith.Projects.Server.Tests.Queries.SupportedProjectGatewayHttpTests.NativeConversationMembershipUsesTheRealGatewayOwnerAndPersistedNativeSource"
+    ],
+    "receipt": {
+      "path": "Matrix.xml",
+      "sha256": "dff3c4744e6994981ebde42019806a970aeec86faf13ea678c5fedc4cbcd3d3d"
+    }
+  },
+  "Host-contract": {
+    "exitCode": 0,
+    "nativeXmlProduced": true,
+    "originalNativeXmlSha256": "47f4c9e6968aad9df402bd573fcbc2a758f1898956df17f8bdff7cd960dbc809",
+    "nativeCounts": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "not-run": 0,
+      "errors": 0
+    },
+    "tests": [
+      "Hexalith.Projects.Server.Tests.Queries.ReadCutoverTests.EveryDeclaredSupportedQueryHasTheSameTypedResultInTheHost"
+    ],
+    "receipt": {
+      "path": "Host-contract.xml",
+      "sha256": "560ea65edb2a3c906bda2818a208b203bb317b0036d95f3835d2ea92101529b9"
+    }
+  },
+  "Client-contract": {
+    "exitCode": 0,
+    "nativeXmlProduced": true,
+    "originalNativeXmlSha256": "11a1d11e5eb48e5e1f23acabdfc31f11377cda4a58a7731b80235da2f74cd8c1",
+    "nativeCounts": {
+      "total": 3,
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "not-run": 0,
+      "errors": 0
+    },
+    "tests": [
+      "Hexalith.Projects.Client.Tests.ClientGenerationTests.FingerprintVerifiesCurrentForCheckedInArtifacts",
+      "Hexalith.Projects.Client.Tests.ReadClientCompatibilityTests.ExistingConstructorsAndDeconstructorsRemainCallable",
+      "Hexalith.Projects.Client.Tests.ReadClientCompatibilityTests.AdditiveMetadataMethodsHaveDefaultBodiesForExistingClientImplementers"
+    ],
+    "receipt": {
+      "path": "Client-contract.xml",
+      "sha256": "d514bf6f6f144af045fcee5385acb27c1a9c0802fb130be3c64b31bc5192f5f9"
+    }
+  },
+  "Identity-history": {
+    "exitCode": 0,
+    "nativeXmlProduced": true,
+    "originalNativeXmlSha256": "4c2b909379cbdc9cffa63f59d68017473bffa49a0838fdd4f897b46978db7b04",
+    "nativeCounts": {
+      "total": 2,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "not-run": 0,
+      "errors": 0
+    },
+    "tests": [
+      "Hexalith.Projects.Tests.SchemaEvolution.ReadCutoverHistoryTests.HistoricalPendingEventAndOpaqueIdentityRemainReadable(projectId: \\\"opaque-historical-project\\\")",
+      "Hexalith.Projects.Tests.SchemaEvolution.ReadCutoverHistoryTests.HistoricalPendingEventAndOpaqueIdentityRemainReadable(projectId: \\\"01HZ9K8YQ3W6V2N4R7T5P0X1AB\\\")"
+    ],
+    "receipt": {
+      "path": "Identity-history.xml",
+      "sha256": "fbefd7bae54345f00d8e0c4182ddbd7c510d72e66c77c06f4cf32764586821df"
+    }
+  },
+  "Identity-ULID": {
+    "exitCode": 0,
+    "nativeXmlProduced": true,
+    "originalNativeXmlSha256": "1d9b6b7580200f79d17a352fea79deda12188a000b4263be2d8520c7cebbf55b",
+    "nativeCounts": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "not-run": 0,
+      "errors": 0
+    },
+    "tests": [
+      "Hexalith.Projects.Contracts.Tests.Identifiers.ProjectIdTests.ConstructorAcceptsValidUlidShapedValue"
+    ],
+    "receipt": {
+      "path": "Identity-ULID.xml",
+      "sha256": "f7b3bad94655267f1d05310ec181b8e1d50f53e83674ba1ca72bdbde10367200"
+    }
+  },
+  "Rollback": {
+    "exitCode": 0,
+    "nativeXmlProduced": true,
+    "originalNativeXmlSha256": "cb9ed5d17d0985ff5187668dded9b03e051d0d5afa75c55fb2fda3d8e0bb92f1",
+    "nativeCounts": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "not-run": 0,
+      "errors": 0
+    },
+    "tests": [
+      "Hexalith.Projects.Server.Tests.Queries.SupportedProjectGatewayHttpTests.NativeConversationMembershipUsesTheRealGatewayOwnerAndPersistedNativeSource"
+    ],
+    "receipt": {
+      "path": "Rollback.xml",
+      "sha256": "dff3c4744e6994981ebde42019806a970aeec86faf13ea678c5fedc4cbcd3d3d"
+    }
+  }
+}

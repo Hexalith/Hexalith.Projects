@@ -1,0 +1,14 @@
+{
+  "status": "prepared",
+  "buildPreparation": {
+    "environment": {
+      "CustomBeforeDirectoryBuildProps": "$TMPDIR/mapping/prepared/source-mapping/SourceMapping.targets",
+      "CustomAfterMicrosoftCommonProps": "$TMPDIR/mapping/prepared/source-mapping/SourceMapping.props",
+      "CustomBeforeDirectoryBuildTargets": "$TMPDIR/mapping/prepared/source-mapping/SourceMapping.before-targets.props",
+      "CustomAfterDirectoryBuildTargets": "$TMPDIR/mapping/prepared/source-mapping/SourceMapping.late.props",
+      "AfterMicrosoftNETSdkTargets": "$TMPDIR/mapping/prepared/source-mapping/SourceMapping.final.targets",
+      "HEXALITH_SOURCE_MAPPING_HASH": "652fb907e6771ed0d05728a1e4be7e4e8c525f160d3a4f03de35cc0bfd59e540",
+      "Configuration": "Debug"
+    }
+  }
+}

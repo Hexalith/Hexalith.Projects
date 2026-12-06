@@ -1,0 +1,53 @@
+{
+  "qualifiedSourceRevision": "e2490842fffba312e1d6caf13cc883ce4e828bde",
+  "contractFingerprint": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+  "unambiguousSeparateNativeInvocations": true,
+  "firstNativeRun": {
+    "packet": {
+      "path": "read-cutover-v4.json",
+      "sha256": "8656c61f0a976efc779bee2ea014e174293721d7f8357d76e8af88d6321e5ce0"
+    },
+    "observations": {
+      "path": "matrix-cells.json",
+      "sha256": "be02a83f1af657b1ed81c4738ba3e5aeba9328d7ebfd3bf2478d66fc8aaaa569"
+    },
+    "nativeXml": {
+      "path": "Matrix.xml",
+      "sha256": "dff3c4744e6994981ebde42019806a970aeec86faf13ea678c5fedc4cbcd3d3d"
+    },
+    "originalNativeXmlSha256": "88b7929d38295e910da5d5a0132c95afe4ce52537168c55771012676b7a61c61"
+  },
+  "rollbackNativeRun": {
+    "proof": {
+      "path": "rollback-proof.json",
+      "sha256": "3567a61d802500989ce22f53af42dd05085dd9b88eaf67822daa6694a3116043"
+    },
+    "observations": {
+      "path": "rollback-matrix-cells.json",
+      "sha256": "76f5900c6a0c7a580db97b8f1fc8f8ba76695644adf35c208be1ea4229808e91"
+    },
+    "nativeXml": {
+      "path": "Rollback.xml",
+      "sha256": "dff3c4744e6994981ebde42019806a970aeec86faf13ea678c5fedc4cbcd3d3d"
+    },
+    "originalNativeXmlSha256": "cb9ed5d17d0985ff5187668dded9b03e051d0d5afa75c55fb2fda3d8e0bb92f1",
+    "routingProofInputRecipe": {
+      "path": "routing-proof-input-recipe.json",
+      "sha256": "28eb5c7d2a0ed8baf0a913296851921be65d4288f2da87f10e2de8cde4ab2f21"
+    }
+  },
+  "nativeRunIndex": {
+    "path": "native-runs.json",
+    "sha256": "690af08ebe0fe03f5b0286ed7075642418b4cd1a784092260d3573a16bcb4b17"
+  },
+  "selectorStartup": {
+    "path": "selector-startup.json",
+    "sha256": "ac3c9cfa17227d0bfdd0d54e10bd8dc43c369555efdbc81315840db5953379e1"
+  },
+  "identicalAllowlistedXmlExplained": "The stable XML projection intentionally drops run metadata. Original native XML and observation SHA-256 values distinguish the independently executed invocations.",
+  "historicalV3PacketSha256": "4da43f49c093a833b36a366570eadc5b6d7407d2f186be0d8b6306b1c7162d0c",
+  "historicalV3RollbackSha256": "2537d39f0a71bfb8a6da81147feadc673417649678810ca6fa5b256186df7aed",
+  "historicalStatusFilesUnchanged": true,
+  "productionAuthorityAndActionPlanUnchanged": true,
+  "ownedWorkspaceRemoved": true
+}

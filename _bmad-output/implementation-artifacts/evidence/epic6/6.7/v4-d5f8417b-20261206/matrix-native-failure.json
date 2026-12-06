@@ -1,0 +1,47 @@
+{
+  "nativeXmlSha256": "3f7b3b3d563b2dd48fa7d26506599b7d5b4cbb255e7a7aadfdb0e60b70a2e1f4",
+  "nativeAssemblyCounts": [
+    {
+      "total": "1",
+      "passed": "0",
+      "failed": "1",
+      "skipped": "0",
+      "not-run": "0",
+      "errors": "0"
+    }
+  ],
+  "failures": [
+    {
+      "testMethod": "NativeConversationMembershipUsesTheRealGatewayOwnerAndPersistedNativeSource",
+      "exceptionType": "Shouldly.ShouldAssertException",
+      "assertion": null,
+      "comparisonCellsAssertion": true,
+      "frames": [
+        {
+          "file": "SupportedProjectGatewayHttpTests.CutoverMatrix.cs",
+          "line": 369
+        },
+        {
+          "file": "SupportedProjectGatewayHttpTests.Cutover.cs",
+          "line": 104
+        },
+        {
+          "file": "SupportedProjectGatewayHttpTests.Cutover.cs",
+          "line": 106
+        },
+        {
+          "file": "SupportedProjectGatewayHttpTests.Cutover.cs",
+          "line": 106
+        },
+        {
+          "file": "SupportedProjectGatewayHttpTests.Cutover.cs",
+          "line": 106
+        },
+        {
+          "file": "SupportedProjectGatewayHttpTests.Cutover.cs",
+          "line": 106
+        }
+      ]
+    }
+  ]
+}

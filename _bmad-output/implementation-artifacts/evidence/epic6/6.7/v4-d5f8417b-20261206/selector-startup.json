@@ -1,0 +1,82 @@
+{
+  "startupTests": [
+    {
+      "scenario": "observed-failed-v4",
+      "requestedMode": "Supported",
+      "sourceRevision": "d5f8417be88bd6696c9bf17ac5eebd06c78d8d33",
+      "contractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+      "evidenceSha256": "a5ca06947793bf3409a1d1540643aea95303ddc16feae42a4119d6fac528418f",
+      "selectedMode": "Unavailable",
+      "refusalReason": "supported-gate-rejected",
+      "startupReachedListening": true,
+      "ownedProcessReaped": true,
+      "inputRecipe": {
+        "construction": "Bind all 77 verbatim observed gate flags to the original recheck native failure digest. No passing native receipt is included."
+      }
+    },
+    {
+      "scenario": "historical-v3-at-v4-coordinate",
+      "requestedMode": "Supported",
+      "sourceRevision": "d5f8417be88bd6696c9bf17ac5eebd06c78d8d33",
+      "contractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+      "evidenceSha256": "4da43f49c093a833b36a366570eadc5b6d7407d2f186be0d8b6306b1c7162d0c",
+      "selectedMode": "Unavailable",
+      "refusalReason": "supported-gate-rejected",
+      "startupReachedListening": true,
+      "ownedProcessReaped": true,
+      "inputRecipe": {
+        "construction": "Use the unchanged historical v3 packet bytes with the candidate source and contract configured at startup."
+      }
+    },
+    {
+      "scenario": "historical-v3-at-original-coordinate",
+      "requestedMode": "Supported",
+      "sourceRevision": "85ff97950a7cb290288d56618ed7da8152f5a2c6",
+      "contractHash": "daaff4ad3f3ddaa303f2b58e06f8e5f27fb240ea5ddbb8d4344fc7e3d1fb319e",
+      "evidenceSha256": "4da43f49c093a833b36a366570eadc5b6d7407d2f186be0d8b6306b1c7162d0c",
+      "selectedMode": "Unavailable",
+      "refusalReason": "supported-gate-rejected",
+      "startupReachedListening": true,
+      "ownedProcessReaped": true,
+      "inputRecipe": {
+        "construction": "Use the unchanged historical v3 packet bytes with its own source and contract configured at startup."
+      }
+    },
+    {
+      "scenario": "incomplete-v4",
+      "requestedMode": "Supported",
+      "sourceRevision": "d5f8417be88bd6696c9bf17ac5eebd06c78d8d33",
+      "contractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+      "evidenceSha256": "356e581b3bb35f90ca7145ada5b18509fc3ae124f64fa6435786fd5387422e99",
+      "selectedMode": "Unavailable",
+      "refusalReason": "supported-gate-rejected",
+      "startupReachedListening": true,
+      "ownedProcessReaped": true,
+      "inputRecipe": {
+        "construction": "Generate the pinned operations/scenarios cross product with only the listed cell omitted. All remaining gate flags are affirmative placeholders. No passing native receipt is included.",
+        "missingCell": {
+          "operation": "resolve-attachments",
+          "scenario": "no-domain-writes"
+        }
+      }
+    },
+    {
+      "scenario": "incomplete-legacy-security",
+      "requestedMode": "LegacyRollback",
+      "sourceRevision": "d5f8417be88bd6696c9bf17ac5eebd06c78d8d33",
+      "contractHash": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+      "evidenceSha256": "268cbce09bbedf00bf569b233eda24480bc4faf5e07896f4012fdcc75afd52c9",
+      "selectedMode": "Unavailable",
+      "refusalReason": "legacy-security-rejected",
+      "startupReachedListening": true,
+      "ownedProcessReaped": true,
+      "inputRecipe": {
+        "construction": "Generate one stub for each pinned legacy operation except the listed omission. All remaining legacy security flags are affirmative placeholders. No passing native receipt is included.",
+        "missingLegacyOperation": "resolve-attachments"
+      }
+    }
+  ],
+  "binding": "Production Web host on loopback; no deployment mode changed.",
+  "positiveSupportedExecuted": false,
+  "retainedRollbackReadsExecuted": 0
+}

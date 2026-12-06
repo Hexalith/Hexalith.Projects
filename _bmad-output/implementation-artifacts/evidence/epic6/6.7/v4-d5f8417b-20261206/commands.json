@@ -1,0 +1,162 @@
+{
+  "workspace": "run-with-temp; detached source and direct dependencies; no nested initialization",
+  "matrixCommand": [
+    "dotnet",
+    "$ARTIFACTS/bin/Hexalith.Projects.Server.Tests/debug/Hexalith.Projects.Server.Tests.dll",
+    "-xml",
+    "$TMPDIR/Matrix.xml",
+    "-method",
+    "Hexalith.Projects.Server.Tests.Queries.SupportedProjectGatewayHttpTests.NativeConversationMembershipUsesTheRealGatewayOwnerAndPersistedNativeSource"
+  ],
+  "matrixExitCode": 1,
+  "matrixPrerequisites": {
+    "STORY67_MATRIX_OBSERVATIONS": "$TMPDIR/Matrix-observations.json",
+    "STORY61_DAPR_HTTP_ENDPOINT": "owned loopback HTTP",
+    "STORY61_DAPR_GRPC_ENDPOINT": "owned loopback gRPC"
+  },
+  "sourceBuild": "dotnet build <project> --configuration Debug -m:1 --disable-build-servers --artifacts-path $ARTIFACTS",
+  "sourceBuildProjects": [
+    "Hexalith.Projects.Server.Tests",
+    "Hexalith.Projects.Client.Tests",
+    "Hexalith.Projects.Tests",
+    "Hexalith.Projects.Contracts.Tests",
+    "Hexalith.Projects.UI"
+  ],
+  "compatibilityControls": [
+    {
+      "step": "Host-contract",
+      "command": [
+        "dotnet",
+        "$ARTIFACTS/bin/Hexalith.Projects.Server.Tests/debug/Hexalith.Projects.Server.Tests.dll",
+        "-xml",
+        "$TMPDIR/Host-contract.xml",
+        "-method",
+        "Hexalith.Projects.Server.Tests.Queries.ReadCutoverTests.EveryDeclaredSupportedQueryHasTheSameTypedResultInTheHost"
+      ],
+      "exitCode": 0
+    },
+    {
+      "step": "Client-contract",
+      "command": [
+        "dotnet",
+        "$ARTIFACTS/bin/Hexalith.Projects.Client.Tests/debug/Hexalith.Projects.Client.Tests.dll",
+        "-xml",
+        "$TMPDIR/Client-contract.xml",
+        "-method",
+        "Hexalith.Projects.Client.Tests.ClientGenerationTests.FingerprintVerifiesCurrentForCheckedInArtifacts",
+        "-method",
+        "Hexalith.Projects.Client.Tests.ReadClientCompatibilityTests.AdditiveMetadataMethodsHaveDefaultBodiesForExistingClientImplementers",
+        "-method",
+        "Hexalith.Projects.Client.Tests.ReadClientCompatibilityTests.ExistingConstructorsAndDeconstructorsRemainCallable"
+      ],
+      "exitCode": 0
+    },
+    {
+      "step": "Identity-history",
+      "command": [
+        "dotnet",
+        "$ARTIFACTS/bin/Hexalith.Projects.Tests/debug/Hexalith.Projects.Tests.dll",
+        "-xml",
+        "$TMPDIR/Identity-history.xml",
+        "-class",
+        "Hexalith.Projects.Tests.SchemaEvolution.ReadCutoverHistoryTests"
+      ],
+      "exitCode": 0
+    },
+    {
+      "step": "Identity-ULID",
+      "command": [
+        "dotnet",
+        "$ARTIFACTS/bin/Hexalith.Projects.Contracts.Tests/debug/Hexalith.Projects.Contracts.Tests.dll",
+        "-xml",
+        "$TMPDIR/Identity-ULID.xml",
+        "-method",
+        "Hexalith.Projects.Contracts.Tests.Identifiers.ProjectIdTests.ConstructorAcceptsValidUlidShapedValue"
+      ],
+      "exitCode": 0
+    }
+  ],
+  "startupCommand": "dotnet $ARTIFACTS/bin/Hexalith.Projects.UI/debug/Hexalith.Projects.UI.dll --urls http://127.0.0.1:0",
+  "startupEnvironmentKeys": [
+    "Projects__Reads__Mode",
+    "Projects__Reads__EvidencePath",
+    "Projects__Reads__EvidenceHash",
+    "Projects__Reads__SourceRevision",
+    "Projects__Reads__ContractHash"
+  ],
+  "sidecar": "Private loopback Dapr 1.19.1 with separate in-memory statestore and projects-conversation-start-setup; outbound health checked; owned process reaped",
+  "trackedSourceMatchesBeforeAndAfter": true,
+  "compatibilityControlsPassed": 7,
+  "bothSourceServerBuilds": {
+    "exitCode": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  "compatibilitySanitizedXml": [
+    {
+      "path": "Host-contract.xml",
+      "sanitizedSha256": "47b9521ee3465f60e1b438deb604c45b6e598a5bb724f9fc567095d5ea27cfd2",
+      "originalNativeXmlSha256": "7fa0fc9939782634b318033402ebf9aeaf52747ddba7a6e864f26075272c8ce1"
+    },
+    {
+      "path": "Client-contract.xml",
+      "sanitizedSha256": "1385f7b6b9e3a5c0dd9690c495d6d06b064839e7b28d244a94dcb60da900c894",
+      "originalNativeXmlSha256": "4d2d56b5d1c2338838cd424c5bbeaa8aa873e90a6bb40ffbf4cd828acc2662a3"
+    },
+    {
+      "path": "Identity-history.xml",
+      "sanitizedSha256": "5a98ce9210ce89062eda2c354213b2ca0b796b6766abe14b101110f9e1e95bbd",
+      "originalNativeXmlSha256": "77b9ebfa118f8ee973b40b92f0d29a561b9c9e04e9a7cd567d1a1ac8e9845ab0"
+    },
+    {
+      "path": "Identity-ULID.xml",
+      "sanitizedSha256": "681af50adae4c86255182619d47679cc0c69ff2d11ea387857664cf31a4e3d92",
+      "originalNativeXmlSha256": "b7a64c5f3ee1cf417cf7863c201cda5f3b5f0e0395ef17686f899881e669b741"
+    }
+  ],
+  "sourceMappingCommands": [
+    "git show 079ac4c4c3a213c58904a6ff2e2a4002d1694ba6:scripts/prepare-projects-source.sh > \"$TMPDIR/prepare-projects-source.sh\"",
+    "mkdir \"$TMPDIR/mapping\"",
+    "source \"$TMPDIR/prepare-projects-source.sh\"",
+    "projects_prepare_source \"$TMPDIR/source\" \"$TMPDIR/mapping\""
+  ],
+  "daprdExtractionCommands": [
+    "container=$(docker create sha256:801b920e02867addcd64f9a5792b8aadf015d6fc365f8b26a72415e2e01bcf98 /daprd)",
+    "docker cp \"$container:/daprd\" \"$TMPDIR/daprd\"",
+    "docker rm \"$container\""
+  ],
+  "sidecarCommand": [
+    "$TMPDIR/daprd",
+    "--app-id",
+    "story67-v4-matrix-<pid>",
+    "--resources-path",
+    "$TMPDIR/Matrix-resources",
+    "--dapr-listen-addresses",
+    "127.0.0.1",
+    "--dapr-http-port",
+    "<unused local HTTP port>",
+    "--dapr-grpc-port",
+    "<unused local gRPC port>",
+    "--metrics-port",
+    "<unused local metrics port>",
+    "--dapr-internal-grpc-port",
+    "<unused local internal gRPC port>",
+    "--log-level",
+    "warn"
+  ],
+  "sidecarStateComponents": [
+    {
+      "name": "statestore",
+      "type": "state.in-memory",
+      "version": "v1",
+      "metadata": []
+    },
+    {
+      "name": "projects-conversation-start-setup",
+      "type": "state.in-memory",
+      "version": "v1",
+      "metadata": []
+    }
+  ],
+  "sidecarReadyProbe": "GET /v1.0/healthz/outbound returned 204 on the private HTTP port."
+}

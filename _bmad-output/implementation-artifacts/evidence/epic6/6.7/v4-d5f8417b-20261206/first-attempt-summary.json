@@ -1,0 +1,81 @@
+{
+  "sourceRevision": "d5f8417be88bd6696c9bf17ac5eebd06c78d8d33",
+  "normalizationRevision": "story67-read-normalization-2026-11-22-v4",
+  "fixtureExitCode": 1,
+  "nativeAssemblyCountsPrintedByRunner": {
+    "total": 1,
+    "passed": 0,
+    "failed": 1,
+    "skipped": 0,
+    "not-run": 0,
+    "errors": 0
+  },
+  "nativeXmlSha256": null,
+  "nativeXmlNote": "Removed by first job cleanup; its native counts were recorded by the runner. The independent recheck has the original native XML hash.",
+  "observedCells": 77,
+  "passingCells": 73,
+  "failedCells": [
+    {
+      "operation": "context",
+      "scenario": "unavailable",
+      "legacyStatus": 503,
+      "supportedStatus": 200,
+      "executed": true,
+      "passed": false,
+      "canonicalOutput": false,
+      "independentKeys": true,
+      "exactPositions": true,
+      "cursorScope": true,
+      "isolation": true,
+      "supportedOnlyAssertions": false,
+      "noDomainWrites": true
+    },
+    {
+      "operation": "explain",
+      "scenario": "unavailable",
+      "legacyStatus": 503,
+      "supportedStatus": 200,
+      "executed": true,
+      "passed": false,
+      "canonicalOutput": false,
+      "independentKeys": true,
+      "exactPositions": true,
+      "cursorScope": true,
+      "isolation": true,
+      "supportedOnlyAssertions": false,
+      "noDomainWrites": true
+    },
+    {
+      "operation": "context",
+      "scenario": "conversation-binding",
+      "legacyStatus": 503,
+      "supportedStatus": 200,
+      "executed": true,
+      "passed": false,
+      "canonicalOutput": false,
+      "independentKeys": true,
+      "exactPositions": true,
+      "cursorScope": true,
+      "isolation": true,
+      "supportedOnlyAssertions": false,
+      "noDomainWrites": true
+    },
+    {
+      "operation": "explain",
+      "scenario": "conversation-binding",
+      "legacyStatus": 503,
+      "supportedStatus": 200,
+      "executed": true,
+      "passed": false,
+      "canonicalOutput": false,
+      "independentKeys": true,
+      "exactPositions": true,
+      "cursorScope": true,
+      "isolation": true,
+      "supportedOnlyAssertions": false,
+      "noDomainWrites": true
+    }
+  ],
+  "all77NoDomainWrites": true,
+  "sidecarReaped": true
+}
