@@ -26,14 +26,14 @@ using Xunit;
 
 /// <summary>
 /// Manages an isolated Docker bridge network running pinned <c>redis:7.4-alpine</c> (verified via
-/// <c>redis-server --version</c>) and two independent <c>daprio/daprd:1.19.2</c> sidecars sharing
+/// <c>redis-server --version</c>) and two independent <c>daprio/daprd:1.19.3</c> sidecars sharing
 /// the same Redis state store (<c>keyPrefix: none</c>) for Story 7.1 two-replica claim-race,
 /// lost-reply failover, and restart proofs.
 /// </summary>
 public sealed class DockerDaprRedisTwoReplicaFixture : IAsyncLifetime
 {
     /// <summary>The pinned Dapr sidecar image for the Story 7.1 claim-race lane.</summary>
-    public const string DaprImage = "daprio/daprd:1.19.2";
+    public const string DaprImage = "daprio/daprd:1.19.3";
 
     /// <summary>The pinned Redis image tag for the Story 7.1 claim-race lane.</summary>
     public const string RedisImage = "redis:7.4-alpine";

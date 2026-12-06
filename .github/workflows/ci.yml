@@ -121,7 +121,7 @@ jobs:
       # Directory.Build.props auto-detects HexalithCommonsRoot from references/.
       solution: Hexalith.Projects.CI.slnx
       dapr-version: '1.19.1'
-      dapr-runtime-version: '1.19.2'
+      dapr-runtime-version: '1.19.3'
       test-platform: microsoft-testing-platform
       run-consumer-validation: true
       build-timeout-minutes: 30
@@ -375,7 +375,7 @@ jobs:
         uses: ./references/Hexalith.Builds/Github/dapr-init
         with:
           version: '1.19.1'
-          runtime-version: '1.19.2'
+          runtime-version: '1.19.3'
 
       - name: Install Aspire CLI
         run: dotnet tool install --global Aspire.Cli --version 17.0.1

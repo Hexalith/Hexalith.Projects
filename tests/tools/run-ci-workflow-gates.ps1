@@ -193,7 +193,7 @@ if (-not (Test-Path $ciPath)) {
 
 $ci = Get-Content -Path $ciPath -Raw
 $successorG6Policy = 'tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json'
-$expectedDaprRuntime = '1.19.2'
+$expectedDaprRuntime = '1.19.3'
 $daprRuntimePattern = [regex]::Escape($expectedDaprRuntime)
 if (-not (Get-ActiveWorkflowText -Text $ci).Contains($successorG6Policy)) {
     $failures.Add("CI must select the approved successor G-6 policy ($successorG6Policy).")
