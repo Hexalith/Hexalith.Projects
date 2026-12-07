@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import types
@@ -333,6 +334,380 @@ class RetainedTestDocumentTests(unittest.TestCase):
                                                                            "failed": 0, "skipped": 0}, "tests": tests}})
                     RUNNER.historical.retain_support_results(ctrf, destination, selectors)
                     self.assertEqual(expected, RUNNER.support_coverage_issues(destination))
+
+
+class GovernedRunnerTests(unittest.TestCase):
+    def setUp(self):
+        from tests.tools.fixtures.g6.successor_fixture import HostedFixture, SELECTION
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.fixture = HostedFixture(Path(temporary.name), RUNNER.CURRENT_API)
+        self.options = ["--successor-selection", SELECTION, "--output", str(self.fixture.output)]
+        self.admission = self.fixture.admit()
+        self.admission.write_inputs(self.fixture.output)
+        RUNNER.successor.bind_preparation(self.fixture.root, self.fixture.output, self.admission, create=True)
+        for manager in (patch.object(RUNNER, "ROOT", self.fixture.root), patch.dict(os.environ, self.fixture.env)):
+            manager.start()
+            self.addCleanup(manager.stop)
+
+    def test_preflight_bad_receipts_refuse_before_archive_and_docker(self):
+        s = RUNNER.successor
+        for name in (s.P1R_RECEIPT, s.ADMISSION_RECEIPT, s.CATALOG_RECEIPT, s.PREPARATION_RECEIPT):
+            with self.subTest(name=name):
+                path = self.fixture.output / name
+                original = path.read_bytes()
+                for replacement in (None, b"{}"):
+                    path.unlink()
+                    if replacement is not None:
+                        path.write_bytes(replacement)
+                    try:
+                        with patch.object(RUNNER, "audit") as audit, \
+                             patch.object(RUNNER, "acquire_successor_manifest") as download, \
+                             patch.object(RUNNER.historical, "Qualification") as resources:
+                            self.assertEqual(1, RUNNER.main(self.options))
+                        audit.assert_not_called()
+                        download.assert_not_called()
+                        resources.assert_not_called()
+                    finally:
+                        path.write_bytes(original)
+
+    def test_audit_failure_refuses_before_tool_install_or_docker(self):
+        f = self.fixture
+        for audit in (f.audit | {"issues": ["Platform file host pin differs from effective tuple"], "tupleApproved": False},
+                      f.audit | {"effectiveTuple": f.audit["effectiveTuple"] | {"aspireSdk": "17.0.0"}},
+                      f.audit | {"policySha256": "0" * 64}):
+            with self.subTest(audit=audit), patch.object(RUNNER, "audit", return_value=audit), \
+                 patch.object(RUNNER, "acquire_successor_manifest") as download, \
+                 patch.object(RUNNER.historical, "Qualification") as resources:
+                self.assertEqual(1, RUNNER.main(self.options))
+                download.assert_not_called()
+                resources.assert_not_called()
+
+    def write_platform_assets(self, scratch, extra=None):
+        s = RUNNER.successor
+        assets = scratch / "platform-artifacts/obj/apphost.cs/project.assets.json"
+        assets.parent.mkdir(parents=True, exist_ok=True)
+        libraries = {"Aspire.Hosting/17.0.1": {"type": "package"}, "Dapr.Client/1.19.1": {"type": "package"}}
+        libraries.update(extra or {})
+        assets.write_text(json.dumps({"project": {"restore": {"projectPath": str(self.fixture.root / (s.PLATFORM_HOST + ".csproj"))}},
+                                      "libraries": libraries}))
+
+    def test_unverified_archive_precedes_any_docker_use(self):
+        f, s = self.fixture, RUNNER.successor
+
+        def write_audit(path, _policy):
+            path.write_text(json.dumps(f.audit))
+            return f.audit
+
+        with patch.object(RUNNER, "audit", side_effect=write_audit), \
+             patch.object(RUNNER, "acquire_successor_manifest", return_value=(b"wrong", "f" * 40)), \
+             patch.object(RUNNER.historical, "Qualification") as resources:
+            self.assertEqual(1, RUNNER.main(self.options))
+        resources.assert_not_called()
+
+    def test_transitive_platform_drift_refuses_before_tool_install_or_image_pull(self):
+        f, s = self.fixture, RUNNER.successor
+        with tempfile.TemporaryDirectory() as temporary:
+            scratch = Path(temporary)
+            self.write_platform_assets(scratch, {"Dapr.Workflow/1.19.1": {"type": "package"}})
+
+            def write_audit(path, _policy):
+                path.write_text(json.dumps(f.audit))
+                return f.audit
+
+            with patch.object(RUNNER, "audit", side_effect=write_audit), \
+                 patch.object(RUNNER, "acquire_successor_manifest", return_value=(b"fixture manifest", "f" * 40)), \
+                 patch.object(s, "archive_receipt", return_value={"synthetic only": True}), \
+                 patch.object(RUNNER.tempfile, "mkdtemp", return_value=temporary), \
+                 patch.object(RUNNER, "install_successor_tools") as install, \
+                 patch.object(RUNNER.historical, "Qualification") as qualification:
+                run = qualification.return_value
+                run.env, run.commands = {"PATH": "/tools"}, []
+                run.sanitize.side_effect = str
+                run.cleanup.return_value = {}
+                run.build_controls.return_value = {}
+                run.run.return_value = 0
+                self.assertEqual(1, RUNNER.main(self.options))
+            install.assert_not_called()
+            self.assertEqual(["AppHost build Hexalith.Platform"], [call.args[0] for call in run.run.call_args_list])
+            self.assertIn("-p:UseHexalithProjectReferences=false", run.run.call_args.args[1])
+            run.start_container.assert_not_called()
+            result = json.loads((f.output / "result.json").read_bytes())
+            self.assertIn("unselected Dapr.Workflow activated", " ".join(result["qualification"]["limitations"]))
+
+    def test_exact_input_reaches_archive_path_before_live_runtime(self):
+        f, s = self.fixture, RUNNER.successor
+        def write_audit(path, _policy):
+            path.write_text(json.dumps(f.audit))
+            return f.audit
+
+        with patch.object(RUNNER, "audit", side_effect=write_audit) as audit, \
+             patch.object(RUNNER, "acquire_successor_manifest", return_value=(b"fixture manifest", "f" * 40)), \
+             patch.object(s, "archive_receipt", return_value={"synthetic only": True}), \
+             patch.object(RUNNER, "install_successor_tools", side_effect=RuntimeError("controlled exit before any launch")) as install, \
+             patch.object(RUNNER, "install_current_tools") as historical, \
+             patch.object(RUNNER.historical, "Qualification") as qualification:
+            run = qualification.return_value
+            run.env, run.commands = {"PATH": "/tools"}, []
+            run.sanitize.side_effect = str
+            run.cleanup.return_value = {}
+            run.build_controls.return_value = {}
+            def build(purpose, arguments, _cwd):
+                self.assertEqual("AppHost build Hexalith.Platform", purpose)
+                self.write_platform_assets(Path(arguments[-1].split("=", 1)[1]).parent)
+                return 0
+            run.run.side_effect = build
+            self.assertEqual(1, RUNNER.main(self.options))
+        self.assertTrue(all(call.args[1] == self.admission.policy_path for call in audit.call_args_list))
+        self.assertEqual((f.policy, {"PATH": "/tools"}, b"fixture manifest", f.selection["archives"]), install.call_args.args[1:])
+        historical.assert_not_called()
+        run.start_container.assert_not_called()
+        run.cleanup.assert_called_once()
+
+    def test_exact_hosted_inputs_route_both_owned_launches_to_verified_readonly_binaries(self):
+        f, s = self.fixture, RUNNER.successor
+        selected_base = f.selection["controlPlaneBase"]
+        events = []
+
+        def accept_archive(*_args):
+            events.append("verified archive receipt")
+            return {"synthetic only": True}
+
+        def write_audit(path, _policy):
+            path.write_text(json.dumps(f.audit))
+            return f.audit
+
+        def synthetic_install(scratch, *_args):
+            for name, (_, _, _, folder) in s.SUCCESSOR_BINARIES.items():
+                target = scratch / folder / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((name + "-exe").encode())
+                target.chmod(0o555)
+
+        def fake_command(purpose, args, *_cwd, **_kwargs):
+            events.append(purpose)
+            if purpose == "AppHost build Hexalith.Platform":
+                self.write_platform_assets(Path(args[-1].split("=", 1)[1]).parent)
+            if purpose == "observe exact tool versions":
+                f.write(s.receipt_path(f.output, purpose).relative_to(f.output).as_posix(),
+                        b"11.0.100\n17.0.1+abcd1234\n1.19.3\nCLI version: 1.19.1\nRuntime version: 1.19.3\n")
+            if purpose == "inspect reviewed control-plane base":
+                f.write(s.receipt_path(f.output, purpose).relative_to(f.output).as_posix(),
+                        {"Id": "sha256:" + "b" * 64, "Os": "linux", "Architecture": "amd64",
+                         "RepoDigests": [selected_base]})
+            return 0
+
+        with patch.object(RUNNER, "audit", side_effect=write_audit), \
+             patch.object(RUNNER, "acquire_successor_manifest", return_value=(b"fixture manifest", "f" * 40)), \
+             patch.object(s, "archive_receipt", side_effect=accept_archive), \
+             patch.object(RUNNER, "install_successor_tools", side_effect=synthetic_install) as install, \
+             patch.object(RUNNER, "observe_control_plane") as observe, \
+             patch.object(RUNNER.historical, "Qualification") as qualification:
+            run = qualification.return_value
+            run.output = f.output
+            run.env, run.commands = {"PATH": "/tools"}, []
+            run.run.side_effect = fake_command
+            run.sanitize.side_effect = str
+            run.build_controls.return_value = {}
+            run.cleanup.side_effect = lambda: (RUNNER.shutil.rmtree(install.call_args.args[0]) or {})
+            run.start_container.side_effect = [("placement-id", 15005), ("scheduler-id", 15006),
+                                               RuntimeError("controlled exit without launching Redis")]
+            self.assertEqual(1, RUNNER.main(self.options))
+        self.assertLess(events.index("verified archive receipt"), events.index("AppHost build Hexalith.Platform"))
+        self.assertLess(events.index("AppHost build Hexalith.Platform"), events.index("pull pinned PostgreSQL fixture image"))
+        self.assertLess(events.index("pull pinned PostgreSQL fixture image"), events.index("verify pinned PostgreSQL fixture image"))
+        self.assertEqual(["placement", "scheduler"], [call.args[1] for call in observe.call_args_list])
+        for (role, port), call in zip(s.CONTROL_PLANE_PORTS.items(), run.start_container.call_args_list):
+            self.assertTrue(call.args[0].endswith("-" + role))
+            self.assertEqual(selected_base, call.args[1])
+            self.assertEqual(["--port", str(port)], call.args[2][:2])
+            self.assertEqual(port, call.args[3])
+            self.assertEqual(install.call_args.args[0] / "runtime" / role, call.kwargs["executable"])
+        self.assertEqual(s.P1R_REDIS_IMAGE, run.start_container.call_args_list[2].args[1])
+
+    def create_proof(self):
+        f, s = self.fixture, RUNNER.successor
+        from tests.tools.fixtures.g6.successor_fixture import raw
+
+        manifest = {"schema": "hexalith.builds.dapr-toolchain-sha256.v1", "cli": {}, "runtime": {}}
+        for binary, (kind, _, version, _) in s.SUCCESSOR_BINARIES.items():
+            item = f.selection["archives"]["binaries"][binary]
+            manifest[kind].setdefault(version, {})[item["archive"]] = item["archiveSha256"]
+        manifest_bytes = raw(manifest)
+        blob = hashlib.sha1(f"blob {len(manifest_bytes)}\0".encode() + manifest_bytes).hexdigest()
+        import install_g6_current_tools as installer
+        lock = patch.object(installer, "ARCHIVE_SHA256", s.sha(manifest_bytes))
+        lock.start()
+        self.addCleanup(lock.stop)
+        acquired = s.archive_receipt(manifest_bytes, blob, self.admission)
+        f.write(s.ARCHIVE_RECEIPT, acquired)
+        f.write(s.ARCHIVE_MANIFEST, manifest_bytes)
+        f.write("audit-before.json", f.audit)
+        f.write("audit-after.json", f.audit)
+        logs = []
+        def log(purpose, data):
+            path = s.receipt_path(f.output, purpose)
+            data = raw(data) if isinstance(data, dict) else data.encode()
+            f.write(path.relative_to(f.output).as_posix(), data)
+            logs.append({"purpose": purpose, "path": path.relative_to(f.root).as_posix(), "sha256": s.sha(data)})
+        image = f.selection["controlPlaneBase"]
+        base_id = "sha256:" + "b" * 64
+        log("inspect reviewed control-plane base", {"Id": base_id, "Os": "linux", "Architecture": "amd64", "RepoDigests": [image]})
+        pins = f.policy["tuple"]
+        log("observe exact tool versions", f"{pins['dotnetSdk']}\n{pins['aspireCli']}+abcdefff\n1.19.3\n"
+                                         "CLI version: 1.19.1\nRuntime version: 1.19.3\n")
+        log("hash verified Dapr executables", "\n".join(
+            f"{item['executableSha256']}  [scratch]/{s.SUCCESSOR_BINARIES[binary][3]}/{binary}"
+            for binary, item in f.selection["archives"]["binaries"].items()) + "\n")
+        postgres_image_id = "sha256:" + "a" * 64
+        log("verify pinned PostgreSQL fixture image", f'{postgres_image_id} ["{s.P1R_POSTGRES_IMAGE}"]')
+        log("observe pinned Redis version", "Redis server v=7.4.0 sha=00000000:0")
+        log("observe owned Redis PING", "PONG")
+        owned = [{"role": "redis", "image": s.P1R_REDIS_IMAGE, "id": "e" * 64},
+                 {"role": "postgresql", "image": s.P1R_POSTGRES_IMAGE, "id": "f" * 64}]
+        for role, char, port in (("placement", "c", 15005), ("scheduler", "d", 15006)):
+            name = "g6-oq8-" + "0" * 32 + "-" + role
+            binder = {"Type": "bind", "Source": f"[scratch]/runtime/{role}", "Destination": f"/g6-verified-{role}", "RW": False}
+            cmd = ["--port", "50005"] if role == "placement" else s.scheduler_arguments(port)
+            log(f"inspect verified {role} launch", {"Id": char * 64, "Name": "/" + name, "Image": base_id,
+                "Path": f"/g6-verified-{role}", "Args": cmd, "Mounts": [binder],
+                "Ports": {f"{s.CONTROL_PLANE_PORTS[role]}/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port)}]}})
+            log(f"observe verified {role} startup", f"Starting Dapr {role.capitalize()} Service -- version 1.19.3 -- commit fixture")
+            owned.append({"role": role, "name": name, "image": image, "id": char * 64})
+        namespace = "g6-oq8-" + "0" * 32
+        sidecars = [{"node": node, "processId": i + 99, "daprNamespace": namespace,
+                     "nameResolver": "sqlite", "privateDiscoveryRegistryObserved": True,
+                     "discoveryRegistryIdentitySha256": "1" * 64, "discoveryConfigurationSha256": "2" * 64}
+                    for i, node in enumerate(("sample", "eventstore-1", "eventstore-2", "eventstore-1"))]
+        f.write("cleanup.json", {"ownedContainers": owned, "daprNamespace": namespace, "sidecarNamespaceObservations": sidecars})
+        selectors = [f"Hexalith.EventStore.Server.Tests.Synthetic.Method{number}" for number in range(21)]
+        cases = selectors + [name + "(case: 2)" for name in selectors[:12]]
+        for name, names in zip(s.NATIVE_REPORTS, ([RUNNER.historical.QUALIFIER], cases)):
+            f.write(f"native/{name}", {"results": {"summary": {"tests": len(names), "passed": len(names), "failed": 0, "skipped": 0},
+                                                 "tests": [{"name": value, "status": "passed"} for value in names]}})
+        for name in s.CAPTURES[1:]:
+            f.write(f"capture/{name}", {"synthetic": True})
+        deploy = f.root / s.EVENTSTORE / "deploy/dapr"
+        observation = {"schemaVersion": 1, "captureKind": "debug-entry-binaries-test-seams-sidecar-postgresql",
+                       "capturedOn": "2026-12-07",
+                       "topology": {"eventStoreProcessCount": 2, "eventStoreSidecarCount": 2, "sampleProcessCount": 1,
+                                    "sampleSidecarCount": 1, "independentProcessIdentities": True},
+                       "profile": {"name": "oq8-postgresql-v1", "stateStoreType": "state.postgresql",
+                                   "stateComponentSha256": s.sha((deploy / "statestore-postgresql.yaml").read_bytes()),
+                                   "resiliencySha256": s.sha((deploy / "resiliency.yaml").read_bytes())},
+                       "runtime": {"dotnet": "11.0.0", "dapr": "1.19.3", "postgresImage": s.P1R_POSTGRES_IMAGE,
+                                   "postgresImageIdentity": postgres_image_id},
+                       "executionConfiguration": {"environmentName": "Testing", "shadowCopiedBeforeLaunch": True,
+                            "testOnlyHostingStartup": True, "shippedReleaseEntryAssemblies": False},
+                       "artifacts": {}, "diagnostics": {}, "observations": {"writers_failover": {"durableFencePositive": True, "ownerStoppedAtTerminalBoundary": True,
+                            "failoverReplayExact": True, "restartedNodeReplayExact": True, "canonicalExecutionIdentities": 1,
+                            "sampleExecutions": 1, "nonExecuteAdditionalWork": 0}}}
+        f.write("capture/observations.json", observation)
+        f.write(s.FIXTURE_RECEIPT, {"schema": "hexalith.projects.g6-fixture-observations.v1", "binding": self.admission.binding(),
+                                  "namespace": namespace, "observationsSha256": s.sha(raw(observation)),
+                                  "qualifierSha256": s.sha((f.output / "native/qualifier-ctrf.json").read_bytes()),
+                                  "postgresContainerId": "f" * 64, "captureDates": ["2026-12-07", "2026-12-07"]})
+        with tempfile.TemporaryDirectory() as temporary:
+            scratch = Path(temporary)
+            self.write_platform_assets(scratch)
+            s.retain_platform_graph(f.root, scratch, f.output, self.admission, RUNNER.CURRENT_API)
+        f.write(s.RUNTIME_RECEIPT, s.runtime_observation(f.output, self.admission, s.sha(raw(acquired))))
+        result = {"audit": f.audit, "qualification": {"environment": {"successor": self.admission.binding(),
+            "governedReceiptSha256": s.receipt_hashes(f.output)}, "receipts": {"logs": logs}}}
+        f.write("result.json", result)
+        return result, selectors
+
+    def test_validator_wraps_pinned_builds_and_checks_exact_successor_receipts(self):
+        f, s = self.fixture, RUNNER.successor
+        result, selectors = self.create_proof()
+        with patch.object(RUNNER.CURRENT_API, "validate") as pinned, patch.object(RUNNER, "support_selectors", return_value=selectors):
+            self.assertEqual(0, RUNNER.main([*self.options, "--validate-only"]))
+            pinned.assert_called_once_with(f.root, self.admission.policy_path, f.output / "result.json", release=False)
+        for name in (s.ARCHIVE_MANIFEST, s.ARCHIVE_RECEIPT, s.RUNTIME_RECEIPT, s.P1R_RECEIPT, "cleanup.json",
+                     "native/qualifier-ctrf.json", "capture/observations.json"):
+            with self.subTest(name=name):
+                path = f.output / name
+                original = path.read_bytes()
+                path.write_bytes(original + b" ")
+                try:
+                    with self.assertRaises(s.AdmissionError):
+                        s.validate_retained(f.root, f.output, self.admission, result, RUNNER.historical.QUALIFIER, selectors, RUNNER.CURRENT_API)
+                finally:
+                    path.write_bytes(original)
+        (f.output / "native/support-ctrf.json").unlink()
+        with self.assertRaisesRegex(s.AdmissionError, "support-ctrf"):
+            s.validate_retained(f.root, f.output, self.admission, result, RUNNER.historical.QUALIFIER, selectors, RUNNER.CURRENT_API)
+
+    def test_resealed_runtime_receipt_cannot_substitute_old_version_or_mount(self):
+        f, s = self.fixture, RUNNER.successor
+        result, selectors = self.create_proof()
+        path = f.output / s.RUNTIME_RECEIPT
+        runtime = json.loads(path.read_bytes())
+        runtime["controlPlane"]["scheduler"]["observedVersion"] = "1.19.2"
+        f.write(s.RUNTIME_RECEIPT, runtime)
+        result["qualification"]["environment"]["governedReceiptSha256"] = s.receipt_hashes(f.output)
+        with self.assertRaisesRegex(s.AdmissionError, "Runtime receipt differs"):
+            s.validate_retained(f.root, f.output, self.admission, result, RUNNER.historical.QUALIFIER, selectors, RUNNER.CURRENT_API)
+        launch_path = s.receipt_path(f.output, "inspect verified scheduler launch")
+        launch = json.loads(launch_path.read_bytes())
+        launch["Mounts"][0]["RW"] = True
+        launch_path.write_text(json.dumps(launch))
+        base = s.base_observation(f.output, f.selection["controlPlaneBase"])
+        with self.assertRaisesRegex(s.AdmissionError, "read-only bind mount"):
+            s.launch_observation(f.output, "scheduler", base)
+
+    def test_resealed_stale_observations_and_duplicate_support_cases_are_refused(self):
+        f, s = self.fixture, RUNNER.successor
+        result, selectors = self.create_proof()
+        observation_path = f.output / "capture/observations.json"
+        fixture_path = f.output / s.FIXTURE_RECEIPT
+        original_observation = observation_path.read_bytes()
+        original_fixture = fixture_path.read_bytes()
+
+        def validate():
+            result["qualification"]["environment"]["governedReceiptSha256"] = s.receipt_hashes(f.output)
+            s.validate_retained(f.root, f.output, self.admission, result, RUNNER.historical.QUALIFIER, selectors, RUNNER.CURRENT_API)
+
+        for fragment, modify in (
+            ("Stale fixture", lambda proof: proof.update(capturedOn="2026-12-06")),
+            ("exact PostgreSQL image", lambda proof: proof["runtime"].update(postgresImageIdentity="sha256:" + "0" * 64)),
+            ("exact PostgreSQL image", lambda proof: proof["runtime"].update(dapr="1.19.2")),
+            ("exact independent topology", lambda proof: proof["topology"].update(eventStoreSidecarCount=1)),
+            ("restarted-node replay", lambda proof: proof["observations"]["writers_failover"].update(restartedNodeReplayExact=False)),
+        ):
+            with self.subTest(fragment=fragment):
+                proof = json.loads(original_observation)
+                modify(proof)
+                f.write("capture/observations.json", proof)
+                updated = json.loads(original_fixture) | {"observationsSha256": s.sha(observation_path.read_bytes())}
+                f.write(s.FIXTURE_RECEIPT, updated)
+                with self.assertRaisesRegex(s.AdmissionError, fragment):
+                    validate()
+
+        observation_path.write_bytes(original_observation)
+        fixture_path.write_bytes(original_fixture)
+        report = json.loads((f.output / "native/support-ctrf.json").read_bytes())
+        report["results"]["tests"][-1] = report["results"]["tests"][-2]
+        f.write("native/support-ctrf.json", report)
+        with self.assertRaisesRegex(s.AdmissionError, "33 distinct"):
+            validate()
+
+    def test_wrong_base_os_architecture_and_old_startup_are_rejected(self):
+        f, s = self.fixture, RUNNER.successor
+        self.create_proof()
+        base_path = s.receipt_path(f.output, "inspect reviewed control-plane base")
+        raw = base_path.read_bytes()
+        base = json.loads(raw)
+        base_path.write_text(json.dumps(base | {"Architecture": "arm64"}))
+        with self.assertRaisesRegex(s.AdmissionError, "OS or architecture"):
+            s.base_observation(f.output, f.selection["controlPlaneBase"])
+        base_path.write_bytes(raw)
+        base = s.base_observation(f.output, f.selection["controlPlaneBase"])
+        startup = s.receipt_path(f.output, "observe verified placement startup")
+        startup.write_text(startup.read_text().replace("1.19.3", "1.19.2"))
+        with self.assertRaisesRegex(s.AdmissionError, "did not report"):
+            s.launch_observation(f.output, "placement", base)
 
 
 if __name__ == "__main__":

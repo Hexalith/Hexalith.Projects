@@ -194,11 +194,20 @@ class Qualification:
         print(f"G6-RESULT: {purpose}: exit {code}; {outcome[:180]}", flush=True)
         return code
 
-    def start_container(self, name: str, image: str, arguments: list[str], port: int, published: int = 0) -> tuple[str, int]:
+    def start_container(self, name: str, image: str, arguments: list[str], port: int, published: int = 0,
+                        *, executable: Path | None = None) -> tuple[str, int]:
         identity_file = self.scratch / f"{name}.cid"
-        result = subprocess.run(["docker", "run", "--rm", "-d", "--cidfile", str(identity_file), "--name", name,
-                                 "--label", "hexalith.g6.isolated=true", "-p", f"127.0.0.1:{published or ''}:{port}", image, *arguments],
-                                capture_output=True, text=True, check=False)
+        command = ["docker", "run", "--rm", "-d", "--cidfile", str(identity_file), "--name", name,
+                   "--label", "hexalith.g6.isolated=true", "-p", f"127.0.0.1:{published or ''}:{port}"]
+        if executable is not None:
+            if (executable.parent != self.scratch / "runtime" or executable.is_symlink()
+                    or executable.name not in {"placement", "scheduler"} or not executable.is_file()
+                    or "," in str(executable)):
+                raise RuntimeError("Control-plane executable must be the isolated regular runtime binary")
+            entrypoint = f"/g6-verified-{executable.name}"
+            command += ["--platform", "linux/amd64", "--pull", "never", "--entrypoint", entrypoint,
+                        "--mount", f"type=bind,src={executable},dst={entrypoint},readonly"]
+        result = subprocess.run([*command, image, *arguments], capture_output=True, text=True, check=False)
         identity = identity_file.read_text().strip() if identity_file.is_file() else result.stdout.strip()
         if re.fullmatch(r"[0-9a-f]{64}", identity):
             # Docker can create the container before port publication fails. Retain its exact

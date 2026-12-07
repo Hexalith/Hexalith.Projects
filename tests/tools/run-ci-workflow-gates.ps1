@@ -114,9 +114,17 @@ function Require-G6PostgresqlPull {
 
     $pull = Get-RequiredNamedStep -Steps $Steps -Name 'Pull pinned G-6 PostgreSQL fixture image' -Owner $Owner
     $proof = Get-RequiredNamedStep -Steps $Steps -Name $BeforeStep -Owner $Owner
-    $expected = "      - name: Pull pinned G-6 PostgreSQL fixture image`n        run: docker pull $g6PostgresqlImage"
+    $condition = if ($Owner -ceq 'g6-current') {
+        "        if: steps.g6-pre-resource.outputs.pull-legacy-postgres == 'true'`n"
+    } else { '' }
+    $expected = "      - name: Pull pinned G-6 PostgreSQL fixture image`n${condition}        run: docker pull $g6PostgresqlImage"
     if ($null -ne $pull -and (Get-TrimmedBlockText -Text $pull.Text) -cne $expected) {
-        $failures.Add("$Owner must unconditionally pull the exact PostgreSQL fixture digest and stop on pull failure.")
+        if ($Owner -ceq 'g6-current') {
+            $failures.Add("$Owner must pull the exact PostgreSQL fixture digest only in the legacy lane and stop on pull failure.")
+        }
+        else {
+            $failures.Add("$Owner must unconditionally pull the exact PostgreSQL fixture digest and stop on pull failure.")
+        }
     }
     if ($null -ne $pull -and $null -ne $proof -and $pull.Index -ge $proof.Index) {
         $failures.Add("$Owner must pull the pinned PostgreSQL image before its live G-6 proof.")
@@ -265,7 +273,10 @@ else {
             '      - name: Validate shared skill renderer'
             '        env:'
             '          PYTHONDONTWRITEBYTECODE: ''1'''
-            '        run: python3 -m unittest tests/tools/test_render_skill.py -v'
+            '        run: |'
+            '          python3 -m venv "${RUNNER_TEMP}/shared-renderer-tests"'
+            '          "${RUNNER_TEMP}/shared-renderer-tests/bin/python" -m pip install --disable-pip-version-check jinja2==3.1.6'
+            '          "${RUNNER_TEMP}/shared-renderer-tests/bin/python" -m unittest tests/tools/test_render_skill.py -v'
         ) -join "`n"
         if ($rendererStep -cne $expectedRendererStep) {
             $failures.Add('The shared skill renderer must be an exact blocking name/env/run step with bytecode disabled.')
@@ -676,7 +687,10 @@ $expectedWorkflowGatesJob = (@'
       - name: Validate shared skill renderer
         env:
           PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 -m unittest tests/tools/test_render_skill.py -v
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/shared-renderer-tests"
+          "${RUNNER_TEMP}/shared-renderer-tests/bin/python" -m pip install --disable-pip-version-check jinja2==3.1.6
+          "${RUNNER_TEMP}/shared-renderer-tests/bin/python" -m unittest tests/tools/test_render_skill.py -v
 
       - name: Validate Git whitespace policy
         env:

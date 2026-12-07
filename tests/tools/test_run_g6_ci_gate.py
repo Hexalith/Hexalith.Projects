@@ -25,7 +25,6 @@ POLICY = {"materialFiles": ["global.json", "references/Hexalith.Builds/Props/Dir
 
 class G6ChangeSelectionTests(unittest.TestCase):
     def test_default_and_explicit_policy_reach_audit_runner_and_validation(self) -> None:
-        project_root = GATE.ROOT
         policy_relative = Path("tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json")
         with tempfile.TemporaryDirectory() as temporary, patch.object(GATE, "ROOT", Path(temporary)):
             root = Path(temporary)
@@ -61,9 +60,6 @@ class G6ChangeSelectionTests(unittest.TestCase):
                     self.assertEqual("validate", calls[2][2])
                     for command in calls:
                         self.assertEqual(str(expected), command[command.index("--policy") + 1])
-            for workflow_name in ("ci.yml", "release.yml"):
-                workflow = (project_root / ".github/workflows" / workflow_name).read_text()
-                self.assertIn("--policy " + policy_relative.as_posix(), workflow)
 
     def select(self, changed: str, event: str = "push", base: str = BASE, policy: dict = POLICY) -> tuple[bool, str]:
         def fake_git(*arguments):
@@ -132,6 +128,126 @@ class G6ChangeSelectionTests(unittest.TestCase):
 
 
 
+
+
+    def test_unselected_live_1193_preserves_docs_only_but_refuses_required_proof(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(GATE, "ROOT", Path(temporary)):
+            root = Path(temporary)
+            path = root / GATE.POLICY
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(POLICY))
+            calls = []
+
+            def audit(command, **_kwargs):
+                self.assertIn("audit", command)
+                calls.append(command)
+                Path(command[command.index("--out") + 1]).write_text(json.dumps({
+                    "effectiveTuple": {"daprRuntime": "1.19.3"}, "tupleApproved": False, "issues": [],
+                    "source": {}, "materialInputs": {"fingerprint": "a" * 64},
+                }))
+                return subprocess.CompletedProcess(command, 0)
+
+            with patch.object(GATE, "builds_execution_pins", return_value=["b" * 40]), \
+                 patch.object(GATE.subprocess, "run", side_effect=audit), \
+                 patch.dict(os.environ, {"GITHUB_OUTPUT": str(root / "outputs")}):
+                for required in (True, False):
+                    with patch.object(GATE, "selection", return_value=(required, "test change selection")):
+                        for phase in ("audit", "qualify"):
+                            output = root / f"{required}-{phase}"
+                            self.assertEqual(int(required), GATE.main(["--event", "push", "--output", str(output), "--phase", phase]))
+                            if not required and phase == "qualify":
+                                selected = json.loads((output / "selection.json").read_bytes())
+                                self.assertEqual("not required by this change", selected["status"])
+                            else:
+                                self.assertFalse((output / "selection.json").exists())
+            self.assertEqual(4, len(calls))
+            self.assertEqual("pull-legacy-postgres=false", (root / "outputs").read_text().strip())
+
+
+class GovernedCISelectionTests(unittest.TestCase):
+    def setUp(self):
+        from run_g6_current import CURRENT_API
+        from tests.tools.fixtures.g6.successor_fixture import HostedFixture, POLICY, SELECTION
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.fixture = HostedFixture(Path(temporary.name), CURRENT_API)
+        self.policy, self.selector = POLICY, SELECTION
+        self.options = ["--event", "workflow_dispatch", "--output", str(self.fixture.output),
+                        "--successor-selection", self.selector]
+        for manager in (patch.object(GATE, "ROOT", self.fixture.root), patch.dict(os.environ, self.fixture.env)):
+            manager.start()
+            self.addCleanup(manager.stop)
+
+    def test_prepare_restore_catalog_audit_run_and_validate_share_one_policy(self):
+        f = self.fixture
+        job_outputs = f.output / "step-outputs"
+        with patch.dict(os.environ, {"GITHUB_OUTPUT": str(job_outputs)}):
+            self.assertEqual(0, GATE.main([*self.options, "--phase", "prepare"]))
+        outputs = dict(line.split("=", 1) for line in job_outputs.read_text().splitlines())
+        self.assertEqual({"policy": self.policy, "mode": "governed"}, outputs)
+        policy = json.loads((f.root / outputs["policy"]).read_bytes())
+        self.assertEqual(f.policy["resolvedProjects"], policy["resolvedProjects"])
+        self.assertEqual(0, GATE.main([*self.options, "--phase", "catalog", "--policy", outputs["policy"]]))
+        calls = []
+        real_run = subprocess.run
+
+        def invoke(command, **kwargs):
+            if command[0] == "git":
+                return real_run(command, **kwargs)
+            calls.append(command)
+            if "audit" in command:
+                Path(command[command.index("--out") + 1]).write_text(json.dumps(f.audit))
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(GATE.subprocess, "run", side_effect=invoke), \
+             patch.object(GATE, "selection", side_effect=AssertionError("governed cannot use change-based legacy path")):
+            self.assertEqual(0, GATE.main([*self.options, "--policy", outputs["policy"], "--phase", "audit"]))
+            self.assertEqual(1, len(calls), "pre-resource audit must not run or validate live evidence")
+            self.assertEqual(0, GATE.main([*self.options, "--policy", outputs["policy"]]))
+        self.assertEqual(4, len(calls))
+        self.assertTrue(all(c[c.index("--policy") + 1] == str(f.root / self.policy) for c in calls))
+        self.assertIn("audit", calls[0])
+        self.assertIn("audit", calls[1])
+        self.assertIn(self.selector, calls[2])
+        self.assertNotIn("--validate-only", calls[2])
+        self.assertIn(self.selector, calls[3])
+        self.assertIn("--validate-only", calls[3])
+        record = json.loads((f.output / "selection.json").read_bytes())
+        self.assertEqual("required", record["status"])
+        self.assertEqual(f.head, record["successor"]["source"]["rootSha"])
+
+    def test_no_default_invalid_and_omitted_1193_inputs_are_refusals(self):
+        for args in (
+            self.options[:-2],
+            [*self.options[:-1], "../../../untracked.json"],
+            ["--event", "push", "--output", str(self.fixture.output), "--policy", self.policy],
+            [*self.options, "--policy", GATE.POLICY.as_posix()],
+        ):
+            with self.subTest(args=args), patch.object(GATE, "builds_execution_pins", side_effect=AssertionError("invalid input audited")):
+                self.assertEqual(1, GATE.main([*args, "--phase", "prepare"]))
+
+    def test_non_green_builds_graph_refuses_before_live_runner_or_not_required(self):
+        f = self.fixture
+        self.assertEqual(0, GATE.main([*self.options, "--phase", "prepare"]))
+        self.assertEqual(0, GATE.main([*self.options, "--phase", "catalog"]))
+        f.audit.update(tupleApproved=False, issues=[
+            "direct controlled package differs from effective tuple: Aspire.Hosting.Docker 17.0.0 != 17.0.1"])
+        calls = []
+        real_run = subprocess.run
+
+        def invoke(command, **kwargs):
+            if command[0] == "git":
+                return real_run(command, **kwargs)
+            self.assertIn("audit", command)
+            calls.append(command)
+            Path(command[command.index("--out") + 1]).write_text(json.dumps(f.audit))
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(GATE.subprocess, "run", side_effect=invoke):
+            self.assertEqual(1, GATE.main(self.options))
+        self.assertEqual(1, len(calls))
+        self.assertFalse((f.output / "selection.json").exists())
 
 
 if __name__ == "__main__":

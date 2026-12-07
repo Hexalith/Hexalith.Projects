@@ -165,5 +165,134 @@ class OwningCurrentPolicyTests(unittest.TestCase):
         self.assertIn("native/image acceptance", policy["approval"]["reference"])
 
 
+class GovernedPolicyAdmissionTests(unittest.TestCase):
+    def fixture(self, **edits):
+        from tests.tools.fixtures.g6.successor_fixture import HostedFixture
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        return HostedFixture(Path(temporary.name), CURRENT, **edits)
+
+    def test_only_exact_independent_approval_and_p1r_match_frozen_head(self):
+        import g6_successor as successor
+
+        f = self.fixture()
+        admission = f.admit()
+        self.assertEqual(f.source, admission.source)
+        self.assertEqual(f.policy, admission.policy)
+        self.assertEqual(f.selection["policy"]["sha256"], admission.binding()["policySha256"])
+        self.assertEqual(f.external["selectionSha256"], admission.binding()["selectionSha256"])
+        self.assertEqual(set(f.links), set(admission.binding()["source"]["rootGitlinks"]))
+        self.assertEqual(f.catalog["catalog_sha256"], f.selection["catalogs"]["platform"]["sha256"])
+        self.assertNotEqual(f.catalog["catalog_sha256"], f.selection["catalogs"]["projects"]["sha256"])
+        admission.write_inputs(f.output)
+        admission.verify_inputs(f.output)
+        self.assertTrue(successor.verify_catalog(f.root, f.output, admission))
+        successor.require_green_audit(f.audit, admission)
+
+    def test_untracked_selection_dirty_checkout_and_wrong_execution_scope_fail_closed(self):
+        import g6_successor as s
+
+        f = self.fixture()
+        for kwargs in ({"scope": "release"}, {"event": "pull_request"}, {"selection": "tools/qualification/selections/untracked.json"}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(s.AdmissionError):
+                f.admit(**kwargs)
+        (f.root / "different").write_text("dirty")
+        with self.assertRaisesRegex(s.AdmissionError, "checkout is dirty"):
+            f.admit()
+
+    def test_changed_approval_policy_mode_and_invalid_base_fail_closed(self):
+        import g6_successor as s
+
+        for label, edits in (
+            ("mode", {"selection_edit": lambda data: data.update(mode="pending")}),
+            ("policy bytes", {"selection_edit": lambda data: data["policy"].update(sha256="0" * 64)}),
+            ("workflow SHA", {"selection_edit": lambda data: data.update(buildsExecutionSha="0" * 40)}),
+            ("mutable base", {"selection_edit": lambda data: data.update(controlPlaneBase="debian:latest")}),
+            ("old image", {"selection_edit": lambda data: data.update(controlPlaneBase=
+                "debian@sha256:" + next(iter(s.OLD_DAPR_DIGESTS)))}),
+        ):
+            with self.subTest(label=label), self.assertRaises(s.AdmissionError):
+                self.fixture(**edits).admit()
+        f = self.fixture()
+        f.external["decisions"]["g6PolicyOwner"]["approvedBy"] = "Generic"
+        f.reencode()
+        with self.assertRaisesRegex(s.AdmissionError, "named execution"):
+            f.admit()
+
+    def test_pending_policy_and_historical_approval_cannot_be_inherited(self):
+        import g6_successor as s
+
+        def pending(data):
+            data["approval"]["decision"] = "pending"
+            data["exceptions"]["communityToolkitAspireDapr"] = "pending-prerelease-exception"
+
+        with self.assertRaisesRegex(s.AdmissionError, "named policy"):
+            self.fixture(policy_edit=pending).admit()
+
+        def inherited(data):
+            data["approval"]["reference"] = json.loads((ROOT / SUCCESSOR).read_bytes())["approval"]["reference"]
+
+        with self.assertRaisesRegex(s.AdmissionError, "Historical approval"):
+            self.fixture(policy_edit=inherited).admit()
+
+    def test_cross_source_or_unaccepted_p1r_cannot_be_resealed_into_admission(self):
+        import g6_successor as s
+
+        for edit in (
+            lambda p: p.update(status="candidate"),
+            lambda p: p.update(source=p["source"] | {"rootSha": "0" * 40}),
+            lambda p: p.update(source=p["source"] | {"rootGitlinks": {s.EVENTSTORE: "1" * 40}}),
+            lambda p: p["catalogs"].update(platform=p["catalogs"]["projects"]),
+            lambda p: p["dapr"].update(runtime="1.19.2"),
+        ):
+            f = self.fixture()
+            edit(f.p1r)
+            f.reencode()
+            with self.assertRaisesRegex(s.AdmissionError, "does not match the frozen"):
+                f.admit()
+
+    def test_each_owner_role_requires_its_own_digest_bound_decision(self):
+        import g6_successor as s
+
+        f = self.fixture()
+        f.external["decisions"].pop("buildsOwner")
+        f.reencode()
+        with self.assertRaisesRegex(s.AdmissionError, "execution role decisions"):
+            f.admit()
+        f = self.fixture()
+        f.p1r["decisions"].pop("testArchitect")
+        f.reencode()
+        with self.assertRaisesRegex(s.AdmissionError, "P1R role decisions"):
+            f.admit()
+        f = self.fixture()
+        f.p1r["evidenceSha256"] = "c" * 64
+        f.reencode(bind_p1r=False)
+        with self.assertRaisesRegex(s.AdmissionError, "P1R .* decision is not bound"):
+            f.admit()
+        f = self.fixture()
+        f.external["decisions"]["buildsOwner"]["subjectSha256"] = f.external["decisions"]["g6PolicyOwner"]["subjectSha256"]
+        f.reencode(bind_execution=False)
+        with self.assertRaisesRegex(s.AdmissionError, "execution buildsOwner decision is not bound"):
+            f.admit()
+
+
+    def test_policy_must_keep_material_and_resolved_graph_closure(self):
+        import g6_successor as s
+
+        for edit in (lambda p: p["materialFiles"].pop(), lambda p: p["resolvedProjects"].pop()):
+            with self.assertRaisesRegex(s.AdmissionError, "cannot narrow"):
+                self.fixture(policy_edit=edit).admit()
+
+    def test_retained_catalog_receipt_cannot_substitute_other_builds_identity(self):
+        import g6_successor as s
+
+        f = self.fixture()
+        admission = f.admit()
+        f.write(s.CATALOG_RECEIPT, f.catalog | {"catalog_commit": f.projects_catalog_commit})
+        with self.assertRaisesRegex(s.AdmissionError, "raw catalog blob"):
+            s.verify_catalog(f.root, f.output, admission)
+
+
 if __name__ == "__main__":
     unittest.main()

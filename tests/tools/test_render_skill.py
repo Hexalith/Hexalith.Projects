@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -65,7 +66,7 @@ def _load_renderer_module() -> ModuleType:
 
 
 class RenderSkillFixtureTests(unittest.TestCase):
-    """Exercise the checked-in renderer with dependency-free temporary fixtures."""
+    """Exercise the checked-in renderer and Jinja contract in temporary fixtures."""
 
     def make_fixture(
         self,
@@ -101,6 +102,7 @@ class RenderSkillFixtureTests(unittest.TestCase):
                 str(fixture.project_root),
                 "--skill",
                 str(fixture.skill_root),
+                "--require-version", "2", "--no-workspace",
             ],
             cwd=fixture.caller_root,
             env=environment,
@@ -112,18 +114,16 @@ class RenderSkillFixtureTests(unittest.TestCase):
         )
 
     def assert_success(
-        self,
-        completed: subprocess.CompletedProcess[str],
+        self, completed: subprocess.CompletedProcess[str], fixture: RendererFixture
     ) -> Path:
         self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
         self.assertEqual("", completed.stderr)
-        prefix = "read and follow "
-        self.assertTrue(completed.stdout.startswith(prefix), completed.stdout)
-        self.assertTrue(completed.stdout.endswith("\n"), completed.stdout)
-        entry = Path(completed.stdout[len(prefix) :].rstrip("\n"))
-        self.assertEqual(f"read and follow {entry}\n", completed.stdout)
-        self.assertTrue(entry.is_file(), entry)
-        return entry
+        entries = [
+            entry for entry in (fixture.project_root / "_bmad" / "render").glob("*/*/*/workflow.md")
+            if entry.read_text(encoding="utf-8") == completed.stdout
+        ]
+        self.assertEqual(1, len(entries), completed.stdout)
+        return entries[0]
 
     def assert_halt(
         self,
@@ -132,8 +132,10 @@ class RenderSkillFixtureTests(unittest.TestCase):
     ) -> None:
         self.assertEqual(1, completed.returncode, completed.stdout + completed.stderr)
         self.assertEqual("", completed.stderr)
+        # Version 2 prefixes template evaluation errors with the template and line.
+        diagnostic = re.sub(r"^HALT: [A-Za-z0-9_./-]+\.md(?::[0-9]+)?: ", "HALT: ", completed.stdout)
         self.assertTrue(
-            completed.stdout.startswith(expected_prefix),
+            diagnostic.startswith(expected_prefix),
             f"Expected prefix {expected_prefix!r}, got {completed.stdout!r}",
         )
         self.assertTrue(completed.stdout.endswith("\n"), completed.stdout)
@@ -157,9 +159,7 @@ class RenderSkillFixtureTests(unittest.TestCase):
 
         root_hash = renderer._root_hash(fixture.project_root)
         self.assertEqual(root_hash, manifest["root_hash"])
-        self.assertEqual(
-            f"{manifest['project_slug']}-{root_hash}", destination.parent.name
-        )
+        self.assertEqual(root_hash, destination.parent.name)
         self.assertEqual(fixture.skill_root.name, destination.parent.parent.name)
 
         inputs = manifest["inputs"]
@@ -191,7 +191,7 @@ class RenderSkillFixtureTests(unittest.TestCase):
             with self.subTest(skill=skill_name), tempfile.TemporaryDirectory() as temporary:
                 fixture = self.make_fixture(
                     Path(temporary),
-                    workflow="Facts:\n{workflow.persistent_facts}\n",
+                    workflow="Facts:\n{{ workflow.persistent_facts }}\n",
                     customization='[workflow]\npersistent_facts = []\n',
                 )
                 skill_root = fixture.skill_root.with_name(skill_name)
@@ -201,14 +201,29 @@ class RenderSkillFixtureTests(unittest.TestCase):
                     fixture.project_root / "_bmad" / "custom" / f"{skill_name}.toml",
                     (PROJECT_ROOT / "_bmad" / "custom" / f"{skill_name}.toml").read_text(encoding="utf-8"),
                 )
-                root_context = fixture.project_root / "_bmad-output" / "project-context.md"
-                sibling_context = fixture.project_root / "references" / "Sibling" / "project-context.md"
+                root_context = fixture.project_root / "AGENTS.md"
+                sibling_context = fixture.project_root / "references" / "Sibling" / "AGENTS.md"
                 _write_text(root_context, "Root context.\n")
                 _write_text(sibling_context, "Contradictory sibling context.\n")
-                entry = self.assert_success(self.run_renderer(fixture))
+                entry = self.assert_success(self.run_renderer(fixture), fixture)
                 facts = [line.removeprefix("- file:") for line in entry.read_text().splitlines() if line.startswith("- file:")]
                 matched = [path for fact in facts for path in fixture.project_root.glob(fact.removeprefix("{project-root}/"))]
                 self.assertEqual([root_context], matched)
+
+    def test_cli_prints_the_verified_workflow_without_reopening_the_snapshot(self) -> None:
+        renderer = _load_renderer_module()
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = self.make_fixture(Path(temporary))
+            output = io.StringIO()
+            args = ["render_skill.py", "--project-root", str(fixture.project_root), "--skill", str(fixture.skill_root)]
+            with (
+                mock.patch.object(renderer, "_render_snapshot", return_value=(Path("unavailable"), "Verified workflow.\n")),
+                mock.patch.object(renderer, "report_owed_setup"),
+                mock.patch.object(renderer.sys, "argv", args),
+                mock.patch.object(renderer.sys, "stdout", output),
+            ):
+                self.assertEqual(0, renderer.main())
+            self.assertEqual("Verified workflow.\n", output.getvalue())
 
     def test_identity_helpers_preserve_fixed_vectors(self) -> None:
         renderer = _load_renderer_module()
@@ -228,14 +243,14 @@ Base only: {{config.settings.base_only}}
 User only: {{config.settings.user_only}}
 Team only: {{config.settings.team_only}}
 Final only: {{config.settings.final_only}}
-Artifact root: {{.artifact_root}}
-Headline: {workflow.headline}
+Artifact root: {{ config.artifact_root }}
+Headline: {{ workflow.headline }}
 Prepend:
-{workflow.prepend_steps}
+{{ workflow.prepend_steps }}
 Append:
-{workflow.append_steps}
+{{ workflow.append_steps }}
 Review:
-{workflow.review_layers}
+{{ workflow.review_layers }}
 """
         defaults = """[workflow]
 headline = "default headline"
@@ -266,16 +281,12 @@ artifact_root = "{project-root}/artifacts"
             )
             custom_root = fixture.project_root / "_bmad" / "custom"
             _write_text(
-                fixture.project_root / "_bmad" / "config.user.toml",
-                '[settings]\nwinner = "central user"\nuser_only = "user value"\n',
-            )
-            _write_text(
                 custom_root / "config.toml",
                 '[settings]\nwinner = "team"\nteam_only = "team value"\n',
             )
             _write_text(
                 custom_root / "config.user.toml",
-                '[settings]\nwinner = "custom user"\nfinal_only = "final value"\n',
+                '[settings]\nwinner = "custom user"\nfinal_only = "final value"\nuser_only = "user value"\n',
             )
             _write_text(
                 custom_root / f"{fixture.skill_root.name}.toml",
@@ -313,7 +324,7 @@ instruction = "user final instruction"
 """,
             )
 
-            entry = self.assert_success(self.run_renderer(fixture))
+            entry = self.assert_success(self.run_renderer(fixture), fixture)
             rendered = entry.read_text(encoding="utf-8")
             expected_scalars = (
                 "Central winner: custom user",
@@ -377,10 +388,10 @@ when = "authorization changes"
         with tempfile.TemporaryDirectory(prefix="render skill fixtures ") as directory:
             fixture = self.make_fixture(
                 Path(directory),
-                workflow="Review:\n{workflow.review_layers}\n",
+                workflow="Review:\n{{ workflow.review_layers }}\n",
                 customization=defaults,
             )
-            entry = self.assert_success(self.run_renderer(fixture))
+            entry = self.assert_success(self.run_renderer(fixture), fixture)
             self.assertEqual(
                 "Review:\n#### Security (`security`)\n\n"
                 "Run only when: authorization changes\n\nCheck authorization.\n",
@@ -400,10 +411,10 @@ when = "authorization changes"
         with tempfile.TemporaryDirectory(prefix="render skill fixtures ") as directory:
             fixture = self.make_fixture(
                 Path(directory),
-                workflow="Before\n{workflow.open_spec}\nAfter\n",
+                workflow="Before\n{{ workflow.open_spec }}\nAfter\n",
                 customization='[workflow]\nopen_spec = "Open the spec."\n',
             )
-            original_entry = self.assert_success(self.run_renderer(fixture))
+            original_entry = self.assert_success(self.run_renderer(fixture), fixture)
             original_bytes = _tree_bytes(original_entry.parent)
             self.assertEqual(
                 "Before\nOpen the spec.\nAfter\n",
@@ -414,7 +425,7 @@ when = "authorization changes"
                 / f"{fixture.skill_root.name}.user.toml",
                 '[workflow]\nopen_spec = ""\n',
             )
-            entry = self.assert_success(self.run_renderer(fixture))
+            entry = self.assert_success(self.run_renderer(fixture), fixture)
             self.assertNotEqual(original_entry, entry)
             self.assertEqual("Before\n\nAfter\n", entry.read_text(encoding="utf-8"))
             manifest = self.assert_manifest_integrity(
@@ -429,7 +440,7 @@ when = "authorization changes"
         with tempfile.TemporaryDirectory(prefix="render skill fixtures ") as directory:
             fixture = self.make_fixture(
                 Path(directory),
-                workflow="{workflow.headline}\n",
+                workflow="{{ workflow.headline }}\n",
                 customization='[workflow]\nheadline = "Required headline"\n',
             )
             _write_text(
@@ -465,7 +476,7 @@ when = "authorization changes"
             fixture = self.make_fixture(Path(directory))
             alias = fixture.skill_root / "alias.md"
             alias.symlink_to("guide.md")
-            entry = self.assert_success(self.run_renderer(fixture))
+            entry = self.assert_success(self.run_renderer(fixture), fixture)
             self.assertEqual(
                 b"Fixture guide.\n", (entry.parent / "alias.md").read_bytes()
             )
@@ -480,9 +491,9 @@ when = "authorization changes"
             "workflow={workflow.other}; runtime={project-root}; "
             "snapshot=[[bmad-snapshot:missing.md]]; skill={skill-root}/guide.md"
         )
-        workflow = """Opaque: {workflow.opaque}
+        workflow = """Opaque: {{ workflow.opaque }}
 Source config: {{config.fixture.value}}
-Source snapshot: [[bmad-snapshot:guide.md]]
+Source snapshot: {{ rendered('guide.md') }}
 """
         customization = f'[workflow]\nopaque = "{opaque}"\n'
         with tempfile.TemporaryDirectory(prefix="render skill fixtures ") as directory:
@@ -493,13 +504,13 @@ Source snapshot: [[bmad-snapshot:guide.md]]
             nested_target = fixture.skill_root / "nested" / "target.md"
             _write_text(
                 nested_source,
-                """Nested opaque: {workflow.opaque}
+                """Nested opaque: {{ workflow.opaque }}
 Nested config: {{config.fixture.value}}
-Nested snapshot: [[bmad-snapshot:nested/target.md]]
+Nested snapshot: {{ rendered('nested/target.md') }}
 """,
             )
             _write_text(nested_target, "Nested target.\n")
-            entry = self.assert_success(self.run_renderer(fixture))
+            entry = self.assert_success(self.run_renderer(fixture), fixture)
             destination = entry.parent
             expected = (
                 f"Opaque: {opaque.replace('{skill-root}', str(destination))}\n"
@@ -536,7 +547,7 @@ Nested snapshot: [[bmad-snapshot:nested/target.md]]
             fixture = self.make_fixture(
                 Path(directory), workflow="Value: {{config.fixture.value}}\n"
             )
-            first_entry = self.assert_success(self.run_renderer(fixture))
+            first_entry = self.assert_success(self.run_renderer(fixture), fixture)
             first_destination = first_entry.parent
             first_tree = _tree_bytes(first_destination)
             sentinel = 1_600_000_000_000_000_000
@@ -549,7 +560,7 @@ Nested snapshot: [[bmad-snapshot:nested/target.md]]
                 if path.is_file()
             }
 
-            second_entry = self.assert_success(self.run_renderer(fixture))
+            second_entry = self.assert_success(self.run_renderer(fixture), fixture)
             self.assertEqual(first_entry, second_entry)
             self.assertEqual(
                 preserved_mtimes,
@@ -562,10 +573,10 @@ Nested snapshot: [[bmad-snapshot:nested/target.md]]
             self.assertEqual(first_tree, _tree_bytes(first_destination))
 
             _write_text(
-                fixture.project_root / "_bmad" / "config.user.toml",
+                fixture.project_root / "_bmad" / "custom" / "config.user.toml",
                 '[fixture]\nvalue = "changed"\n',
             )
-            third_entry = self.assert_success(self.run_renderer(fixture))
+            third_entry = self.assert_success(self.run_renderer(fixture), fixture)
             self.assertNotEqual(first_entry, third_entry)
             self.assertEqual("Value: changed\n", third_entry.read_text(encoding="utf-8"))
             self.assertEqual(first_tree, _tree_bytes(first_destination))
@@ -637,7 +648,7 @@ Nested snapshot: [[bmad-snapshot:nested/target.md]]
             for new_generation in (False, True):
                 with self.subTest(ancestor=ancestor, new=new_generation), tempfile.TemporaryDirectory() as temporary:
                     fixture = self.make_fixture(Path(temporary), workflow="Value: {{config.fixture.value}}\n")
-                    entry = self.assert_success(self.run_renderer(fixture))
+                    entry = self.assert_success(self.run_renderer(fixture), fixture)
                     selected = {"_bmad": fixture.project_root / "_bmad",
                                 "render": fixture.project_root / "_bmad/render",
                                 "skill": entry.parent.parent.parent,
@@ -657,7 +668,7 @@ Nested snapshot: [[bmad-snapshot:nested/target.md]]
             with self.subTest(selected=selected), tempfile.TemporaryDirectory() as temporary:
                 fixture = self.make_fixture(Path(temporary))
                 _write_text(fixture.skill_root / "nested/details.md", "Nested.\n")
-                entry = self.assert_success(self.run_renderer(fixture))
+                entry = self.assert_success(self.run_renderer(fixture), fixture)
                 renderer = _load_renderer_module()
                 relative = "nested/details.md" if selected == "details.md" else selected
                 target = entry.parent / relative
@@ -685,7 +696,7 @@ Nested snapshot: [[bmad-snapshot:nested/target.md]]
     def test_substitution_after_an_output_read_is_still_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             fixture = self.make_fixture(Path(temporary))
-            entry = self.assert_success(self.run_renderer(fixture))
+            entry = self.assert_success(self.run_renderer(fixture), fixture)
             renderer = _load_renderer_module()
             target = entry.parent / "guide.md"
             outside = Path(temporary) / "outside"
@@ -845,7 +856,7 @@ Nested snapshot: [[bmad-snapshot:nested/target.md]]
     def test_reuse_rechecks_identity_after_hashing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             fixture = self.make_fixture(Path(temporary))
-            entry = self.assert_success(self.run_renderer(fixture))
+            entry = self.assert_success(self.run_renderer(fixture), fixture)
             renderer = _load_renderer_module()
             manifest = json.loads((entry.parent / "manifest.json").read_text())
             target = entry.parent / "guide.md"
@@ -875,7 +886,7 @@ Nested snapshot: [[bmad-snapshot:nested/target.md]]
     def test_ancestor_movement_during_open_halts_before_writing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             fixture = self.make_fixture(Path(temporary), workflow="Value: {{config.fixture.value}}\n")
-            entry = self.assert_success(self.run_renderer(fixture))
+            entry = self.assert_success(self.run_renderer(fixture), fixture)
             _write_text(fixture.project_root / "_bmad/config.user.toml", '[fixture]\nvalue = "changed"\n')
             renderer = _load_renderer_module()
             ancestor = entry.parent.parent
@@ -914,7 +925,7 @@ Nested snapshot: [[bmad-snapshot:nested/target.md]]
             for _ in range(2):
                 completed = subprocess.run([sys.executable, "-c", code], env=environment,
                                            capture_output=True, text=True, timeout=30)
-                entries.append(self.assert_success(completed))
+                entries.append(self.assert_success(completed, fixture))
             self.assertEqual(entries[0], entries[1])
 
     def test_invalid_inputs_halt_and_publish_nothing(self) -> None:
@@ -934,25 +945,25 @@ instruction = "second"
             ("malformed central config", "Fixture.\n", None, "malformed-central"),
             (
                 "missing customization",
-                "Configured: {workflow.message}\n",
+                "Configured: {{ workflow.message }}\n",
                 valid_customization,
                 "missing-customization",
             ),
             (
                 "malformed customization",
-                "Configured: {workflow.message}\n",
+                "Configured: {{ workflow.message }}\n",
                 valid_customization,
                 "malformed-customization",
             ),
             (
                 "invalid review layers",
-                "{workflow.review_layers}\n",
+                "{{ workflow.review_layers }}\n",
                 duplicate_reviews,
                 "invalid-reviews",
             ),
             (
                 "undeclared snapshot",
-                "[[bmad-snapshot:missing.md]]\n",
+                "{{ rendered('missing.md') }}\n",
                 None,
                 "undeclared-snapshot",
             ),
@@ -983,14 +994,14 @@ instruction = "second"
                         expected = f"HALT: failed to parse {central_path}:"
                     elif mutation == "missing-customization":
                         customization_path.unlink()
-                        expected = f"HALT: required TOML file not found: {customization_path}"
+                        expected = "HALT: `workflow.message` requires customize.toml"
                     elif mutation == "malformed-customization":
                         customization_path.write_text("[invalid", encoding="utf-8")
                         expected = f"HALT: failed to parse {customization_path}:"
                     elif mutation == "invalid-reviews":
                         expected = "HALT: duplicate review layer id `duplicate`"
                     else:
-                        expected = "HALT: snapshot reference targets undeclared source: missing.md"
+                        expected = "HALT: rendered() targets undeclared source: missing.md"
 
                     self.assert_halt(self.run_renderer(fixture), expected)
                     render_root = fixture.project_root / "_bmad" / "render"
@@ -1042,7 +1053,7 @@ instruction = "second"
             for index, (name, corrupt) in enumerate(cases):
                 with self.subTest(name=name):
                     fixture = self.make_fixture(root / f"case {index} with spaces")
-                    entry = self.assert_success(self.run_renderer(fixture))
+                    entry = self.assert_success(self.run_renderer(fixture), fixture)
                     destination = entry.parent
                     expected = corrupt(destination)
                     damaged_evidence = _tree_bytes(destination)
@@ -1063,7 +1074,7 @@ instruction = "second"
                     case_root = root / f"case {index}"
                     fixture = self.make_fixture(case_root)
                     _write_text(fixture.skill_root / "nested" / "details.md", "Nested.\n")
-                    entry = self.assert_success(self.run_renderer(fixture))
+                    entry = self.assert_success(self.run_renderer(fixture), fixture)
                     destination = entry.parent
                     external = case_root / "external target"
                     if case in ("generation", "dangling-generation"):
@@ -1110,7 +1121,7 @@ instruction = "second"
             for name in ("guide.md", "manifest.json"):
                 with self.subTest(name=name):
                     fixture = self.make_fixture(Path(directory) / name)
-                    entry = self.assert_success(self.run_renderer(fixture))
+                    entry = self.assert_success(self.run_renderer(fixture), fixture)
                     fifo = entry.parent / name
                     fifo.unlink()
                     os.mkfifo(fifo)

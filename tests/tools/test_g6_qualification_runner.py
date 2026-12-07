@@ -325,5 +325,48 @@ class QualificationEvidenceRetentionTests(unittest.TestCase):
                 self.assertEqual(len(RUNNER.resolved([relative], baseline, root)[0]["packages"]), 2)
 
 
+class GovernedContainerLaunchTests(unittest.TestCase):
+    def test_control_plane_uses_only_readonly_verified_binary_loopback_and_exact_platform(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(RUNNER, "shared_snapshot", return_value=SHARED):
+            scratch = Path(temporary)
+            runtime = scratch / "runtime"
+            runtime.mkdir()
+            binary = runtime / "scheduler"
+            binary.write_bytes(b"synthetic verified Scheduler")
+            run = RUNNER.Qualification(scratch, scratch, {})
+            image = "debian@sha256:" + "d" * 64
+            arguments = ["--port", "50006", "--etcd-data-dir", "/tmp/g6-scheduler",
+                         "--etcd-client-listen-address", "0.0.0.0", "--override-broadcast-host-port", "127.0.0.1:15006"]
+            with patch.object(RUNNER.subprocess, "run",
+                              return_value=subprocess.CompletedProcess([], 0, CONTAINER_ID, "")) as docker, \
+                 patch.object(RUNNER.subprocess, "check_output", return_value="127.0.0.1:15006\n"):
+                self.assertEqual((CONTAINER_ID, 15006), run.start_container("g6-oq8-owned-scheduler", image,
+                                 arguments, 50006, 15006, executable=binary))
+            command = docker.call_args.args[0]
+            self.assertEqual(["docker", "run"], command[:2])
+            self.assertIn("127.0.0.1:15006:50006", command)
+            self.assertEqual(["--platform", "linux/amd64", "--pull", "never", "--entrypoint", "/g6-verified-scheduler",
+                              "--mount", f"type=bind,src={binary},dst=/g6-verified-scheduler,readonly", image, *arguments],
+                             command[command.index("--platform"):])
+            self.assertEqual([{"name": "g6-oq8-owned-scheduler", "role": "scheduler", "id": CONTAINER_ID, "image": image}],
+                             run.owned)
+
+    def test_outside_or_symlink_runtime_executable_never_reaches_docker(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(RUNNER, "shared_snapshot", return_value=SHARED):
+            scratch = Path(temporary)
+            run = RUNNER.Qualification(scratch, scratch, {})
+            outside = scratch / "placement"
+            outside.write_bytes(b"not owned runtime bytes")
+            runtime = scratch / "runtime"
+            runtime.mkdir()
+            linked = runtime / "placement"
+            linked.symlink_to(outside)
+            with patch.object(RUNNER.subprocess, "run") as docker:
+                for binary in (outside, linked):
+                    with self.subTest(binary=binary), self.assertRaisesRegex(RuntimeError, "isolated regular"):
+                        run.start_container("g6-oq8-owned-placement", "debian@sha256:" + "d" * 64, [], 50005, executable=binary)
+            docker.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,12 @@ on:
       - main
   schedule:
     - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      g6-successor-selection:
+        description: Tracked successor selection path approved for this exact protected main commit
+        required: true
+        type: string
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
@@ -47,7 +53,10 @@ jobs:
       - name: Validate shared skill renderer
         env:
           PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 -m unittest tests/tools/test_render_skill.py -v
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/shared-renderer-tests"
+          "${RUNNER_TEMP}/shared-renderer-tests/bin/python" -m pip install --disable-pip-version-check jinja2==3.1.6
+          "${RUNNER_TEMP}/shared-renderer-tests/bin/python" -m unittest tests/tools/test_render_skill.py -v
 
       - name: Validate Git whitespace policy
         env:
@@ -176,9 +185,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     needs: workflow-gates
+    permissions:
+      contents: read
+      actions: read
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       G6_OUTPUT: .g6-current-evidence/ci-${{ github.run_id }}-${{ github.run_attempt }}
+      G6_SELECTION: ${{ inputs.g6-successor-selection }}
+      G6_DEFAULT_POLICY: tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json
     steps:
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -188,6 +202,22 @@ jobs:
 
       - name: Initialize root-declared submodules
         uses: Hexalith/Hexalith.Builds/Github/initialize-build@6ad5854aa14a9950e1fbfc32d7e27953a1c4b82b
+
+      - name: Resolve G-6 policy and verify explicit successor admission
+        id: g6-selection
+        shell: bash
+        env:
+          G6_SUCCESSOR_ADMISSION: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_ADMISSION || '' }}
+          G6_SUCCESSOR_P1R_B64: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_P1R_B64 || '' }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            args+=(--successor-selection "$G6_SELECTION")
+          else
+            args+=(--policy "$G6_DEFAULT_POLICY")
+          fi
+          python3 tests/tools/run_g6_ci_gate.py --event "$GITHUB_EVENT_NAME" --output "$G6_OUTPUT" --phase prepare "${args[@]}"
 
       - name: Initialize .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -205,9 +235,6 @@ jobs:
         shell: bash
         run: python3 -m unittest tests/tools/test_g6_mapper_build.py tests/tools/test_install_g6_current_tools.py -v
 
-      - name: Pull pinned G-6 PostgreSQL fixture image
-        run: docker pull postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
-
       - name: Resolve reviewed direct Platform revision
         id: g6-platform
         shell: bash
@@ -223,8 +250,21 @@ jobs:
           platform-revision: ${{ steps.g6-platform.outputs.revision }}
           diagnostics: ${{ env.G6_OUTPUT }}/source-mapping
 
+      - name: Validate Platform catalog against the successor selection
+        if: steps.g6-selection.outputs.mode == 'governed'
+        shell: bash
+        env:
+          G6_POLICY: ${{ steps.g6-selection.outputs.policy }}
+          G6_SUCCESSOR_ADMISSION: ${{ vars.G6_SUCCESSOR_ADMISSION }}
+          G6_SUCCESSOR_P1R_B64: ${{ vars.G6_SUCCESSOR_P1R_B64 }}
+        run: |
+          python3 tests/tools/run_g6_ci_gate.py --event "$GITHUB_EVENT_NAME" --output "$G6_OUTPUT" \
+            --phase catalog --policy "$G6_POLICY" --successor-selection "$G6_SELECTION"
+
       - name: Restore effective G-6 package graphs
         shell: bash
+        env:
+          G6_POLICY: ${{ steps.g6-selection.outputs.policy }}
         run: |
           set -euo pipefail
           mapping_workspace="${RUNNER_TEMP}/conversations-source-mapping"
@@ -277,6 +317,7 @@ jobs:
           while IFS= read -r assignment || [ -n "$assignment" ]; do
             mapping_args+=("$assignment")
           done < "$mapping_env"
+          restore_projects="$(jq -er '.resolvedProjects[]' "$G6_POLICY")"
           while IFS= read -r project; do
             # Jérôme Piquot, 2026-10-03: “Unset CI in restore (Recommended)”.
             # This dedicated Debug source proof retains the normal package-only CI guard.
@@ -289,20 +330,47 @@ jobs:
               # packages while the rest of this source graph is restored.
               env -u CI dotnet restore "$project" -p:UseHexalithProjectReferences=true -p:HexalithConversationsFromSource=false
             fi
-          done < <(jq -r '.resolvedProjects[]' tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json)
+          done <<< "$restore_projects"
+
+      - name: Audit the effective tuple before fetching fixture images
+        id: g6-pre-resource
+        shell: bash
+        env:
+          G6_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          G6_POLICY: ${{ steps.g6-selection.outputs.policy }}
+          G6_SUCCESSOR_ADMISSION: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_ADMISSION || '' }}
+          G6_SUCCESSOR_P1R_B64: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_P1R_B64 || '' }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            args+=(--successor-selection "$G6_SELECTION")
+          fi
+          python3 tests/tools/run_g6_ci_gate.py --event "$GITHUB_EVENT_NAME" --output "$G6_OUTPUT" \
+            --phase audit --base-sha "$G6_BASE_SHA" --policy "$G6_POLICY" "${args[@]}"
+
+      - name: Pull pinned G-6 PostgreSQL fixture image
+        if: steps.g6-pre-resource.outputs.pull-legacy-postgres == 'true'
+        run: docker pull postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
 
       - name: Audit and qualify current G-6 when required
+        shell: bash
         env:
-          G6_EVENT_NAME: ${{ github.event_name }}
           G6_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: >-
-          python3 tests/tools/run_g6_ci_gate.py
-          --event "$G6_EVENT_NAME"
-          --base-sha "$G6_BASE_SHA"
-          --policy tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json
-          --output "$G6_OUTPUT"
+          G6_POLICY: ${{ steps.g6-selection.outputs.policy }}
+          G6_SUCCESSOR_ADMISSION: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_ADMISSION || '' }}
+          G6_SUCCESSOR_P1R_B64: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_P1R_B64 || '' }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            args+=(--successor-selection "$G6_SELECTION")
+          fi
+          python3 tests/tools/run_g6_ci_gate.py --event "$GITHUB_EVENT_NAME" --base-sha "$G6_BASE_SHA" \
+            --policy "$G6_POLICY" --output "$G6_OUTPUT" "${args[@]}"
 
       - name: Upload G-6 result and diagnostics
+        id: g6-artifact
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -310,6 +378,32 @@ jobs:
           path: ${{ env.G6_OUTPUT }}
           if-no-files-found: error
           retention-days: 30
+
+      - name: Record governed artifact upload identity
+        if: steps.g6-selection.outputs.mode == 'governed'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          G6_ARTIFACT_ID: ${{ steps.g6-artifact.outputs.artifact-id }}
+          G6_ARTIFACT_SHA: ${{ steps.g6-artifact.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$G6_ARTIFACT_ID" =~ ^[0-9]+$ && "$G6_ARTIFACT_SHA" =~ ^[0-9a-f]{64}$ ]]
+          result_sha="$(sha256sum "$G6_OUTPUT/result.json")"
+          job_id="$(
+            curl --fail --silent --show-error --max-time 30 --proto '=https' \
+              --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+              jq -er --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" '
+                select(.total_count == (.jobs | length)) |
+                [.jobs[] | select(.name == "G-6 current runtime qualification" and
+                                  (.run_id | tostring) == $run and .head_sha == $sha)] |
+                select(length == 1) | .[0].id | select(type == "number" and . > 0)'
+          )"
+          [[ "$job_id" =~ ^[1-9][0-9]*$ ]]
+          printf 'G-6 run %s, attempt %s, job ID %s, artifact ID %s, archive SHA-256 %s, result SHA-256 %s\n' \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$job_id" "$G6_ARTIFACT_ID" "$G6_ARTIFACT_SHA" \
+            "${result_sha%% *}" >> "$GITHUB_STEP_SUMMARY"
 
   # Replays the selected P1R tuple; historical 3.109.0 checks remain manually executable.
   p1r-candidate-evidence:
