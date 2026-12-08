@@ -1,0 +1,53 @@
+{
+  "schema": "hexalith.projects.g6-successor-selection.v1",
+  "mode": "governed",
+  "executionScope": "ci",
+  "policy": {
+    "path": "tools/qualification/g6-current-policy-2026-12-08-dapr-runtime-1193.json",
+    "sha256": "d118152a25c323aa8b9a1de5e9ceec1163f7912e9f40f3c2ab46fab5da756ed7"
+  },
+  "buildsExecutionSha": "6ad5854aa14a9950e1fbfc32d7e27953a1c4b82b",
+  "catalogs": {
+    "projects": {
+      "commit": "d7dac1562a8c637b8ec7cb48666c4b2bf4f0a785",
+      "sha256": "ebce1bacdd15f43ccaef6210f2acf2875670ee1e328c005ebe8de69856f375d4"
+    },
+    "platform": {
+      "commit": "b8ef4c255318e08d0d18515541ce93885983cb74",
+      "sha256": "4448f2fdf4c5eb926f526749ee21d47269a721d04dadebdcf261579e65750379"
+    },
+    "review": "Reviewed exact Props/Directory.Packages.props diff between Projects Builds d7dac1562a8c637b8ec7cb48666c4b2bf4f0a785 and Platform-selected Builds b8ef4c255318e08d0d18515541ce93885983cb74 (from Platform candidate 21de2beb1fc2980813f5781ac5d3a0e530300ba3): differs on exactly 2 lines — HexalithCommonsVersion (3.0.6 vs 3.0.7, matching Projects' v3.0.7 submodule) and HexalithDaprRuntimeVersion (1.19.2 vs 1.19.3, matching Projects CI). All controlled Aspire, Dapr CLI/SDK, CommunityToolkit.Aspire.Hosting.Dapr, Fluent UI, Fluxor, and NSubstitute versions match identically."
+  },
+  "archives": {
+    "authority": {
+      "origin": "https://github.com/Hexalith/Hexalith.Builds.git",
+      "commit": "66bafeb09d3c2871118887e5e2fae842335201c2",
+      "path": "Props/dapr-toolchain-sha256.json",
+      "sha256": "ad8f86ad6530b2eac937d14dba0764a9a31d06d2b4dad91054466b753b696095",
+      "platform": "linux/amd64"
+    },
+    "binaries": {
+      "dapr": {
+        "archive": "dapr_linux_amd64.tar.gz",
+        "archiveSha256": "6e9a339d261e430e5914909cc4443572573c197c174c3e14504c34116831de3b",
+        "executableSha256": "b651f5fcfe0b261ca6b26058dde31927efc8e17b12267d6743bdbeddca09bafd"
+      },
+      "daprd": {
+        "archive": "daprd_linux_amd64.tar.gz",
+        "archiveSha256": "11b76f0f4795f49fab54fdab46c991169068541c610d7c7f9280e39a6dbe3b23",
+        "executableSha256": "eecfb131d22f815492a2e485bc07a2e90031d24dc73c99072d78686618c9ca85"
+      },
+      "placement": {
+        "archive": "placement_linux_amd64.tar.gz",
+        "archiveSha256": "34f7d2d76d406b6d6729ba8db0ccde20d27ff0124eb1067ba8fc305ab186791a",
+        "executableSha256": "b9afea5d0bee785941693e8365d40301dd1abb2b3c4c19e18476f8a93ee2e05c"
+      },
+      "scheduler": {
+        "archive": "scheduler_linux_amd64.tar.gz",
+        "archiveSha256": "8f0bbd0f0b95f6f215591d7f704dd07beac96f0491fb1247a7f0e0b7541e7ade",
+        "executableSha256": "e94f65d56f687d0a821652e4ec7b27f1a7ce0a287aad11353541286e41109a1c"
+      }
+    }
+  },
+  "controlPlaneBase": "gcr.io/distroless/static-debian13@sha256:89e00a7e78df216bcbf495e7f43135f03ddbd3e98024a4104731872d6c8cf3c6"
+}

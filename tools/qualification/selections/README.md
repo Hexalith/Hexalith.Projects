@@ -1,12 +1,13 @@
 # Governed Dapr 1.19.3 G-6 inputs
 
-No successor is approved or enabled here. The default CI policy and release
-route remain the historical ones. The explicit route is only available to
-`ci.yml` on protected Projects `main` via `workflow_dispatch` and still depends
-on `workflow-gates`. Dispatch requests qualification, not acceptance or entry
-authority.
+Tracked selections in this folder are opt-in only via `workflow_dispatch`. The
+default CI policy and release route remain the historical ones. The explicit
+route is only available to `ci.yml` on protected Projects `main` via
+`workflow_dispatch` and still depends on `workflow-gates`. Dispatch requests
+qualification, not acceptance or entry authority; this README itself grants no
+execution admission, P1R acceptance, or Story 7.1 authority.
 
-A future reviewed selection is a tracked
+Each reviewed selection is a tracked
 `tools/qualification/selections/<name>.json` with these exact fields:
 
 | Field | Required content |
@@ -16,7 +17,7 @@ A future reviewed selection is a tracked
 | `buildsExecutionSha` | The full immutable CI execution SHA in Projects CI, not a Builds gitlink or archive producer revision. |
 | `catalogs` | `projects` and `platform` identities, each with a full `commit` and raw Git blob `sha256`, plus `review` explaining the exact catalog pair. The Platform catalog comes from Platform's committed Builds gitlink. |
 | `archives` | `authority` with `origin`, `commit`, `path`, `sha256` and `platform` as fixed in the installer, plus exactly four `binaries` keyed by `dapr`, `daprd`, `placement` and `scheduler`. Each has `archive`, `archiveSha256` and `executableSha256`. Sentry is not installed or exercised in G-6. |
-| `controlPlaneBase` | An independently reviewed Linux amd64 non-Dapr base as `repository@sha256:<digest>`, compatible with the verified Placement and Scheduler executables and Scheduler's writable temporary data directory. No base is approved by this document. |
+| `controlPlaneBase` | An independently reviewed Linux amd64 non-Dapr base as `repository@sha256:<digest>`, compatible with the verified Placement and Scheduler executables and Scheduler's writable temporary data directory. Owner approval is carried in the tracked policy and selection, not by this README. |
 
 The policy carries the named tuple approval. Exact execution approval and
 persisted source-only P1R acceptance are separate from it. They must be issued
