@@ -577,6 +577,60 @@ class SupportedReadLauncherCleanupTests(unittest.TestCase):
         self.assertEqual(LAUNCHER.safe_log_facts(json.dumps(success))["nativeStartupFacts"], ["SqliteNameResolutionInitialized"])
         self.assertEqual(LAUNCHER.safe_log_facts(json.dumps(dict(success, level="error")))["nativeStartupFacts"], [])
 
+    def test_safe_log_facts_extracts_dapr_error_codes_and_redacts_payloads(self):
+        secret_token = "Bearer eyJhbGciOiJSUzI1NiJ9.secret-workload-token"
+        secret_tenant = "protected-tenant-rebuild-500"
+        dapr_json = {
+            "time": "2026-12-12T18:00:00Z",
+            "level": "error",
+            "scope": "dapr.runtime.grpc.api",
+            "type": "log",
+            "app_id": secret_tenant,
+            "msg": f"[APP_CHANNEL_ERROR] ERR_DIRECT_INVOKE rpc error: code = Unavailable desc = connection refused status code: 500 for {secret_tenant} {secret_token}",
+        }
+        dapr_logfmt = (
+            'time="2026-12-12T18:00:01Z" level=warning '
+            f'msg="ERR_STATE_SAVE context deadline exceeded HTTP status=503 {secret_tenant} {secret_token}" '
+            f'scope=dapr.runtime.http type=log app_id={secret_tenant}'
+        )
+        envelope = {"errorCode": "ERR_MALFORMED_REQUEST", "message": f"{secret_tenant} {secret_token}"}
+        ignored_info = {
+            "level": "info",
+            "scope": "dapr.runtime",
+            "type": "log",
+            "msg": "ERR_DIRECT_INVOKE status code: 500 connection refused",
+        }
+        ignored_non_dapr = {
+            "level": "error",
+            "scope": "application",
+            "type": "log",
+            "msg": "ERR_DIRECT_INVOKE status code: 500",
+        }
+        payload = json.dumps({"logs": [
+            {"content": json.dumps(dapr_json)},
+            {"content": dapr_logfmt},
+            {"content": json.dumps(envelope)},
+            {"content": json.dumps(ignored_info)},
+            {"content": json.dumps(ignored_non_dapr)},
+        ]})
+        facts = LAUNCHER.safe_log_facts(payload)
+        serialized = json.dumps(facts)
+        self.assertNotIn(secret_token, serialized)
+        self.assertNotIn(secret_tenant, serialized)
+        self.assertEqual(facts["daprErrorFacts"], sorted([
+            "dapr:errorCode=ERR_MALFORMED_REQUEST",
+            "dapr.runtime.grpc.api:error:errorCode=ERR_DIRECT_INVOKE",
+            "dapr.runtime.grpc.api:error:grpc=Unavailable",
+            "dapr.runtime.grpc.api:error:http=500",
+            "dapr.runtime.grpc.api:error:tag=APP_CHANNEL_ERROR",
+            "dapr.runtime.grpc.api:error:transport=connection-refused",
+            "dapr.runtime.http:warning:errorCode=ERR_STATE_SAVE",
+            "dapr.runtime.http:warning:http=503",
+            "dapr.runtime.http:warning:transport=timeout",
+        ]))
+        self.assertEqual(LAUNCHER.safe_log_facts(json.dumps(ignored_info))["daprErrorFacts"], [])
+        self.assertEqual(LAUNCHER.safe_log_facts(json.dumps(ignored_non_dapr))["daprErrorFacts"], [])
+
     def test_foreign_ownership_and_removal_failure_never_prevent_later_cleanup(self):
         report = {"result": "passed", "cleanup": []}
         removed = []

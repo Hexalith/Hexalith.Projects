@@ -1335,6 +1335,7 @@ internal sealed partial class SupportedProjectReadDistributedFixture : IDisposab
     {
         HttpStatusCode? status = null;
         ProjectionDispatchResponse? result = null;
+        SupportedProjectReadHttpFailureMetadata? failureDiagnostics = null;
         string? failureType = null;
         try
         {
@@ -1343,6 +1344,7 @@ internal sealed partial class SupportedProjectReadDistributedFixture : IDisposab
                 : await InvokeProjectionCredentialAsync(route, request, credential).ConfigureAwait(false);
             status = response.StatusCode;
             if (status == HttpStatusCode.OK) result = await response.Content.ReadFromJsonAsync<ProjectionDispatchResponse>(Json, Cancellation).ConfigureAwait(false);
+            else failureDiagnostics = await SupportedProjectReadHttpFailureMetadata.ReadAsync(response, Cancellation).ConfigureAwait(false);
         }
         catch (Exception failure) { failureType = failure.GetType().Name; }
         StreamReadPage source = _seedStreams[(request.Request.TenantId, request.Request.AggregateId)];
@@ -1356,14 +1358,19 @@ internal sealed partial class SupportedProjectReadDistributedFixture : IDisposab
             eventCount = request.Request.Events.Length, httpStatus = status is null ? (int?)null : (int)status,
             protocolVersion = result?.Version,
             outcomes = result?.Outcomes.Select(item => new { projectionType = item.ProjectionType, status = item.Status.ToString() }), failureType,
+            responseDiagnostics = failureDiagnostics,
         }).ConfigureAwait(false);
         Require(failureType is null, "A protected projection attempt failed before its HTTP outcome could be observed.");
+        string diagnosticSuffix = failureDiagnostics is null
+            ? string.Empty
+            : " (" + failureDiagnostics.FormatSummary() + ")";
         if (credential is not null)
-            Require(status == (credential == "wrong-operation" ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized), "A projection route admitted an invalid credential or returned an unexpected refusal.");
+            Require(status == (credential == "wrong-operation" ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized),
+                "A projection route admitted an invalid credential or returned an unexpected refusal." + diagnosticSuffix);
         else
             Require(status == HttpStatusCode.OK && result?.Version == ProjectionDispatchProtocol.Version
                 && result.Outcomes.Count == 1 && result.Outcomes[0].ProjectionType == "project-reads" && result.Outcomes[0].Status == expected,
-                "A protected projection route did not return its required explicit durable outcome.");
+                "A protected projection route did not return its required explicit durable outcome." + diagnosticSuffix);
     }
 
     private async Task<HttpResponseMessage> InvokeProjectionCredentialAsync(string route, ProjectionDispatchRequest payload, string credential)

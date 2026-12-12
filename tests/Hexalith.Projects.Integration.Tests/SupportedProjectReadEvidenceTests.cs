@@ -1546,5 +1546,99 @@ public sealed class SupportedProjectReadEvidenceTests
         Assert.False(SupportedProjectReadDistributedFixture.IsOwnedRedisIdentity(JsonSerializer.Serialize(new { id = expected, owner = "foreign" }), expected, "scope"));
         Assert.False(SupportedProjectReadDistributedFixture.IsOwnedRedisIdentity("{}", expected, "scope"));
     }
+
+    /// <summary>Non-200 failure diagnostics extract only allowlisted Dapr errorCode, ProblemDetails title, media type, and byte count without leaking bodies.</summary>
+    [Fact]
+    public async Task NonSuccessHttpFailureMetadataExtractsAllowlistedFieldsWithoutLeakingBodies()
+    {
+        const string secretToken = "Bearer eyJhbGciOiJSUzI1NiJ9.protected-secret-token";
+        const string secretTenant = "protected-tenant-alpha-991";
+
+        using HttpResponseMessage dapr500 = new(System.Net.HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent(
+                $$"""{"errorCode":"ERR_DIRECT_INVOKE","message":"failed invoking {{secretTenant}} with {{secretToken}}"}""",
+                System.Text.Encoding.UTF8,
+                "application/json"),
+        };
+        SupportedProjectReadHttpFailureMetadata daprMeta = await SupportedProjectReadHttpFailureMetadata.ReadAsync(
+            dapr500,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(500, daprMeta.StatusCode);
+        Assert.Equal("application/json", daprMeta.ContentType);
+        Assert.Equal("ERR_DIRECT_INVOKE", daprMeta.ErrorCode);
+        Assert.Null(daprMeta.ProblemTitle);
+        Assert.True(daprMeta.ContentLength > 0);
+        string daprSerialized = JsonSerializer.Serialize(daprMeta) + " " + daprMeta.FormatSummary();
+        Assert.Contains("ERR_DIRECT_INVOKE", daprSerialized, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretToken, daprSerialized, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretTenant, daprSerialized, StringComparison.Ordinal);
+
+        using HttpResponseMessage problem500 = new(System.Net.HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent(
+                $$"""{"type":"https://tools.ietf.org/html/rfc9110#section-15.6.1","title":"Internal Server Error","status":500,"detail":"{{secretTenant}} {{secretToken}}"}""",
+                System.Text.Encoding.UTF8,
+                "application/problem+json"),
+        };
+        SupportedProjectReadHttpFailureMetadata problemMeta = await SupportedProjectReadHttpFailureMetadata.ReadAsync(
+            problem500,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(500, problemMeta.StatusCode);
+        Assert.Equal("application/problem+json", problemMeta.ContentType);
+        Assert.Null(problemMeta.ErrorCode);
+        Assert.Equal("Internal Server Error", problemMeta.ProblemTitle);
+        string problemSerialized = JsonSerializer.Serialize(problemMeta) + " " + problemMeta.FormatSummary();
+        Assert.Contains("Internal Server Error", problemSerialized, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretToken, problemSerialized, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretTenant, problemSerialized, StringComparison.Ordinal);
+
+        using HttpResponseMessage unallowlistedJson = new(System.Net.HttpStatusCode.BadGateway)
+        {
+            Content = new StringContent(
+                $$"""{"errorCode":"not-dapr-{{secretTenant}}","title":"Unexpected {{secretTenant}} failure"}""",
+                System.Text.Encoding.UTF8,
+                "application/json"),
+        };
+        SupportedProjectReadHttpFailureMetadata unallowlistedMeta = await SupportedProjectReadHttpFailureMetadata.ReadAsync(
+            unallowlistedJson,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(502, unallowlistedMeta.StatusCode);
+        Assert.Null(unallowlistedMeta.ErrorCode);
+        Assert.Null(unallowlistedMeta.ProblemTitle);
+        Assert.DoesNotContain(secretTenant, JsonSerializer.Serialize(unallowlistedMeta) + " " + unallowlistedMeta.FormatSummary(), StringComparison.Ordinal);
+
+        byte[] plainBytes = System.Text.Encoding.UTF8.GetBytes("raw html or stack trace " + secretTenant + " " + secretToken);
+        using HttpResponseMessage plain500 = new(System.Net.HttpStatusCode.InternalServerError)
+        {
+            Content = new ByteArrayContent(plainBytes),
+        };
+        plain500.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/plain");
+        SupportedProjectReadHttpFailureMetadata plainMeta = await SupportedProjectReadHttpFailureMetadata.ReadAsync(
+            plain500,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(500, plainMeta.StatusCode);
+        Assert.Equal("text/plain", plainMeta.ContentType);
+        Assert.Null(plainMeta.ErrorCode);
+        Assert.Null(plainMeta.ProblemTitle);
+        Assert.Equal(plainBytes.Length, plainMeta.ContentLength);
+        Assert.DoesNotContain(secretTenant, plainMeta.FormatSummary(), StringComparison.Ordinal);
+        Assert.DoesNotContain(secretToken, plainMeta.FormatSummary(), StringComparison.Ordinal);
+
+        byte[] oversized = new byte[70_000];
+        Array.Fill(oversized, (byte)'x');
+        using HttpResponseMessage oversizedResponse = new(System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            Content = new ByteArrayContent(oversized),
+        };
+        oversizedResponse.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        SupportedProjectReadHttpFailureMetadata oversizedMeta = await SupportedProjectReadHttpFailureMetadata.ReadAsync(
+            oversizedResponse,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(503, oversizedMeta.StatusCode);
+        Assert.Equal(70_000, oversizedMeta.ContentLength);
+        Assert.Null(oversizedMeta.ErrorCode);
+        Assert.Null(oversizedMeta.ProblemTitle);
+    }
 }
 #endif

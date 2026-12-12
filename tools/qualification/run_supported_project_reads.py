@@ -1196,6 +1196,49 @@ def safe_log_facts(raw: str) -> dict:
     facts = set()
     assemblies = set()
     native = set()
+    dapr_errors = set()
+
+    def inspect_dapr_errors(value):
+        if not isinstance(value, dict):
+            return
+        direct_code = value.get("errorCode")
+        if isinstance(direct_code, str) and re.fullmatch(r"ERR_[A-Z0-9_]{1,96}", direct_code):
+            dapr_errors.add("dapr:errorCode=" + direct_code)
+        scope = value.get("scope")
+        level = value.get("level")
+        message = value.get("msg")
+        if (value.get("type") != "log"
+                or not isinstance(scope, str) or not re.fullmatch(r"dapr\.[a-z0-9_.-]{1,64}", scope)
+                or level not in {"warning", "error", "fatal"}
+                or not isinstance(message, str)):
+            return
+        prefix = f"{scope}:{level}:"
+        for code in re.findall(r"\b(ERR_[A-Z0-9_]{1,96})\b", message):
+            dapr_errors.add(prefix + "errorCode=" + code)
+        for tag in re.findall(r"\[([A-Z][A-Z0-9_]{2,64})\]", message):
+            dapr_errors.add(prefix + "tag=" + tag)
+        for grpc_code in re.findall(
+                r"\bcode\s*=\s*(Canceled|Unknown|InvalidArgument|DeadlineExceeded|NotFound|AlreadyExists|"
+                r"PermissionDenied|ResourceExhausted|FailedPrecondition|Aborted|OutOfRange|Unimplemented|"
+                r"Internal|Unavailable|DataLoss|Unauthenticated)\b",
+                message):
+            dapr_errors.add(prefix + "grpc=" + grpc_code)
+        for status_code in re.findall(
+                r"(?:status(?:\s+code)?|http(?:\s+status)?)\s*[:=]\s*([45][0-9]{2})\b",
+                message,
+                re.IGNORECASE):
+            dapr_errors.add(prefix + "http=" + status_code)
+        lowered = message.lower()
+        if "connection refused" in lowered:
+            dapr_errors.add(prefix + "transport=connection-refused")
+        if "connection reset by peer" in lowered:
+            dapr_errors.add(prefix + "transport=connection-reset")
+        if "context deadline exceeded" in lowered or "i/o timeout" in lowered:
+            dapr_errors.add(prefix + "transport=timeout")
+        if re.search(r"\bEOF\b", message):
+            dapr_errors.add(prefix + "transport=eof")
+        if "app channel is not initialized" in lowered:
+            dapr_errors.add(prefix + "transport=app-channel-uninitialized")
 
     def inspect_native(value):
         # These are observations of the selected native runtime, never authority or readiness.
@@ -1219,6 +1262,7 @@ def safe_log_facts(raw: str) -> dict:
     def inspect(value):
         if isinstance(value, dict):
             inspect_native(value)
+            inspect_dapr_errors(value)
             template = value.get("{OriginalFormat}")
             if isinstance(template, str):
                 templates.add(hashlib.sha256(template.encode()).hexdigest())
@@ -1234,6 +1278,7 @@ def safe_log_facts(raw: str) -> dict:
                 try:
                     fields = dict(item.split("=", 1) for item in shlex.split(value) if "=" in item)
                     inspect_native(fields)
+                    inspect_dapr_errors(fields)
                 except ValueError:
                     pass
             for assembly in re.findall(r"Could not load file or assembly '([^']+)'", value):
@@ -1251,7 +1296,7 @@ def safe_log_facts(raw: str) -> dict:
         for line in raw.splitlines():
             inspect(line)
     return {"templateSha256": sorted(templates), "closedFacts": sorted(facts), "missingAssemblies": sorted(assemblies),
-            "nativeStartupFacts": sorted(native)}
+            "nativeStartupFacts": sorted(native), "daprErrorFacts": sorted(dapr_errors)}
 
 
 def project_build_paths(project: Path, run=execute) -> tuple[Path, Path]:

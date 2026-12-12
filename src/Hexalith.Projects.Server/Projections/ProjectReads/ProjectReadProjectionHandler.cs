@@ -62,20 +62,39 @@ public sealed class ProjectReadProjectionHandler(IReadModelStore store, IReadMod
             throw new DomainProjectionRebuildRejectedException("stale-replay");
         }
 
-        bool advances = rebuilt.GlobalPosition > (index.Value?.GlobalPosition ?? 0);
-        ProjectReadIndex merged = new(request.TenantId,
-            (index.Value?.ProjectIds ?? []).Where(id => id != request.AggregateId)
-                .Concat(rebuilt.Detail is null || rebuilt.IsCreationAbandoned ? [] : new[] { request.AggregateId }).Order(StringComparer.Ordinal).ToArray(),
-            Math.Max(rebuilt.GlobalPosition, index.Value?.GlobalPosition ?? 0),
-            advances ? rebuilt.LastVerifiedAt : index.Value!.LastVerifiedAt)
-        {
-            UnavailableProjectIds = (index.Value?.UnavailableProjectIds ?? []).Where(id => id != request.AggregateId).ToArray(),
-        };
+        ProjectReadIndex merged = MergeRebuildIndex(request.TenantId, request.AggregateId, rebuilt, index.Value);
         return new(ProjectReadModelKeys.StoreName,
         [
             ReadModelBatchOperation.Write(detailKey, rebuilt, Concurrency(detail.ETag)),
             ReadModelBatchOperation.Write(indexKey, merged, Concurrency(index.ETag)),
         ]);
+    }
+
+    /// <summary>Merges a rebuilt Project read model into the tenant index without dereferencing an absent prior index.</summary>
+    /// <param name="tenantId">The tenant identifier.</param>
+    /// <param name="aggregateId">The Project aggregate identifier.</param>
+    /// <param name="rebuilt">The rebuilt Project read model.</param>
+    /// <param name="existingIndex">The previously persisted tenant index, or null when empty.</param>
+    /// <returns>The updated tenant Project index.</returns>
+    internal static ProjectReadIndex MergeRebuildIndex(
+        string tenantId,
+        string aggregateId,
+        ProjectReadModel rebuilt,
+        ProjectReadIndex? existingIndex)
+    {
+        ArgumentNullException.ThrowIfNull(rebuilt);
+        long existingGlobalPosition = existingIndex?.GlobalPosition ?? 0;
+        bool advances = rebuilt.GlobalPosition > existingGlobalPosition;
+        return new(
+            tenantId,
+            (existingIndex?.ProjectIds ?? []).Where(id => id != aggregateId)
+                .Concat(rebuilt.Detail is null || rebuilt.IsCreationAbandoned ? [] : new[] { aggregateId })
+                .Order(StringComparer.Ordinal).ToArray(),
+            Math.Max(rebuilt.GlobalPosition, existingGlobalPosition),
+            advances ? rebuilt.LastVerifiedAt : existingIndex?.LastVerifiedAt ?? rebuilt.LastVerifiedAt)
+        {
+            UnavailableProjectIds = (existingIndex?.UnavailableProjectIds ?? []).Where(id => id != aggregateId).ToArray(),
+        };
     }
 
     /// <inheritdoc/>
