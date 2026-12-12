@@ -60,6 +60,7 @@ public sealed class ProposeNewProjectEndpointTests
     private const string CorrelationIdValue = "corr-001";
     private const string TaskIdValue = "task-001";
     private const string IdempotencyKeyValue = "proposal-001";
+    private static readonly DateTimeOffset FixedNow = new(2026, 11, 15, 12, 0, 0, TimeSpan.Zero);
 
     [Theory]
     [InlineData(true)]
@@ -615,6 +616,49 @@ public sealed class ProposeNewProjectEndpointTests
         endpointFingerprints.ShouldBe(generatedFingerprints.Take(acceptedValues.Length));
     }
 
+    [Fact]
+    public async Task Confirm_FutureTenantProjectionTimestampByOneTick_ReturnsSafeDenial404()
+    {
+        CapturingProjectCommandSubmitter futureSubmitter = new();
+        CapturingProposalConfirmationIdempotencyLedger futureLedger = new();
+        using ServiceProvider futureProvider = await BuildProviderAsync(
+            submitter: futureSubmitter,
+            idempotencyLedger: futureLedger,
+            clockNow: FixedNow,
+            tenantLastEventTimestamp: FixedNow.AddTicks(1)).ConfigureAwait(true);
+
+        TenantAccessAuthorizer authorizer = futureProvider.GetRequiredService<TenantAccessAuthorizer>();
+        TenantAccessAuthorizationResult tenantDecision = await authorizer
+            .AuthorizeMutationAsync(
+                new TenantAccessAuthorizationContext(TenantA, PrincipalA, TenantA),
+                TestContext.Current.CancellationToken)
+            .ConfigureAwait(true);
+        tenantDecision.Outcome.ShouldBe(TenantAccessOutcome.MalformedEvidence);
+        tenantDecision.FreshnessStatus.ShouldBe(TenantProjectionFreshnessStatus.Future);
+
+        EndpointResponse futureResponse = await SendConfirmAsync(
+            futureProvider,
+            ConfirmBody("Synthetic Project", description: "Synthetic\u2028Project")).ConfigureAwait(true);
+
+        futureResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        futureSubmitter.Created.ShouldBeEmpty();
+        futureLedger.Entries.ShouldBeEmpty();
+
+        // Exact zero-tick delta control remains deterministically accepted under the fixed clock.
+        CapturingProposalConfirmationIdempotencyLedger exactLedger = new();
+        using ServiceProvider exactProvider = await BuildProviderAsync(
+            idempotencyLedger: exactLedger,
+            clockNow: FixedNow,
+            tenantLastEventTimestamp: FixedNow).ConfigureAwait(true);
+
+        EndpointResponse acceptedResponse = await SendConfirmAsync(
+            exactProvider,
+            ConfirmBody("Synthetic Project", description: "Synthetic\u2028Project")).ConfigureAwait(true);
+
+        acceptedResponse.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        exactLedger.Entries.Count.ShouldBe(1);
+    }
+
     [Theory]
     [InlineData("\"projectId\": \"bad/slash\"", "identity")]
     [InlineData("\"fileReferenceIds\": [\"file-999\"]", "fileReferenceIds")]
@@ -969,12 +1013,17 @@ public sealed class ProposeNewProjectEndpointTests
         IProjectProposalConfirmationIdempotencyLedger? idempotencyLedger = null,
         string? tenantId = TenantA,
         string? principalId = PrincipalA,
-        AuthorizationLayer? denialLayer = null)
+        AuthorizationLayer? denialLayer = null,
+        DateTimeOffset? clockNow = null,
+        DateTimeOffset? tenantLastEventTimestamp = null)
     {
+        DateTimeOffset effectiveNow = clockNow ?? FixedNow;
         ServiceCollection services = new();
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddLogging();
         services.AddProjectsServer();
+        services.RemoveAll<IUtcClock>();
+        services.AddSingleton<IUtcClock>(new FixedUtcClock(effectiveNow));
         services.RemoveAll<IProjectEventStoreAuthorizationValidator>();
         services.AddSingleton<IProjectEventStoreAuthorizationValidator>(denialLayer == AuthorizationLayer.EventStoreValidator
             ? new DenyAllProjectEventStoreAuthorizationValidator()
@@ -1017,7 +1066,7 @@ public sealed class ProposeNewProjectEndpointTests
                 Enabled = true,
                 Watermark = 1,
                 ProjectionWatermark = $"{tenantId}:1",
-                LastEventTimestamp = DateTimeOffset.UtcNow,
+                LastEventTimestamp = tenantLastEventTimestamp ?? effectiveNow,
             };
             projection.Principals[principalId] = new ProjectTenantPrincipalEvidence(principalId, "TenantOwner");
             await provider.GetRequiredService<IProjectTenantAccessProjectionStore>()
