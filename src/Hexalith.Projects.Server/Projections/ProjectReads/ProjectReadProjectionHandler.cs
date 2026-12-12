@@ -10,7 +10,10 @@ using Hexalith.Projects.Contracts.Models;
 using Hexalith.Projects.Projections.ProjectReads;
 
 /// <summary>Maintains supported detail and enumeration atomically using the platform batch store.</summary>
-public sealed class ProjectReadProjectionHandler(IReadModelStore store, IReadModelBatchStore batches) : IAsyncDomainProjectionRebuildHandler
+public sealed class ProjectReadProjectionHandler(IReadModelStore store, IReadModelBatchStore batches)
+    : IAsyncDomainProjectionRebuildHandler,
+      IAsyncDomainProjectionRebuildTransportHandler,
+      IAsyncDomainProjectionReconciliationHandler
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -28,6 +31,9 @@ public sealed class ProjectReadProjectionHandler(IReadModelStore store, IReadMod
 
     /// <inheritdoc/>
     public DomainProjectionRebuildSemantics RebuildSemantics => DomainProjectionRebuildSemantics.FullReplay;
+
+    /// <inheritdoc/>
+    public string RebuildTransportStoreName => ProjectReadModelKeys.StoreName;
 
     /// <inheritdoc/>
     public async Task<DomainProjectionRebuildPlan> PrepareRebuildAsync(ProjectionRequest request, string operationId, CancellationToken cancellationToken)
@@ -146,6 +152,105 @@ public sealed class ProjectReadProjectionHandler(IReadModelStore store, IReadMod
                 return next.Freshness == EvidenceFreshnessState.Current
                     ? DomainProjectionHandlerResult.Completed()
                     : DomainProjectionHandlerResult.Failed("projection-unavailable");
+            }
+
+            if (result.ConflictKind != ReadModelBatchConflictKind.Optimistic)
+            {
+                return DomainProjectionHandlerResult.Retryable("projection-unavailable");
+            }
+        }
+
+        return DomainProjectionHandlerResult.Retryable("projection-concurrency");
+    }
+
+    /// <inheritdoc/>
+    public async Task<DomainProjectionHandlerResult> ReconcileAsync(ProjectionRequest request, string dispatchId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(dispatchId);
+        if (request.Domain != Domain || string.IsNullOrWhiteSpace(request.TenantId)
+            || string.IsNullOrWhiteSpace(request.AggregateId) || request.Events is not { Length: > 0 })
+        {
+            return DomainProjectionHandlerResult.Failed("invalid-request");
+        }
+
+        string detailKey = ProjectReadModelKeys.Detail(request.TenantId, request.AggregateId);
+        string indexKey = ProjectReadModelKeys.Index(request.TenantId);
+        bool recovered = false;
+        for (int attempt = 0; attempt < ReadModelWritePolicy.DefaultMaxAttempts; attempt++)
+        {
+            if (batches is IReadModelPendingBatchRecoveryStore recovery)
+            {
+                ReadModelBatchScope recoveryScope = new(ProjectReadModelKeys.StoreName, request.TenantId, Domain,
+                    request.AggregateId, ProjectionType, dispatchId);
+                foreach (string key in new[] { detailKey, indexKey })
+                {
+                    ReadModelPendingBatchRecoveryResult pending = await recovery.RecoverPendingAsync(recoveryScope, key, cancellationToken).ConfigureAwait(false);
+                    if (!pending.IsResolved)
+                    {
+                        return DomainProjectionHandlerResult.Retryable("projection-unavailable");
+                    }
+
+                    recovered |= pending.WasRecovered;
+                }
+            }
+
+            ReadModelEntry<ProjectReadModel> detailEntry = await store.GetAsync<ProjectReadModel>(ProjectReadModelKeys.StoreName, detailKey, cancellationToken).ConfigureAwait(false);
+            ReadModelEntry<ProjectReadIndex> indexEntry = await store.GetAsync<ProjectReadIndex>(ProjectReadModelKeys.StoreName, indexKey, cancellationToken).ConfigureAwait(false);
+            ProjectReadModel? prior = detailEntry.Value;
+            if (prior is not null && (prior.TenantId != request.TenantId || prior.ProjectId != request.AggregateId))
+            {
+                return DomainProjectionHandlerResult.Failed("projection-unavailable");
+            }
+
+            ProjectReadIndex? currentIndex = indexEntry.Value;
+            if (currentIndex is not null && currentIndex.TenantId != request.TenantId)
+            {
+                return DomainProjectionHandlerResult.Failed("invalid-index");
+            }
+
+            ProjectReadModel next = ProjectReadModelFolder.Fold(request, prior);
+            if (next.Freshness != EvidenceFreshnessState.Current)
+            {
+                return DomainProjectionHandlerResult.Failed("projection-unavailable");
+            }
+
+            if (request.RebuildSourceHeadSequence is { } head && head != next.Sequence)
+            {
+                return DomainProjectionHandlerResult.Failed(head < (prior?.Sequence ?? 0) ? "stale-replay" : "projection-unavailable");
+            }
+
+            if (next == prior)
+            {
+                return recovered ? DomainProjectionHandlerResult.Completed() : DomainProjectionHandlerResult.AlreadyCompleted();
+            }
+
+            string[] ids = (currentIndex?.ProjectIds ?? [])
+                .Where(id => (next.Detail is not null && !next.IsCreationAbandoned) || id != next.ProjectId)
+                .Concat(next.Detail is null || next.IsCreationAbandoned ? [] : new[] { next.ProjectId })
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            bool advancesIndex = next.GlobalPosition > (currentIndex?.GlobalPosition ?? 0);
+            ProjectReadIndex index = new(request.TenantId, ids,
+                Math.Max(next.GlobalPosition, currentIndex?.GlobalPosition ?? 0),
+                advancesIndex ? next.LastVerifiedAt : currentIndex?.LastVerifiedAt ?? next.LastVerifiedAt)
+            {
+                UnavailableProjectIds = (currentIndex?.UnavailableProjectIds ?? [])
+                    .Where(id => id != request.AggregateId)
+                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
+            };
+
+            string batchId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                JsonSerializer.Serialize(new[] { dispatchId, detailEntry.ETag, indexEntry.ETag }, JsonOptions))));
+            ReadModelBatch batch = new(new ReadModelBatchScope(ProjectReadModelKeys.StoreName,
+                request.TenantId, Domain, request.AggregateId, ProjectionType, batchId),
+            [
+                ReadModelBatchOperation.Write(detailKey, next, Concurrency(detailEntry.ETag)),
+                ReadModelBatchOperation.Write(indexKey, index, Concurrency(indexEntry.ETag)),
+            ]) { RetainManifestForRecovery = true };
+            ReadModelBatchResult result = await batches.ExecuteAsync(batch, cancellationToken).ConfigureAwait(false);
+            if (result.IsSuccess)
+            {
+                return DomainProjectionHandlerResult.Completed();
             }
 
             if (result.ConflictKind != ReadModelBatchConflictKind.Optimistic)
