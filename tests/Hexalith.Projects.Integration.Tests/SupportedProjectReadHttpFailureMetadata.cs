@@ -24,9 +24,66 @@ internal sealed record SupportedProjectReadHttpFailureMetadata(
         "^[a-z0-9][a-z0-9.+\\-]{0,31}/[a-z0-9][a-z0-9.+\\-]{0,63}$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
-    private static readonly Regex DaprErrorCodePattern = new(
-        "^ERR_[A-Z0-9_]{1,96}$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly HashSet<string> AllowlistedDaprErrorCodes = new(StringComparer.Ordinal)
+    {
+        "ERR_ACTOR_INSTANCE_MISSING",
+        "ERR_ACTOR_INVOKE_METHOD",
+        "ERR_ACTOR_NO_ADDRESS",
+        "ERR_ACTOR_NO_PLACEMENT",
+        "ERR_ACTOR_REMINDER_CREATE",
+        "ERR_ACTOR_REMINDER_DELETE",
+        "ERR_ACTOR_REMINDER_GET",
+        "ERR_ACTOR_RUNTIME_NOT_FOUND",
+        "ERR_ACTOR_STATE_GET",
+        "ERR_ACTOR_STATE_TRANSACTION_SAVE",
+        "ERR_ACTOR_TIMER_CREATE",
+        "ERR_ACTOR_TIMER_DELETE",
+        "ERR_ACTOR_TIMER_GET",
+        "ERR_ACTOR_TIMER_NOT_FOUND",
+        "ERR_APP_CHANNEL_NOT_INITIALIZED",
+        "ERR_BAD_REQUEST",
+        "ERR_CHANNEL_NOT_INITIALIZED",
+        "ERR_CONFIGURATION_STORE_NOT_FOUND",
+        "ERR_CRYPTO_PROVIDERS_NOT_CONFIGURED",
+        "ERR_DEADLINE_EXCEEDED",
+        "ERR_DIRECT_INVOKE",
+        "ERR_DOES_NOT_EXIST",
+        "ERR_FAILED_PRECONDITION",
+        "ERR_HEALTH_NOT_READY",
+        "ERR_INBOUND_HEALTH_NOT_READY",
+        "ERR_INTERNAL",
+        "ERR_INVALID_ARGUMENT",
+        "ERR_INVOKE_OUTPUT_BINDING",
+        "ERR_LOCK_STORE_NOT_FOUND",
+        "ERR_MALFORMED_REQUEST",
+        "ERR_OUTBOUND_HEALTH_NOT_READY",
+        "ERR_PERMISSION_DENIED",
+        "ERR_PUBSUB_CLOUD_EVENTS_SER",
+        "ERR_PUBSUB_EMPTY",
+        "ERR_PUBSUB_EVENTS_SER",
+        "ERR_PUBSUB_FORBIDDEN",
+        "ERR_PUBSUB_NOT_CONFIGURED",
+        "ERR_PUBSUB_NOT_FOUND",
+        "ERR_PUBSUB_PUBLISH_MESSAGE",
+        "ERR_PUBSUB_REQUEST_METADATA",
+        "ERR_RESOURCE_EXHAUSTED",
+        "ERR_SECRET_GET",
+        "ERR_SECRET_STORES_NOT_CONFIGURED",
+        "ERR_SECRET_STORE_NOT_FOUND",
+        "ERR_STATE_BULK_GET",
+        "ERR_STATE_DELETE",
+        "ERR_STATE_GET",
+        "ERR_STATE_ILLEGAL_KEY",
+        "ERR_STATE_QUERY",
+        "ERR_STATE_SAVE",
+        "ERR_STATE_STORES_NOT_CONFIGURED",
+        "ERR_STATE_STORE_NOT_CONFIGURED",
+        "ERR_STATE_STORE_NOT_FOUND",
+        "ERR_STATE_TRANSACTION",
+        "ERR_UNAUTHENTICATED",
+        "ERR_UNAVAILABLE",
+        "ERR_UNIMPLEMENTED",
+    };
 
     private static readonly Dictionary<string, string> AllowlistedProblemTitles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -114,9 +171,9 @@ internal sealed record SupportedProjectReadHttpFailureMetadata(
                 {
                     if (TryGetStringProperty(document.RootElement, "errorCode", out string? rawErrorCode)
                         && rawErrorCode is not null
-                        && DaprErrorCodePattern.IsMatch(rawErrorCode))
+                        && AllowlistedDaprErrorCodes.TryGetValue(rawErrorCode, out string? canonicalErrorCode))
                     {
-                        errorCode = rawErrorCode;
+                        errorCode = canonicalErrorCode;
                     }
 
                     if (TryGetStringProperty(document.RootElement, "title", out string? rawTitle)

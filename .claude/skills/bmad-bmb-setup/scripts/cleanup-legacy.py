@@ -659,7 +659,17 @@ def is_hex_sha256(value) -> bool:
 
 def load_and_validate_journal(bmad_root: Path, transaction_dir: Path) -> tuple[dict, Path]:
     """Load and strictly validate a transaction journal, exiting 2 on corruption or escape."""
-    tx_mode = file_mode(transaction_dir, False)
+    journal_path = transaction_dir / JOURNAL_FILENAME
+    try:
+        tx_mode = file_mode(transaction_dir, False)
+    except (OSError, RuntimeError) as error:
+        runtime_error(
+            f"Failed to inspect leftover cleanup transaction at {transaction_dir}: {error}",
+            phase="recovery",
+            recovery_directory=str(transaction_dir),
+            journal_path=str(journal_path),
+            byte_complete_recovery=False,
+        )
     if stat.S_ISLNK(tx_mode) or not stat.S_ISDIR(tx_mode):
         runtime_error(
             "Leftover cleanup transaction entry is not a regular directory",
@@ -668,8 +678,16 @@ def load_and_validate_journal(bmad_root: Path, transaction_dir: Path) -> tuple[d
             byte_complete_recovery=False,
         )
 
-    journal_path = transaction_dir / JOURNAL_FILENAME
-    journal_mode = file_mode(journal_path, False)
+    try:
+        journal_mode = file_mode(journal_path, False)
+    except (OSError, RuntimeError) as error:
+        runtime_error(
+            f"Failed to inspect cleanup journal at {journal_path}: {error}",
+            phase="recovery",
+            recovery_directory=str(transaction_dir),
+            journal_path=str(journal_path),
+            byte_complete_recovery=False,
+        )
     if not journal_mode or stat.S_ISLNK(journal_mode) or not stat.S_ISREG(journal_mode):
         runtime_error(
             f"Missing or invalid cleanup journal at {journal_path}",
@@ -806,7 +824,12 @@ def purge_staged_targets_before_journal(
 ) -> None:
     """Remove every staged target tree before removing the journal and transaction directory."""
     for staged_path in staged_paths:
-        if staged_path.exists() or staged_path.is_symlink():
+        staged_mode = file_mode(staged_path, False)
+        if not staged_mode:
+            continue
+        if stat.S_ISLNK(staged_mode) or not stat.S_ISDIR(staged_mode):
+            staged_path.unlink()
+        else:
             shutil.rmtree(staged_path)
     remove_transaction_metadata(transaction_dir, bmad_root, journal)
 
@@ -824,7 +847,17 @@ def recover_transactions(
             reason=str(error),
         )
 
-    if not stat.S_ISDIR(file_mode(bmad_root)):
+    try:
+        bmad_mode = file_mode(bmad_root)
+    except (OSError, RuntimeError) as error:
+        runtime_error(
+            f"Failed to inspect _bmad root {bmad_root}: {error}",
+            phase="recovery",
+            bmad_dir=str(bmad_root),
+            byte_complete_recovery=False,
+        )
+
+    if not stat.S_ISDIR(bmad_mode):
         validation_error(
             "The _bmad root directory does not exist",
             bmad_dir=str(bmad_root),
@@ -1240,108 +1273,84 @@ def cleanup_directories(
         print(json.dumps(error_result, indent=2))
         sys.exit(2)
 
-    staged = []
-    for index, (dirname, target, file_count, snapshot) in enumerate(removable):
-        staged_path = transaction_dir / f"{index:04d}"
-        print_verbose(
-            verbose,
-            f"Staging {target} ({file_count} files) at {staged_path}",
-        )
-
+    def rollback_staged_targets_and_exit(
+        failed_dirname: str, failed_target: Path, error_message: str
+    ) -> None:
+        journal["phase"] = "rolling-back"
         try:
-            target.rename(staged_path)
-            staged.append((index, dirname, target, staged_path, file_count, snapshot))
-            journal["targets"][index]["state"] = "staged"
             write_journal_atomic(transaction_dir, journal)
-            fsync_directory(bmad_root)
-        except (OSError, RuntimeError) as e:
-            journal["phase"] = "rolling-back"
+        except (OSError, RuntimeError):
+            pass
+        restored = []
+        rollback_errors = []
+        recovery_targets = []
+
+        for (
+            staged_index,
+            staged_dirname,
+            original_path,
+            prior_staged_path,
+            _,
+            prior_snapshot,
+        ) in reversed(staged):
             try:
-                write_journal_atomic(transaction_dir, journal)
-            except (OSError, RuntimeError):
-                pass
-            restored = []
-            rollback_errors = []
-            recovery_targets = []
-
-            for (
-                staged_index,
-                staged_dirname,
-                original_path,
-                prior_staged_path,
-                _,
-                prior_snapshot,
-            ) in reversed(staged):
+                prior_staged_path.rename(original_path)
+                journal["targets"][staged_index]["state"] = "restored"
                 try:
-                    prior_staged_path.rename(original_path)
-                    journal["targets"][staged_index]["state"] = "restored"
-                    try:
-                        write_journal_atomic(transaction_dir, journal)
-                    except (OSError, RuntimeError):
-                        pass
-                    restored.append(staged_dirname)
-                    print_verbose(
-                        verbose,
-                        f"Restored {original_path} from {prior_staged_path}",
-                    )
-                except (OSError, RuntimeError) as rollback_error:
-                    rollback_errors.append(
-                        {
-                            "directory": staged_dirname,
-                            "error": str(rollback_error),
-                        }
-                    )
-                    recovery_targets.append(
-                        {
-                            "directory": staged_dirname,
-                            "original_path": str(original_path),
-                            "staged_path": str(prior_staged_path),
-                            "expected_sha256": prior_snapshot["tree_sha256"],
-                        }
-                    )
+                    write_journal_atomic(transaction_dir, journal)
+                except (OSError, RuntimeError):
+                    pass
+                restored.append(staged_dirname)
+                print_verbose(
+                    verbose,
+                    f"Restored {original_path} from {prior_staged_path}",
+                )
+            except (OSError, RuntimeError) as rollback_error:
+                rollback_errors.append(
+                    {
+                        "directory": staged_dirname,
+                        "error": str(rollback_error),
+                    }
+                )
+                recovery_targets.append(
+                    {
+                        "directory": staged_dirname,
+                        "original_path": str(original_path),
+                        "staged_path": str(prior_staged_path),
+                        "expected_sha256": prior_snapshot["tree_sha256"],
+                    }
+                )
 
-            staging_cleanup_error = None
-            recovery_directory = None
-            if not recovery_targets:
-                try:
-                    remove_transaction_metadata(transaction_dir, bmad_root, journal)
-                except (OSError, RuntimeError) as cleanup_error:
-                    staging_cleanup_error = str(cleanup_error)
-                    recovery_directory = str(transaction_dir)
-            else:
+        staging_cleanup_error = None
+        recovery_directory = None
+        if not recovery_targets:
+            try:
+                remove_transaction_metadata(transaction_dir, bmad_root, journal)
+            except (OSError, RuntimeError) as cleanup_error:
+                staging_cleanup_error = str(cleanup_error)
                 recovery_directory = str(transaction_dir)
-            error_result = {
-                "status": "error",
-                "error": f"Failed to stage {target}: {e}",
-                "phase": "staging",
-                "directories_removed": [],
-                "directories_failed": dirname,
-                "failed_target": str(target),
-                "directories_restored": restored,
-                "rollback_complete": not recovery_targets,
-                "rollback_errors": rollback_errors,
-                "recovery_directory": recovery_directory,
-                "recovery_targets": recovery_targets,
-                "journal_path": str(journal_path) if recovery_directory else None,
-            }
-            if staging_cleanup_error is not None:
-                error_result["staging_cleanup_error"] = staging_cleanup_error
-            print(json.dumps(error_result, indent=2))
-            sys.exit(2)
+        else:
+            recovery_directory = str(transaction_dir)
+        error_result = {
+            "status": "error",
+            "error": error_message,
+            "phase": "staging",
+            "directories_removed": [],
+            "directories_failed": failed_dirname,
+            "failed_target": str(failed_target),
+            "directories_restored": restored,
+            "rollback_complete": not recovery_targets,
+            "rollback_errors": rollback_errors,
+            "recovery_directory": recovery_directory,
+            "recovery_targets": recovery_targets,
+            "journal_path": str(journal_path) if recovery_directory else None,
+        }
+        if staging_cleanup_error is not None:
+            error_result["staging_cleanup_error"] = staging_cleanup_error
+        print(json.dumps(error_result, indent=2))
+        sys.exit(2)
 
-    removed = [dirname for _, dirname, _, _, _, _ in staged]
-    print_verbose(verbose, f"Finalizing removal from {transaction_dir}")
-
-    try:
-        journal["phase"] = "finalizing"
-        write_journal_atomic(transaction_dir, journal)
-        purge_staged_targets_before_journal(
-            bmad_root,
-            transaction_dir,
-            [staged_path for _, _, _, staged_path, _, _ in staged],
-            journal,
-        )
-    except (OSError, RuntimeError) as e:
+    def emit_finalizing_error_and_exit(error: Exception) -> None:
         recovery_targets = []
         recovery_probe_errors = []
         target_integrity = []
@@ -1377,7 +1386,7 @@ def cleanup_directories(
 
         error_result = {
             "status": "error",
-            "error": f"Failed to finalize cleanup at {transaction_dir}: {e}",
+            "error": f"Failed to finalize cleanup at {transaction_dir}: {error}",
             "phase": "final-cleanup",
             "directories_removed": removed,
             "directories_failed": None,
@@ -1391,6 +1400,60 @@ def cleanup_directories(
         }
         print(json.dumps(error_result, indent=2))
         sys.exit(2)
+
+    staged = []
+    for index, (dirname, target, file_count, snapshot) in enumerate(removable):
+        staged_path = transaction_dir / f"{index:04d}"
+        print_verbose(
+            verbose,
+            f"Staging {target} ({file_count} files) at {staged_path}",
+        )
+
+        try:
+            target.rename(staged_path)
+            staged.append((index, dirname, target, staged_path, file_count, snapshot))
+            journal["targets"][index]["state"] = "staged"
+            write_journal_atomic(transaction_dir, journal)
+            fsync_directory(bmad_root)
+        except (OSError, RuntimeError) as e:
+            rollback_staged_targets_and_exit(
+                dirname,
+                target,
+                f"Failed to stage {target}: {e}",
+            )
+
+    removed = [dirname for _, dirname, _, _, _, _ in staged]
+    print_verbose(verbose, f"Finalizing removal from {transaction_dir}")
+
+    journal["phase"] = "finalizing"
+    try:
+        write_journal_atomic(transaction_dir, journal)
+    except (OSError, RuntimeError) as e:
+        persisted_phase = None
+        try:
+            persisted_journal = json.loads(journal_path.read_text(encoding="utf-8"))
+            if isinstance(persisted_journal, dict):
+                persisted_phase = persisted_journal.get("phase")
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            persisted_phase = None
+
+        if persisted_phase == "staging":
+            rollback_staged_targets_and_exit(
+                staged[-1][1],
+                staged[-1][2],
+                f"Failed to persist finalizing commit journal at {transaction_dir}: {e}",
+            )
+        emit_finalizing_error_and_exit(e)
+
+    try:
+        purge_staged_targets_before_journal(
+            bmad_root,
+            transaction_dir,
+            [staged_path for _, _, _, staged_path, _, _ in staged],
+            journal,
+        )
+    except (OSError, RuntimeError) as e:
+        emit_finalizing_error_and_exit(e)
 
     return removed, not_found, total_files
 

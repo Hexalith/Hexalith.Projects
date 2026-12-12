@@ -586,7 +586,7 @@ class SupportedReadLauncherCleanupTests(unittest.TestCase):
             "scope": "dapr.runtime.grpc.api",
             "type": "log",
             "app_id": secret_tenant,
-            "msg": f"[APP_CHANNEL_ERROR] [SECRET_TENANT_KEY] ERR_DIRECT_INVOKE rpc error: code = Unavailable desc = connection refused status code: 500 for {secret_tenant} {secret_token}",
+            "msg": f"[APP_CHANNEL_ERROR] [SECRET_TENANT_KEY] ERR_DIRECT_INVOKE ERR_SECRET_TENANT_TOKEN rpc error: code = Unavailable desc = connection refused status code: 500 for {secret_tenant} {secret_token}",
         }
         dapr_logfmt = (
             'time="2026-12-12T18:00:01Z" level=warning '
@@ -594,22 +594,26 @@ class SupportedReadLauncherCleanupTests(unittest.TestCase):
             f'scope=dapr.runtime.http type=log app_id={secret_tenant}'
         )
         envelope = {"errorCode": "ERR_MALFORMED_REQUEST", "message": f"{secret_tenant} {secret_token}"}
+        unallowlisted_envelope = {"errorCode": "ERR_SECRET_TENANT_ENVELOPE", "message": secret_tenant}
         ignored_info = {
             "level": "info",
             "scope": "dapr.runtime",
             "type": "log",
+            "errorCode": "ERR_DIRECT_INVOKE",
             "msg": "ERR_DIRECT_INVOKE status code: 500 connection refused",
         }
         ignored_non_dapr = {
             "level": "error",
             "scope": "application",
             "type": "log",
+            "errorCode": "ERR_DIRECT_INVOKE",
             "msg": "ERR_DIRECT_INVOKE status code: 500",
         }
         payload = json.dumps({"logs": [
             {"content": json.dumps(dapr_json)},
             {"content": dapr_logfmt},
             {"content": json.dumps(envelope)},
+            {"content": json.dumps(unallowlisted_envelope)},
             {"content": json.dumps(ignored_info)},
             {"content": json.dumps(ignored_non_dapr)},
         ]})
@@ -618,6 +622,8 @@ class SupportedReadLauncherCleanupTests(unittest.TestCase):
         self.assertNotIn(secret_token, serialized)
         self.assertNotIn(secret_tenant, serialized)
         self.assertNotIn("SECRET_TENANT_KEY", serialized)
+        self.assertNotIn("ERR_SECRET_TENANT_TOKEN", serialized)
+        self.assertNotIn("ERR_SECRET_TENANT_ENVELOPE", serialized)
         self.assertEqual(facts["daprErrorFacts"], sorted([
             "dapr:errorCode=ERR_MALFORMED_REQUEST",
             "dapr.runtime.grpc.api:error:errorCode=ERR_DIRECT_INVOKE",

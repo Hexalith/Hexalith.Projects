@@ -7,6 +7,7 @@
 import csv
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1568,6 +1569,161 @@ module.main()
             assert inspect_target["actual_file_count"] == 1
 
 
+def test_purge_non_directory_finalizing_transition_and_recovery_permission_errors():
+    """Verify --recover --purge handles symlink/file staged entries, pre-commit finalizing journal errors roll back consistently, and --recover permission errors emit JSON exit 2."""
+    harness = r'''
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+script, scenario, bmad_dir = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("cleanup_edge_cases", script)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+if scenario in ("finalizing-journal-write-fail", "finalizing-journal-write-and-rollback-fail"):
+    real_write = module.write_journal_atomic
+    def fail_on_finalizing(tx_dir, journal):
+        if journal.get("phase") == "finalizing":
+            raise OSError("simulated ENOSPC on finalizing transition")
+        return real_write(tx_dir, journal)
+    module.write_journal_atomic = fail_on_finalizing
+    if scenario == "finalizing-journal-write-and-rollback-fail":
+        real_rename = Path.rename
+        def fail_rollback_rename(self, target):
+            if self.parent.name.startswith(module.TRANSACTION_PREFIX):
+                raise OSError("simulated rollback rename failure")
+            return real_rename(self, target)
+        Path.rename = fail_rollback_rename
+    sys.argv = [script, "--bmad-dir", bmad_dir, "--module-code", "first"]
+elif scenario == "recover-bmad-root-permission-error":
+    real_file_mode = module.file_mode
+    resolved_root = Path(bmad_dir).resolve()
+    def fail_root_mode(path, follow_symlinks=True):
+        if Path(path) == resolved_root:
+            raise PermissionError("simulated bmad_root permission denied")
+        return real_file_mode(path, follow_symlinks)
+    module.file_mode = fail_root_mode
+    sys.argv = [script, "--bmad-dir", bmad_dir, "--recover"]
+elif scenario == "recover-tx-dir-permission-error":
+    real_file_mode = module.file_mode
+    def fail_journal_mode(path, follow_symlinks=True):
+        if Path(path).name == module.JOURNAL_FILENAME:
+            raise PermissionError("simulated journal lstat permission denied")
+        return real_file_mode(path, follow_symlinks)
+    module.file_mode = fail_journal_mode
+    sys.argv = [script, "--bmad-dir", bmad_dir, "--recover"]
+else:
+    raise AssertionError(f"Unknown scenario: {scenario}")
+
+module.main()
+'''
+    for script in LOCAL_SCRIPTS:
+        # 1. --recover --purge unlinks symlink and regular-file staged entries without touching symlink targets.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bmad_root = root / "_bmad"
+            bmad_root.mkdir()
+            write_target(bmad_root, "first", b"first-bytes")
+            write_target(bmad_root, "core", b"core-bytes")
+            external_dir = root / "external-keep"
+            external_dir.mkdir()
+            external_file = external_dir / "precious.txt"
+            external_file.write_text("must survive purge", encoding="utf-8")
+
+            code, _ = run_cleanup(script, bmad_root, mode="partial-unlink-final")
+            assert code == 2
+            tx_dir = transaction_directories(bmad_root)[0]
+            staged_0 = tx_dir / "0000"
+            staged_1 = tx_dir / "0001"
+            if staged_0.exists():
+                shutil.rmtree(staged_0)
+            if staged_1.exists():
+                shutil.rmtree(staged_1)
+            staged_0.symlink_to(external_dir, target_is_directory=True)
+            staged_1.write_text("replaced by regular file", encoding="utf-8")
+
+            inspect_code, inspect_data = run_recover(script, bmad_root, purge=False)
+            assert inspect_code == 2, inspect_data
+            assert inspect_data["action"] == "inspection-only"
+            assert [t["integrity"] for t in inspect_data["targets"]] == [
+                "partially_deleted",
+                "partially_deleted",
+            ]
+
+            purge_code, purge_data = run_recover(script, bmad_root, purge=True)
+            assert purge_code == 0, purge_data
+            assert purge_data["action"] == "purged"
+            assert not transaction_directories(bmad_root)
+            assert external_file.read_text(encoding="utf-8") == "must survive purge"
+
+        # 2a. Pre-commit finalizing journal write failure rolls back staged targets cleanly.
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            write_target(bmad_root, "first", b"commit-fail-first")
+            write_target(bmad_root, "core", b"commit-fail-core")
+            result = subprocess.run(
+                [sys.executable, "-c", harness, str(script), "finalizing-journal-write-fail", str(bmad_root)],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert result.returncode == 2, (result.stdout, result.stderr)
+            assert not result.stderr, result.stderr
+            data = json.loads(result.stdout)
+            assert data["status"] == "error"
+            assert data["phase"] == "staging"
+            assert data["directories_removed"] == []
+            assert data["rollback_complete"] is True
+            assert sorted(data["directories_restored"]) == ["core", "first"]
+            assert (bmad_root / "first" / "sentinel.bin").read_bytes() == b"commit-fail-first"
+            assert (bmad_root / "core" / "sentinel.bin").read_bytes() == b"commit-fail-core"
+            assert not transaction_directories(bmad_root)
+
+        # 2b. Pre-commit finalizing journal write failure + rollback rename failure stays consistent with --recover.
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            write_target(bmad_root, "first", b"commit-fail-rb-first")
+            write_target(bmad_root, "core", b"commit-fail-rb-core")
+            result = subprocess.run(
+                [sys.executable, "-c", harness, str(script), "finalizing-journal-write-and-rollback-fail", str(bmad_root)],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert result.returncode == 2, (result.stdout, result.stderr)
+            assert not result.stderr, result.stderr
+            data = json.loads(result.stdout)
+            assert data["phase"] == "staging"
+            assert data["directories_removed"] == []
+            assert data["rollback_complete"] is False
+            assert data["recovery_directory"] is not None
+            rec_code, rec_data = run_recover(script, bmad_root, purge=False)
+            assert rec_code == 0, rec_data
+            assert rec_data["action"] == "restored"
+            assert rec_data["byte_complete_recovery"] is True
+            assert (bmad_root / "first" / "sentinel.bin").read_bytes() == b"commit-fail-rb-first"
+            assert (bmad_root / "core" / "sentinel.bin").read_bytes() == b"commit-fail-rb-core"
+
+        # 3. PermissionError in file_mode during --recover emits structured JSON exit 2 (never exit 1 traceback).
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            write_target(bmad_root, "first", b"perm-first")
+            assert run_crash(script, bmad_root, mode="crash-staging", failed_stage="first") == 137
+
+            for scenario in ("recover-bmad-root-permission-error", "recover-tx-dir-permission-error"):
+                result = subprocess.run(
+                    [sys.executable, "-c", harness, str(script), scenario, str(bmad_root)],
+                    capture_output=True, text=True, timeout=10,
+                )
+                assert result.returncode == 2, (scenario, result.stdout, result.stderr)
+                assert not result.stderr, (scenario, result.stderr)
+                data = json.loads(result.stdout)
+                assert data["status"] == "error"
+                assert data["phase"] == "recovery"
+                assert data["byte_complete_recovery"] is False
+
+
 if __name__ == "__main__":
     tests = [
         test_verified_duplicate_removal,
@@ -1595,6 +1751,7 @@ if __name__ == "__main__":
         test_partial_final_delete_reports_exact_integrity_and_purges_idempotently,
         test_corrupt_missing_escape_and_tampered_recovery_fail_closed,
         test_journal_and_metadata_error_paths_and_symlink_count_consistency,
+        test_purge_non_directory_finalizing_transition_and_recovery_permission_errors,
         test_agent_entry_points_are_byte_identical,
         test_manifest_hashes_match_canonical_files,
         test_ci_runs_canonical_suite_as_blocking_no_bytecode_gate,

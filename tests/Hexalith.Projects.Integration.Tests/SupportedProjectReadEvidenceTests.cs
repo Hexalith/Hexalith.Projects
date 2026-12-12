@@ -1596,7 +1596,7 @@ public sealed class SupportedProjectReadEvidenceTests
         using HttpResponseMessage unallowlistedJson = new(System.Net.HttpStatusCode.BadGateway)
         {
             Content = new StringContent(
-                $$"""{"errorCode":"not-dapr-{{secretTenant}}","title":"Unexpected {{secretTenant}} failure"}""",
+                $$"""{"errorCode":"ERR_SECRET_TENANT_TOKEN","title":"Unexpected {{secretTenant}} failure"}""",
                 System.Text.Encoding.UTF8,
                 "application/json"),
         };
@@ -1606,7 +1606,9 @@ public sealed class SupportedProjectReadEvidenceTests
         Assert.Equal(502, unallowlistedMeta.StatusCode);
         Assert.Null(unallowlistedMeta.ErrorCode);
         Assert.Null(unallowlistedMeta.ProblemTitle);
-        Assert.DoesNotContain(secretTenant, JsonSerializer.Serialize(unallowlistedMeta) + " " + unallowlistedMeta.FormatSummary(), StringComparison.Ordinal);
+        string unallowlistedText = JsonSerializer.Serialize(unallowlistedMeta) + " " + unallowlistedMeta.FormatSummary();
+        Assert.DoesNotContain(secretTenant, unallowlistedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("ERR_SECRET_TENANT_TOKEN", unallowlistedText, StringComparison.Ordinal);
 
         byte[] plainBytes = System.Text.Encoding.UTF8.GetBytes("raw html or stack trace " + secretTenant + " " + secretToken);
         using HttpResponseMessage plain500 = new(System.Net.HttpStatusCode.InternalServerError)
@@ -1756,7 +1758,7 @@ public sealed class SupportedProjectReadEvidenceTests
                     return Task.FromResult(new HttpResponseMessage(status)
                     {
                         Content = new StringContent(
-                            $$"""{"errorCode":"ERR_DAPR_AUTH","message":"denied {{secretToken}}"}""",
+                            $$"""{"errorCode":"ERR_PERMISSION_DENIED","message":"denied {{secretToken}}"}""",
                             System.Text.Encoding.UTF8,
                             "application/json"),
                     });
@@ -1773,7 +1775,7 @@ public sealed class SupportedProjectReadEvidenceTests
         Assert.Equal(1, attempts);
         Assert.Equal(0, delays);
         Assert.Contains("HTTP " + ((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture), failure.Message, StringComparison.Ordinal);
-        Assert.Contains("errorCode=ERR_DAPR_AUTH", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("errorCode=ERR_PERMISSION_DENIED", failure.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(secretToken, failure.Message, StringComparison.Ordinal);
     }
 

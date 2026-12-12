@@ -356,6 +356,75 @@ public sealed class RestrictedRebuildAndReconcileHttpTests
             .Value.ShouldNotBeNull().ProjectIds.ShouldContain(projectId);
     }
 
+    /// <summary>Verifies <see cref="ProjectReadProjectionHandler.ReconcileAsync"/> converges a missing, stale, or degraded <see cref="ProjectReadIndex"/> even when the detail record is already <see cref="EvidenceFreshnessState.Current"/>.</summary>
+    [Fact]
+    public async Task ReconcileAsyncHealsMissingOrDegradedIndexWhenDetailIsAlreadyCurrent()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        const string tenantId = "tenant-a";
+        const string projectId = "proj-index-drift";
+        ProjectionEventDto created = CreateCreatedEvent(projectId, sequence: 1, globalPosition: 8001);
+        ProjectionEventDto updated = CreateSetupUpdatedEvent(projectId, sequence: 2, globalPosition: 8002, goal: "Converged");
+        ProjectionRequest request = new(tenantId, "projects", projectId, [created, updated]);
+        ProjectReadModel currentDetail = ProjectReadModelFolder.Fold(request, null);
+        currentDetail.Freshness.ShouldBe(EvidenceFreshnessState.Current);
+
+        string detailKey = ProjectReadModelKeys.Detail(tenantId, projectId);
+        string indexKey = ProjectReadModelKeys.Index(tenantId);
+
+        // Case 1: detail is Current, but index is completely absent (null).
+        InMemoryReadModelStore missingIndexStore = new();
+        await missingIndexStore.SaveAsync(
+            ProjectReadModelKeys.StoreName,
+            detailKey,
+            currentDetail,
+            token);
+        ProjectReadProjectionHandler missingIndexHandler = new(missingIndexStore, missingIndexStore);
+
+        DomainProjectionHandlerResult healedMissing = await missingIndexHandler.ReconcileAsync(request, "dispatch-missing-index", token);
+        healedMissing.Status.ShouldBe(ProjectionDispatchStatus.Completed);
+        ReadModelEntry<ProjectReadIndex> createdIndex = await missingIndexStore.GetAsync<ProjectReadIndex>(ProjectReadModelKeys.StoreName, indexKey, token);
+        createdIndex.Value.ShouldNotBeNull();
+        createdIndex.Value.ProjectIds.ShouldBe([projectId]);
+        createdIndex.Value.GlobalPosition.ShouldBe(8002);
+        createdIndex.Value.UnavailableProjectIds.ShouldBeEmpty();
+
+        // Repeat reconcile once both detail and index are converged returns AlreadyCompleted without rewriting index.
+        DomainProjectionHandlerResult repeatAfterMissing = await missingIndexHandler.ReconcileAsync(request, "dispatch-missing-index", token);
+        repeatAfterMissing.Status.ShouldBe(ProjectionDispatchStatus.AlreadyCompleted);
+        (await missingIndexStore.GetAsync<ProjectReadIndex>(ProjectReadModelKeys.StoreName, indexKey, token)).ETag.ShouldBe(createdIndex.ETag);
+
+        // Case 2: detail is Current, but index omits projectId, lags behind GlobalPosition, and still lists projectId as unavailable.
+        InMemoryReadModelStore degradedIndexStore = new();
+        await degradedIndexStore.SaveAsync(
+            ProjectReadModelKeys.StoreName,
+            detailKey,
+            currentDetail,
+            token);
+        await degradedIndexStore.SaveAsync(
+            ProjectReadModelKeys.StoreName,
+            indexKey,
+            new ProjectReadIndex(tenantId, [], 8001, created.Timestamp)
+            {
+                UnavailableProjectIds = [projectId],
+            },
+            token);
+        ProjectReadProjectionHandler degradedIndexHandler = new(degradedIndexStore, degradedIndexStore);
+
+        DomainProjectionHandlerResult healedDegraded = await degradedIndexHandler.ReconcileAsync(request, "dispatch-degraded-index", token);
+        healedDegraded.Status.ShouldBe(ProjectionDispatchStatus.Completed);
+        ReadModelEntry<ProjectReadIndex> convergedIndex = await degradedIndexStore.GetAsync<ProjectReadIndex>(ProjectReadModelKeys.StoreName, indexKey, token);
+        convergedIndex.Value.ShouldNotBeNull();
+        convergedIndex.Value.ProjectIds.ShouldBe([projectId]);
+        convergedIndex.Value.GlobalPosition.ShouldBe(8002);
+        convergedIndex.Value.LastVerifiedAt.ShouldBe(updated.Timestamp);
+        convergedIndex.Value.UnavailableProjectIds.ShouldBeEmpty();
+
+        DomainProjectionHandlerResult repeatAfterDegraded = await degradedIndexHandler.ReconcileAsync(request, "dispatch-degraded-index", token);
+        repeatAfterDegraded.Status.ShouldBe(ProjectionDispatchStatus.AlreadyCompleted);
+        (await degradedIndexStore.GetAsync<ProjectReadIndex>(ProjectReadModelKeys.StoreName, indexKey, token)).ETag.ShouldBe(convergedIndex.ETag);
+    }
+
     private static RouteCatalogDeclaredInvocation[] LoadManifestGrants()
     {
         using JsonDocument manifest = JsonDocument.Parse(File.ReadAllBytes(

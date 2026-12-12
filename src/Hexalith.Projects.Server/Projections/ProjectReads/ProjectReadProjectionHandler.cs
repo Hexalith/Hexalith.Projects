@@ -239,11 +239,6 @@ public sealed class ProjectReadProjectionHandler(IReadModelStore store, IReadMod
                 return DomainProjectionHandlerResult.Failed(head < (prior?.Sequence ?? 0) ? "stale-replay" : "projection-unavailable");
             }
 
-            if (next == prior)
-            {
-                return recovered ? DomainProjectionHandlerResult.Completed() : DomainProjectionHandlerResult.AlreadyCompleted();
-            }
-
             string[] ids = (currentIndex?.ProjectIds ?? [])
                 .Where(id => (next.Detail is not null && !next.IsCreationAbandoned) || id != next.ProjectId)
                 .Concat(next.Detail is null || next.IsCreationAbandoned ? [] : new[] { next.ProjectId })
@@ -257,6 +252,11 @@ public sealed class ProjectReadProjectionHandler(IReadModelStore store, IReadMod
                     .Where(id => id != request.AggregateId)
                     .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
             };
+
+            if (next == prior && IndexMatches(currentIndex, index))
+            {
+                return recovered ? DomainProjectionHandlerResult.Completed() : DomainProjectionHandlerResult.AlreadyCompleted();
+            }
 
             string batchId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                 JsonSerializer.Serialize(new[] { dispatchId, detailEntry.ETag, indexEntry.ETag }, JsonOptions))));
@@ -280,6 +280,14 @@ public sealed class ProjectReadProjectionHandler(IReadModelStore store, IReadMod
 
         return DomainProjectionHandlerResult.Retryable("projection-concurrency");
     }
+
+    private static bool IndexMatches(ProjectReadIndex? current, ProjectReadIndex expected)
+        => current is not null
+            && current.TenantId == expected.TenantId
+            && current.GlobalPosition == expected.GlobalPosition
+            && current.LastVerifiedAt == expected.LastVerifiedAt
+            && current.ProjectIds.SequenceEqual(expected.ProjectIds, StringComparer.Ordinal)
+            && current.UnavailableProjectIds.SequenceEqual(expected.UnavailableProjectIds, StringComparer.Ordinal);
 
     private static ReadModelBatchConcurrency Concurrency(string? etag)
         => string.IsNullOrEmpty(etag) ? ReadModelBatchConcurrency.CreateOnly : ReadModelBatchConcurrency.Match(etag);
