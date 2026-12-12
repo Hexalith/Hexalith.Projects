@@ -10,6 +10,7 @@
                       Condition="'$(UseHexalithProjectReferences)' == 'true'" PrivateAssets="all" />
     <PackageReference Include="Hexalith.EventStore.DomainService"
                       Condition="'$(UseHexalithProjectReferences)' != 'true'" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" PrivateAssets="all" />
     <None Include="../../module/hexalith.module-manifest.v2.json" Pack="true" PackagePath="build/hexalith.module-manifest.v2.json" />
   </ItemGroup>
 </Project>
