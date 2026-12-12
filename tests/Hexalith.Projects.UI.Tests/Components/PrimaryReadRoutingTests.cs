@@ -109,7 +109,13 @@ public sealed class PrimaryReadRoutingTests : FrontComposerTestBase
         Directory.CreateDirectory(directory);
         try
         {
-            byte[] xml = Encoding.UTF8.GetBytes("<assemblies><assembly total=\"1\" passed=\"1\" failed=\"0\" skipped=\"0\" errors=\"0\" not-run=\"0\"><collection><test name=\"routing-control\" result=\"Pass\" /></collection></assembly></assemblies>");
+            string[] testNames = ProjectReadCutoverGate.Operations
+                .SelectMany(operation => ProjectReadCutoverGate.Scenarios.Select(scenario => $"routing-control:{operation}/{scenario}"))
+                .Concat(ProjectReadCutoverGate.Operations.Select(operation => $"routing-rollback:{operation}"))
+                .Concat(["routing-parity:fingerprint", "routing-parity:host", "routing-identity:opaque"])
+                .ToArray();
+            string testsXml = string.Concat(testNames.Select(name => $"<test name=\"{System.Security.SecurityElement.Escape(name)}\" result=\"Pass\" />"));
+            byte[] xml = Encoding.UTF8.GetBytes($"<assemblies><assembly total=\"{testNames.Length}\" passed=\"{testNames.Length}\" failed=\"0\" skipped=\"0\" errors=\"0\" not-run=\"0\"><collection>{testsXml}</collection></assembly></assemblies>");
             File.WriteAllBytes(Path.Combine(directory, "native.xml"), xml);
             string hash = Convert.ToHexString(SHA256.HashData(xml));
             string revision = new('a', 40), contract = new('b', 64);
@@ -118,17 +124,30 @@ public sealed class PrimaryReadRoutingTests : FrontComposerTestBase
                 ["sourceRevision"] = revision, ["contractHash"] = contract,
                 ["normalizationRevision"] = ProjectReadCutoverGate.NormalizationRevision,
                 ["contractParity"] = true, ["identityCompatibility"] = true,
+                ["contractParityProof"] = new JsonObject
+                {
+                    ["nativeXmlHash"] = hash,
+                    ["nativeTests"] = new JsonArray("routing-parity:fingerprint"),
+                    ["hostNativeXmlHash"] = hash,
+                    ["hostNativeTest"] = "routing-parity:host",
+                },
+                ["identityCompatibilityProof"] = new JsonObject
+                {
+                    ["nativeXmlHash"] = hash,
+                    ["nativeTests"] = new JsonArray("routing-identity:opaque"),
+                    ["currentUlidNativeXmlHash"] = hash,
+                },
                 ["nativeReceipts"] = new JsonArray(new JsonObject { ["path"] = "native.xml", ["sha256"] = hash }),
                 ["cases"] = new JsonArray(ProjectReadCutoverGate.Operations.SelectMany(operation => ProjectReadCutoverGate.Scenarios.Select(scenario => (JsonNode)new JsonObject
                 {
                     ["operation"] = operation, ["scenario"] = scenario, ["executed"] = true, ["passed"] = true, ["skipped"] = false,
                     ["canonicalOutput"] = true, ["independentKeys"] = true, ["exactPositions"] = true, ["cursorScope"] = true,
-                    ["isolation"] = true, ["supportedOnlyAssertions"] = true, ["noDomainWrites"] = true, ["nativeXmlHash"] = hash, ["nativeTestName"] = "routing-control",
+                    ["isolation"] = true, ["supportedOnlyAssertions"] = true, ["noDomainWrites"] = true, ["nativeXmlHash"] = hash, ["nativeTestName"] = $"routing-control:{operation}/{scenario}",
                 })).ToArray()),
                 ["legacySecurity"] = new JsonArray(ProjectReadCutoverGate.Operations.Select(operation => (JsonNode)new JsonObject
                 {
                     ["operation"] = operation, ["executed"] = true, ["passed"] = true, ["currentAuthority"] = true,
-                    ["safeMetadata"] = true, ["safeDenial"] = true, ["noDomainWrites"] = true, ["nativeXmlHash"] = hash, ["nativeTestName"] = "routing-control",
+                    ["safeMetadata"] = true, ["safeDenial"] = true, ["noDomainWrites"] = true, ["nativeXmlHash"] = hash, ["nativeTestName"] = $"routing-rollback:{operation}",
                 }).ToArray()),
             };
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(receipt);

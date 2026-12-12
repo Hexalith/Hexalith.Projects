@@ -100,6 +100,53 @@ public sealed class ReadCutoverTests
         ProjectsReadRouteSelection.Create(new ProjectsReadRoutingOptions { Mode = "Supported" }).Mode.ShouldBe("Unavailable");
     }
 
+    [Fact]
+    public void SingleTestAliasingAndMissingProofObjectsCannotActivateGate()
+    {
+        string revision = new('a', 40);
+        string hash = new('b', 64);
+        var cases = ProjectReadCutoverGate.Operations
+            .SelectMany(operation => ProjectReadCutoverGate.Scenarios.Select(scenario => new
+            {
+                operation,
+                scenario,
+                executed = true,
+                passed = true,
+                skipped = false,
+                canonicalOutput = true,
+                independentKeys = true,
+                exactPositions = true,
+                cursorScope = true,
+                isolation = true,
+                supportedOnlyAssertions = true,
+                noDomainWrites = true,
+                nativeXmlHash = hash,
+                nativeTestName = "single-shared-test",
+            })).ToArray();
+        using JsonDocument aliased = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            normalizationRevision = ProjectReadCutoverGate.NormalizationRevision,
+            sourceRevision = revision,
+            contractHash = hash,
+            contractParity = true,
+            identityCompatibility = true,
+            contractParityProof = new
+            {
+                nativeXmlHash = hash,
+                nativeTests = new[] { "parity-test" },
+                hostNativeXmlHash = hash,
+                hostNativeTest = "host-parity-test",
+            },
+            identityCompatibilityProof = new
+            {
+                nativeXmlHash = hash,
+                nativeTests = new[] { "identity-test" },
+            },
+            cases,
+        }));
+        ProjectReadCutoverGate.CanActivate(aliased.RootElement, revision, hash).ShouldBeFalse();
+    }
+
     [Theory]
     [InlineData("reference_unavailable", "ReferenceUnavailable")]
     [InlineData("owner_read_unverified", "OwnerReadUnverified")]

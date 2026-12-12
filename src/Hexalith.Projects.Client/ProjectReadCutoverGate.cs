@@ -33,10 +33,12 @@ public static class ProjectReadCutoverGate
             || !HasString(evidence, "sourceRevision", revision) || !IsDigest(revision, 40)
             || !HasString(evidence, "contractHash", contractHash) || !IsDigest(contractHash, 64)
             || !HasTrue(evidence, "contractParity") || !HasTrue(evidence, "identityCompatibility")
+            || !HasValidContractParityProof(evidence) || !HasValidIdentityCompatibilityProof(evidence)
             || !evidence.TryGetProperty("cases", out JsonElement cases) || cases.ValueKind != JsonValueKind.Array)
             return false;
 
         var required = Operations.SelectMany(operation => Scenarios.Select(scenario => operation + "/" + scenario)).ToHashSet(StringComparer.Ordinal);
+        var usedTests = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement cell in cases.EnumerateArray())
         {
             if (!TryString(cell, "operation", out string? operation) || !TryString(cell, "scenario", out string? scenario)
@@ -46,7 +48,8 @@ public static class ProjectReadCutoverGate
                 || !HasTrue(cell, "canonicalOutput") || !HasTrue(cell, "independentKeys")
                 || !HasTrue(cell, "exactPositions") || !HasTrue(cell, "cursorScope")
                 || !HasTrue(cell, "isolation") || !HasTrue(cell, "supportedOnlyAssertions") || !HasTrue(cell, "noDomainWrites")
-                || !TryString(cell, "nativeXmlHash", out string? xmlHash) || !IsDigest(xmlHash, 64)) return false;
+                || !TryString(cell, "nativeXmlHash", out string? xmlHash) || !IsDigest(xmlHash, 64)
+                || !TryString(cell, "nativeTestName", out string? testName) || !usedTests.Add(testName!)) return false;
         }
         return required.Count == 0;
     }
@@ -61,15 +64,62 @@ public static class ProjectReadCutoverGate
             || !evidence.TryGetProperty("legacySecurity", out JsonElement slices) || slices.ValueKind != JsonValueKind.Array)
             return false;
         var required = Operations.ToHashSet(StringComparer.Ordinal);
+        var usedTests = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement slice in slices.EnumerateArray())
         {
             if (!TryString(slice, "operation", out string? operation) || !required.Remove(operation!)
                 || !HasTrue(slice, "executed") || !HasTrue(slice, "passed")
                 || !HasTrue(slice, "currentAuthority") || !HasTrue(slice, "safeMetadata")
                 || !HasTrue(slice, "safeDenial") || !HasTrue(slice, "noDomainWrites")
-                || !TryString(slice, "nativeXmlHash", out string? xmlHash) || !IsDigest(xmlHash, 64)) return false;
+                || !TryString(slice, "nativeXmlHash", out string? xmlHash) || !IsDigest(xmlHash, 64)
+                || !TryString(slice, "nativeTestName", out string? testName) || !usedTests.Add(testName!)) return false;
         }
         return required.Count == 0;
+    }
+
+    private static bool HasValidContractParityProof(JsonElement evidence)
+    {
+        if (evidence.ValueKind != JsonValueKind.Object
+            || !evidence.TryGetProperty("contractParityProof", out JsonElement proof)
+            || proof.ValueKind != JsonValueKind.Object)
+            return false;
+        return TryString(proof, "nativeXmlHash", out string? xmlHash) && IsDigest(xmlHash, 64)
+            && HasDistinctStringArray(proof, "nativeTests")
+            && TryString(proof, "hostNativeXmlHash", out string? hostXmlHash) && IsDigest(hostXmlHash, 64)
+            && TryString(proof, "hostNativeTest", out _);
+    }
+
+    private static bool HasValidIdentityCompatibilityProof(JsonElement evidence)
+    {
+        if (evidence.ValueKind != JsonValueKind.Object
+            || !evidence.TryGetProperty("identityCompatibilityProof", out JsonElement proof)
+            || proof.ValueKind != JsonValueKind.Object)
+            return false;
+        if (!TryString(proof, "nativeXmlHash", out string? xmlHash) || !IsDigest(xmlHash, 64)
+            || !HasDistinctStringArray(proof, "nativeTests"))
+            return false;
+        if (proof.TryGetProperty("currentUlidNativeXmlHash", out JsonElement ulidHash))
+        {
+            if (ulidHash.ValueKind != JsonValueKind.String || !IsDigest(ulidHash.GetString(), 64))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool HasDistinctStringArray(JsonElement value, string name)
+    {
+        if (value.ValueKind != JsonValueKind.Object
+            || !value.TryGetProperty(name, out JsonElement items)
+            || items.ValueKind != JsonValueKind.Array)
+            return false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement item in items.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String) return false;
+            string? text = item.GetString();
+            if (string.IsNullOrWhiteSpace(text) || !seen.Add(text)) return false;
+        }
+        return seen.Count > 0;
     }
 
     private static bool HasString(JsonElement value, string name, string expected)

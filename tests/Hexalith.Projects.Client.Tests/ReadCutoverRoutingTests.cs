@@ -28,23 +28,23 @@ public sealed class ReadCutoverRoutingTests
         Directory.CreateDirectory(directory);
         try
         {
-            string xml = "<assemblies><assembly total=\"1\" passed=\"1\" failed=\"0\" skipped=\"0\" errors=\"0\" not-run=\"0\"><collection><test name=\"control\" result=\"Pass\" /></collection></assembly></assemblies>";
+            string xml = BuildNativeXml(AllPassingTestNames());
+            int total = AllPassingTestNames().Count;
             xml = fault switch
             {
-                "inconsistent-total" => xml.Replace("total=\"1\"", "total=\"2\"", StringComparison.Ordinal),
+                "inconsistent-total" => xml.Replace($"total=\"{total}\"", $"total=\"{total + 1}\"", StringComparison.Ordinal),
                 "not-run" => xml.Replace("not-run=\"0\"", "not-run=\"1\"", StringComparison.Ordinal),
                 "missing-not-run" => xml.Replace(" not-run=\"0\"", string.Empty, StringComparison.Ordinal),
-                "inconsistent-passed" => xml.Replace("passed=\"1\"", "passed=\"0\"", StringComparison.Ordinal),
+                "inconsistent-passed" => xml.Replace($"passed=\"{total}\"", $"passed=\"{total - 1}\"", StringComparison.Ordinal),
                 _ => xml,
             };
             byte[] xmlBytes = System.Text.Encoding.UTF8.GetBytes(xml);
             File.WriteAllBytes(Path.Combine(directory, "native.xml"), xmlBytes);
             string xmlHash = Convert.ToHexString(SHA256.HashData(xmlBytes));
-            JsonObject evidence = Evidence();
+            JsonObject evidence = Evidence(xmlHash);
             evidence["nativeReceipts"] = new JsonArray(new JsonObject { ["path"] = "native.xml", ["sha256"] = xmlHash });
             if (fault == "null-receipt") ((JsonArray)evidence["nativeReceipts"]!)[0] = null;
             if (fault == "boolean-receipt") ((JsonArray)evidence["nativeReceipts"]!)[0] = true;
-            foreach (JsonNode? cell in (JsonArray)evidence["cases"]!) { cell!["nativeXmlHash"] = xmlHash; cell["nativeTestName"] = "control"; }
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(evidence);
             string path = Path.Combine(directory, "receipt.json");
             File.WriteAllBytes(path, bytes);
@@ -113,12 +113,11 @@ public sealed class ReadCutoverRoutingTests
         Directory.CreateDirectory(directory);
         try
         {
-            JsonObject evidence = Evidence();
-            byte[] xml = System.Text.Encoding.UTF8.GetBytes("<assemblies><assembly total=\"1\" passed=\"1\" failed=\"0\" skipped=\"0\" errors=\"0\" not-run=\"0\"><collection><test name=\"synthetic-control\" result=\"Pass\" /></collection></assembly></assemblies>");
+            byte[] xml = System.Text.Encoding.UTF8.GetBytes(BuildNativeXml(AllPassingTestNames()));
             File.WriteAllBytes(Path.Combine(directory, "native.xml"), xml);
             string xmlHash = Convert.ToHexString(SHA256.HashData(xml));
+            JsonObject evidence = Evidence(xmlHash);
             evidence["nativeReceipts"] = new JsonArray(new JsonObject { ["path"] = "native.xml", ["sha256"] = xmlHash });
-            foreach (JsonNode? cell in (JsonArray)evidence["cases"]!) { cell!["nativeXmlHash"] = xmlHash; cell["nativeTestName"] = "synthetic-control"; }
             string path = Path.Combine(directory, "receipt.json");
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(evidence);
             File.WriteAllBytes(path, bytes);
@@ -136,7 +135,7 @@ public sealed class ReadCutoverRoutingTests
             evidence["legacySecurity"] = new JsonArray(ProjectReadCutoverGate.Operations.Select(operation => (JsonNode)new JsonObject
             {
                 ["operation"] = operation, ["executed"] = true, ["passed"] = true, ["currentAuthority"] = true,
-                ["safeMetadata"] = true, ["safeDenial"] = true, ["noDomainWrites"] = true, ["nativeXmlHash"] = xmlHash, ["nativeTestName"] = "synthetic-control",
+                ["safeMetadata"] = true, ["safeDenial"] = true, ["noDomainWrites"] = true, ["nativeXmlHash"] = xmlHash, ["nativeTestName"] = "rollback:" + operation,
             }).ToArray());
             bytes = JsonSerializer.SerializeToUtf8Bytes(evidence);
             File.WriteAllBytes(path, bytes);
@@ -157,7 +156,22 @@ public sealed class ReadCutoverRoutingTests
     [InlineData("receipt-hash", "native-receipts-rejected")]
     [InlineData("receipt-traversal", "native-receipts-rejected")]
     [InlineData("duplicate-property", "duplicate-evidence-property")]
-    [InlineData("missing-test-name", "native-receipts-rejected")]
+    [InlineData("missing-test-name", "supported-gate-rejected")]
+    [InlineData("unmatched-test-name", "native-receipts-rejected")]
+    [InlineData("aliased-cell-test", "supported-gate-rejected")]
+    [InlineData("single-test-all-cells", "supported-gate-rejected")]
+    [InlineData("missing-contract-parity-proof", "supported-gate-rejected")]
+    [InlineData("empty-contract-parity-tests", "supported-gate-rejected")]
+    [InlineData("duplicate-contract-parity-tests", "supported-gate-rejected")]
+    [InlineData("mismatched-contract-parity-hash", "native-receipts-rejected")]
+    [InlineData("unmatched-contract-parity-test", "native-receipts-rejected")]
+    [InlineData("unmatched-host-parity-test", "native-receipts-rejected")]
+    [InlineData("missing-identity-proof", "supported-gate-rejected")]
+    [InlineData("empty-identity-tests", "supported-gate-rejected")]
+    [InlineData("malformed-ulid-hash", "supported-gate-rejected")]
+    [InlineData("mismatched-identity-hash", "native-receipts-rejected")]
+    [InlineData("unmatched-identity-test", "native-receipts-rejected")]
+    [InlineData("unverified-ulid-hash", "native-receipts-rejected")]
     [InlineData("contractParity", "supported-gate-rejected")]
     [InlineData("identityCompatibility", "supported-gate-rejected")]
     [InlineData("mode-case", "invalid-mode")]
@@ -170,15 +184,32 @@ public sealed class ReadCutoverRoutingTests
         Directory.CreateDirectory(directory);
         try
         {
-            byte[] xml = System.Text.Encoding.UTF8.GetBytes("<assemblies><assembly total=\"1\" passed=\"1\" failed=\"0\" skipped=\"0\" errors=\"0\" not-run=\"0\"><collection><test name=\"control\" result=\"Pass\" /></collection></assembly></assemblies>");
+            byte[] xml = System.Text.Encoding.UTF8.GetBytes(BuildNativeXml(AllPassingTestNames()));
             File.WriteAllBytes(Path.Combine(directory, "native.xml"), xml);
             string hash = Convert.ToHexString(SHA256.HashData(xml));
-            JsonObject evidence = Evidence();
+            JsonObject evidence = Evidence(hash);
             evidence["nativeReceipts"] = new JsonArray(new JsonObject { ["path"] = "native.xml", ["sha256"] = hash });
-            foreach (JsonNode? cell in (JsonArray)evidence["cases"]!) { cell!["nativeXmlHash"] = hash; cell["nativeTestName"] = "control"; }
             if (fault == "receipt-hash") evidence["nativeReceipts"]![0]!["sha256"] = new string('c', 64);
             if (fault == "receipt-traversal") evidence["nativeReceipts"]![0]!["path"] = "../native.xml";
             if (fault == "missing-test-name") ((JsonObject)evidence["cases"]![0]!).Remove("nativeTestName");
+            if (fault == "unmatched-test-name") evidence["cases"]![0]!["nativeTestName"] = "absent-native-test";
+            if (fault == "aliased-cell-test") evidence["cases"]![1]!["nativeTestName"] = evidence["cases"]![0]!["nativeTestName"]!.GetValue<string>();
+            if (fault == "single-test-all-cells")
+            {
+                foreach (JsonNode? cell in (JsonArray)evidence["cases"]!) cell!["nativeTestName"] = "cell:list/complete";
+            }
+            if (fault == "missing-contract-parity-proof") evidence.Remove("contractParityProof");
+            if (fault == "empty-contract-parity-tests") evidence["contractParityProof"]!["nativeTests"] = new JsonArray();
+            if (fault == "duplicate-contract-parity-tests") evidence["contractParityProof"]!["nativeTests"] = new JsonArray("parity:fingerprint", "parity:fingerprint");
+            if (fault == "mismatched-contract-parity-hash") evidence["contractParityProof"]!["nativeXmlHash"] = new string('d', 64);
+            if (fault == "unmatched-contract-parity-test") evidence["contractParityProof"]!["nativeTests"] = new JsonArray("parity:absent");
+            if (fault == "unmatched-host-parity-test") evidence["contractParityProof"]!["hostNativeTest"] = "parity:host-absent";
+            if (fault == "missing-identity-proof") evidence.Remove("identityCompatibilityProof");
+            if (fault == "empty-identity-tests") evidence["identityCompatibilityProof"]!["nativeTests"] = new JsonArray();
+            if (fault == "malformed-ulid-hash") evidence["identityCompatibilityProof"]!["currentUlidNativeXmlHash"] = "not-a-digest";
+            if (fault == "mismatched-identity-hash") evidence["identityCompatibilityProof"]!["nativeXmlHash"] = new string('e', 64);
+            if (fault == "unmatched-identity-test") evidence["identityCompatibilityProof"]!["nativeTests"] = new JsonArray("identity:absent");
+            if (fault == "unverified-ulid-hash") evidence["identityCompatibilityProof"]!["currentUlidNativeXmlHash"] = new string('f', 64);
             if (fault is "contractParity" or "identityCompatibility") evidence[fault] = false;
             string json = evidence.ToJsonString();
             if (fault == "duplicate-property") json = json.Insert(1, "\"contractParity\":true,");
@@ -198,21 +229,89 @@ public sealed class ReadCutoverRoutingTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Fact]
+    public void RollbackRejectsSingleTestAliasingAcrossLegacySlices()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "story67-rollback-alias-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            byte[] xml = System.Text.Encoding.UTF8.GetBytes(BuildNativeXml(AllPassingTestNames()));
+            File.WriteAllBytes(Path.Combine(directory, "native.xml"), xml);
+            string hash = Convert.ToHexString(SHA256.HashData(xml));
+            JsonObject evidence = new()
+            {
+                ["sourceRevision"] = Revision,
+                ["nativeReceipts"] = new JsonArray(new JsonObject { ["path"] = "native.xml", ["sha256"] = hash }),
+                ["legacySecurity"] = new JsonArray(ProjectReadCutoverGate.Operations.Select(operation => (JsonNode)new JsonObject
+                {
+                    ["operation"] = operation, ["executed"] = true, ["passed"] = true, ["currentAuthority"] = true,
+                    ["safeMetadata"] = true, ["safeDenial"] = true, ["noDomainWrites"] = true, ["nativeXmlHash"] = hash, ["nativeTestName"] = "rollback:list",
+                }).ToArray()),
+            };
+            using (JsonDocument parsed = JsonDocument.Parse(evidence.ToJsonString()))
+            {
+                ProjectReadCutoverGate.CanRollback(parsed.RootElement, Revision).ShouldBeFalse();
+            }
+
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(evidence);
+            string path = Path.Combine(directory, "receipt.json");
+            File.WriteAllBytes(path, bytes);
+            ProjectsReadRouteSelection selected = ProjectsReadRouteSelection.Create(new ProjectsReadRoutingOptions
+            {
+                Mode = "LegacyRollback",
+                EvidencePath = path,
+                EvidenceHash = Convert.ToHexString(SHA256.HashData(bytes)),
+                SourceRevision = Revision,
+            });
+            selected.Mode.ShouldBe("Unavailable");
+            selected.RefusalReason.ShouldBe("legacy-security-rejected");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private static bool Activate(JsonObject evidence)
     {
         using JsonDocument parsed = JsonDocument.Parse(evidence.ToJsonString());
         return ProjectReadCutoverGate.CanActivate(parsed.RootElement, Revision, Contract);
     }
 
-    private static JsonObject Evidence() => new()
+    private static IReadOnlyList<string> AllPassingTestNames()
+        => ProjectReadCutoverGate.Operations
+            .SelectMany(operation => ProjectReadCutoverGate.Scenarios.Select(scenario => $"cell:{operation}/{scenario}"))
+            .Concat(ProjectReadCutoverGate.Operations.Select(operation => $"rollback:{operation}"))
+            .Concat(["parity:fingerprint", "parity:host", "identity:opaque"])
+            .ToArray();
+
+    private static string BuildNativeXml(IReadOnlyList<string> testNames)
+    {
+        string tests = string.Concat(testNames.Select(name => $"<test name=\"{System.Security.SecurityElement.Escape(name)}\" result=\"Pass\" />"));
+        return $"<assemblies><assembly total=\"{testNames.Count}\" passed=\"{testNames.Count}\" failed=\"0\" skipped=\"0\" errors=\"0\" not-run=\"0\"><collection>{tests}</collection></assembly></assemblies>";
+    }
+
+    private static JsonObject Evidence(string xmlHash = Contract) => new()
     {
         ["normalizationRevision"] = ProjectReadCutoverGate.NormalizationRevision, ["sourceRevision"] = Revision,
         ["contractHash"] = Contract, ["contractParity"] = true, ["identityCompatibility"] = true,
+        ["contractParityProof"] = new JsonObject
+        {
+            ["nativeXmlHash"] = xmlHash,
+            ["nativeTests"] = new JsonArray("parity:fingerprint"),
+            ["hostNativeXmlHash"] = xmlHash,
+            ["hostNativeTest"] = "parity:host",
+        },
+        ["identityCompatibilityProof"] = new JsonObject
+        {
+            ["nativeXmlHash"] = xmlHash,
+            ["nativeTests"] = new JsonArray("identity:opaque"),
+            ["currentUlidNativeXmlHash"] = xmlHash,
+        },
         ["cases"] = new JsonArray(ProjectReadCutoverGate.Operations.SelectMany(operation => ProjectReadCutoverGate.Scenarios.Select(scenario => (JsonNode)new JsonObject
         {
             ["operation"] = operation, ["scenario"] = scenario, ["executed"] = true, ["passed"] = true, ["skipped"] = false,
             ["canonicalOutput"] = true, ["independentKeys"] = true, ["exactPositions"] = true,
-            ["cursorScope"] = true, ["isolation"] = true, ["supportedOnlyAssertions"] = true, ["noDomainWrites"] = true, ["nativeXmlHash"] = Contract,
+            ["cursorScope"] = true, ["isolation"] = true, ["supportedOnlyAssertions"] = true, ["noDomainWrites"] = true,
+            ["nativeXmlHash"] = xmlHash, ["nativeTestName"] = $"cell:{operation}/{scenario}",
         })).ToArray()),
     };
 }
