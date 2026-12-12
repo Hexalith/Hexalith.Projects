@@ -147,6 +147,93 @@ public sealed class ReadCutoverTests
         ProjectReadCutoverGate.CanActivate(aliased.RootElement, revision, hash).ShouldBeFalse();
     }
 
+    [Fact]
+    public void IntrinsicRuntimeIdentityBindsCompiledContractSpineAndRejectsStaleConfiguration()
+    {
+        ProjectsReadIntrinsicIdentity current = ProjectsReadIntrinsicIdentity.Current;
+        current.ContractHash.ShouldBe(Hexalith.Projects.Client.Generated.HexalithProjectsGeneratedArtifacts.ContractSpineSha256);
+        current.DependencyFingerprints.Keys.ShouldContain("Hexalith.Projects.Client");
+        current.DependencyFingerprints.Keys.ShouldContain("Hexalith.Projects.Contracts");
+        current.DependencyFingerprints.Keys.ShouldContain("Hexalith.EventStore.Client");
+        current.DependencyFingerprints.Keys.ShouldContain("Hexalith.EventStore.Contracts");
+
+        string directory = Path.Combine(Path.GetTempPath(), "story67-server-intrinsic-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string[] testNames = ProjectReadCutoverGate.Operations
+                .SelectMany(operation => ProjectReadCutoverGate.Scenarios.Select(scenario => $"server-cell:{operation}/{scenario}"))
+                .Concat(["server-parity:fingerprint", "server-parity:host", "server-identity:opaque"])
+                .ToArray();
+            string testsXml = string.Concat(testNames.Select(name => $"<test name=\"{System.Security.SecurityElement.Escape(name)}\" result=\"Pass\" />"));
+            byte[] xml = System.Text.Encoding.UTF8.GetBytes(
+                $"<assemblies><assembly total=\"{testNames.Length}\" passed=\"{testNames.Length}\" failed=\"0\" skipped=\"0\" errors=\"0\" not-run=\"0\"><collection>{testsXml}</collection></assembly></assemblies>");
+            File.WriteAllBytes(Path.Combine(directory, "native.xml"), xml);
+            string xmlHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(xml));
+            string staleRevision = new('a', 40);
+            string staleContract = new('b', 64);
+
+            string receiptJson = JsonSerializer.Serialize(new
+            {
+                normalizationRevision = ProjectReadCutoverGate.NormalizationRevision,
+                sourceRevision = staleRevision,
+                contractHash = staleContract,
+                contractParity = true,
+                identityCompatibility = true,
+                dependencyFingerprints = current.DependencyFingerprints,
+                contractParityProof = new
+                {
+                    nativeXmlHash = xmlHash,
+                    nativeTests = new[] { "server-parity:fingerprint" },
+                    hostNativeXmlHash = xmlHash,
+                    hostNativeTest = "server-parity:host",
+                },
+                identityCompatibilityProof = new
+                {
+                    nativeXmlHash = xmlHash,
+                    nativeTests = new[] { "server-identity:opaque" },
+                },
+                nativeReceipts = new[] { new { path = "native.xml", sha256 = xmlHash } },
+                cases = ProjectReadCutoverGate.Operations
+                    .SelectMany(operation => ProjectReadCutoverGate.Scenarios.Select(scenario => new
+                    {
+                        operation,
+                        scenario,
+                        executed = true,
+                        passed = true,
+                        skipped = false,
+                        canonicalOutput = true,
+                        independentKeys = true,
+                        exactPositions = true,
+                        cursorScope = true,
+                        isolation = true,
+                        supportedOnlyAssertions = true,
+                        noDomainWrites = true,
+                        nativeXmlHash = xmlHash,
+                        nativeTestName = $"server-cell:{operation}/{scenario}",
+                    })).ToArray(),
+            });
+            byte[] receiptBytes = System.Text.Encoding.UTF8.GetBytes(receiptJson);
+            string receiptPath = Path.Combine(directory, "receipt.json");
+            File.WriteAllBytes(receiptPath, receiptBytes);
+
+            ProjectsReadRouteSelection selection = ProjectsReadRouteSelection.Create(new ProjectsReadRoutingOptions
+            {
+                Mode = "Supported",
+                EvidencePath = receiptPath,
+                EvidenceHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(receiptBytes)),
+                SourceRevision = staleRevision,
+                ContractHash = staleContract,
+            });
+            selection.Mode.ShouldBe("Unavailable");
+            selection.RefusalReason.ShouldBeOneOf("intrinsic-revision-mismatch", "intrinsic-revision-unavailable");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("reference_unavailable", "ReferenceUnavailable")]
     [InlineData("owner_read_unverified", "OwnerReadUnverified")]

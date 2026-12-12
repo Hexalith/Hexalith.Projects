@@ -20,6 +20,17 @@ using Xunit;
 
 public sealed class PrimaryReadRoutingTests : FrontComposerTestBase
 {
+    private static readonly ProjectsReadIntrinsicIdentity SyntheticIntrinsicIdentity = new(
+        new string('a', 40),
+        new string('b', 64),
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Hexalith.Projects.Client"] = new('1', 64),
+            ["Hexalith.Projects.Contracts"] = new('2', 64),
+            ["Hexalith.EventStore.Client"] = new('3', 64),
+            ["Hexalith.EventStore.Contracts"] = new('4', 64),
+        });
+
     [Fact]
     public void MissingEvidenceRendersUnavailableWithoutCallingEitherReader()
     {
@@ -28,6 +39,26 @@ public sealed class PrimaryReadRoutingTests : FrontComposerTestBase
         page.Markup.ShouldContain("Project reads are unavailable");
         page.FindComponents<ProjectDiagnostics>().ShouldBeEmpty();
         page.FindComponents<LegacyProjectDiagnostics>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void StaleReceiptWithMatchingStaleOptionsRendersUnavailableWithoutCallingEitherReader()
+    {
+        ProjectsReadRouteSelection selected = CreateSelection("Supported", intrinsicIdentity: null);
+        selected.Mode.ShouldBe("Unavailable");
+        selected.RefusalReason.ShouldBeOneOf("intrinsic-revision-mismatch", "intrinsic-revision-unavailable");
+        Services.AddSingleton(selected);
+        IProjectDetailSource supported = Substitute.For<IProjectDetailSource>();
+        ILegacyProjectDetailSource legacy = Substitute.For<ILegacyProjectDetailSource>();
+        Services.AddSingleton(supported);
+        Services.AddSingleton(legacy);
+
+        var page = Render<PrimaryProjectDiagnostics>(parameters => parameters.Add(component => component.ProjectId, "opaque-id"));
+        page.Markup.ShouldContain("Project reads are unavailable");
+        page.FindComponents<ProjectDiagnostics>().ShouldBeEmpty();
+        page.FindComponents<LegacyProjectDiagnostics>().ShouldBeEmpty();
+        supported.ReceivedCalls().ShouldBeEmpty();
+        legacy.ReceivedCalls().ShouldBeEmpty();
     }
 
     [Theory]
@@ -105,6 +136,13 @@ public sealed class PrimaryReadRoutingTests : FrontComposerTestBase
 
     private static ProjectsReadRouteSelection Selection(string mode)
     {
+        ProjectsReadRouteSelection selected = CreateSelection(mode, SyntheticIntrinsicIdentity);
+        selected.Mode.ShouldBe(mode);
+        return selected;
+    }
+
+    private static ProjectsReadRouteSelection CreateSelection(string mode, ProjectsReadIntrinsicIdentity? intrinsicIdentity)
+    {
         string directory = Path.Combine(Path.GetTempPath(), "story67-ui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
@@ -119,11 +157,18 @@ public sealed class PrimaryReadRoutingTests : FrontComposerTestBase
             File.WriteAllBytes(Path.Combine(directory, "native.xml"), xml);
             string hash = Convert.ToHexString(SHA256.HashData(xml));
             string revision = new('a', 40), contract = new('b', 64);
+            JsonObject dependencyFingerprints = new();
+            foreach (KeyValuePair<string, string> pair in SyntheticIntrinsicIdentity.DependencyFingerprints)
+            {
+                dependencyFingerprints[pair.Key] = pair.Value;
+            }
+
             JsonObject receipt = new()
             {
                 ["sourceRevision"] = revision, ["contractHash"] = contract,
                 ["normalizationRevision"] = ProjectReadCutoverGate.NormalizationRevision,
                 ["contractParity"] = true, ["identityCompatibility"] = true,
+                ["dependencyFingerprints"] = dependencyFingerprints,
                 ["contractParityProof"] = new JsonObject
                 {
                     ["nativeXmlHash"] = hash,
@@ -153,12 +198,13 @@ public sealed class PrimaryReadRoutingTests : FrontComposerTestBase
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(receipt);
             string path = Path.Combine(directory, "receipt.json");
             File.WriteAllBytes(path, bytes);
-            ProjectsReadRouteSelection selected = ProjectsReadRouteSelection.Create(new ProjectsReadRoutingOptions
+            ProjectsReadRoutingOptions options = new()
             {
                 Mode = mode, EvidencePath = path, EvidenceHash = Convert.ToHexString(SHA256.HashData(bytes)), SourceRevision = revision, ContractHash = contract,
-            });
-            selected.Mode.ShouldBe(mode);
-            return selected;
+            };
+            return intrinsicIdentity is null
+                ? ProjectsReadRouteSelection.Create(options)
+                : ProjectsReadRouteSelection.Create(options, intrinsicIdentity);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

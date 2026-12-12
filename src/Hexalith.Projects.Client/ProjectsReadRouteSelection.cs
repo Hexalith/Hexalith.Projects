@@ -24,8 +24,16 @@ public sealed class ProjectsReadRouteSelection
     /// <param name="options">The single startup configuration choice and evidence binding.</param>
     /// <returns>An immutable selection without automatic fallback.</returns>
     public static ProjectsReadRouteSelection Create(ProjectsReadRoutingOptions options)
+        => Create(options, ProjectsReadIntrinsicIdentity.Current);
+
+    /// <summary>Loads bounded, hash-bound evidence verified against an explicit intrinsic runtime identity.</summary>
+    /// <param name="options">The single startup configuration choice and evidence binding.</param>
+    /// <param name="intrinsicIdentity">The compiled contract, running assembly revision, and dependency assembly fingerprints.</param>
+    /// <returns>An immutable selection without automatic fallback.</returns>
+    public static ProjectsReadRouteSelection Create(ProjectsReadRoutingOptions options, ProjectsReadIntrinsicIdentity intrinsicIdentity)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(intrinsicIdentity);
         if (options.Mode == "Unavailable") return new("Unavailable", "configured-unavailable");
         if (options.Mode is not ("Supported" or "LegacyRollback")) return new("Unavailable", "invalid-mode");
         if (string.IsNullOrWhiteSpace(options.EvidencePath) || string.IsNullOrWhiteSpace(options.EvidenceHash)
@@ -46,8 +54,12 @@ public sealed class ProjectsReadRouteSelection
                 ? ProjectReadCutoverGate.CanActivate(document.RootElement, options.SourceRevision, options.ContractHash ?? string.Empty)
                 : ProjectReadCutoverGate.CanRollback(document.RootElement, options.SourceRevision);
             if (!eligible) return new("Unavailable", options.Mode == "Supported" ? "supported-gate-rejected" : "legacy-security-rejected");
-            return ValidateNativeReceipts(document.RootElement, options.EvidencePath, options.Mode)
-                ? new(options.Mode) : new("Unavailable", "native-receipts-rejected");
+            if (!ValidateNativeReceipts(document.RootElement, options.EvidencePath, options.Mode))
+                return new("Unavailable", "native-receipts-rejected");
+            string? intrinsicRefusal = ValidateIntrinsicIdentity(document.RootElement, options, intrinsicIdentity);
+            return intrinsicRefusal is null
+                ? new(options.Mode)
+                : new("Unavailable", intrinsicRefusal);
         }
         catch (FileNotFoundException) { return new("Unavailable", "evidence-file-missing"); }
         catch (DirectoryNotFoundException) { return new("Unavailable", "evidence-directory-missing"); }
@@ -57,6 +69,75 @@ public sealed class ProjectsReadRouteSelection
         catch (ArgumentException) { return new("Unavailable", "invalid-evidence-path"); }
         catch (IOException) { return new("Unavailable", "evidence-read-failed"); }
     }
+
+    private static string? ValidateIntrinsicIdentity(
+        JsonElement evidence,
+        ProjectsReadRoutingOptions options,
+        ProjectsReadIntrinsicIdentity intrinsicIdentity)
+    {
+        if (!IsHexDigest(intrinsicIdentity.SourceRevision, 40))
+        {
+            return "intrinsic-revision-unavailable";
+        }
+
+        if (!string.Equals(options.SourceRevision, intrinsicIdentity.SourceRevision, StringComparison.OrdinalIgnoreCase)
+            || !evidence.TryGetProperty("sourceRevision", out JsonElement receiptRevision)
+            || receiptRevision.ValueKind != JsonValueKind.String
+            || !string.Equals(receiptRevision.GetString(), intrinsicIdentity.SourceRevision, StringComparison.OrdinalIgnoreCase))
+        {
+            return "intrinsic-revision-mismatch";
+        }
+
+        if (options.Mode == "Supported")
+        {
+            if (!IsHexDigest(intrinsicIdentity.ContractHash, 64))
+            {
+                return "intrinsic-contract-unavailable";
+            }
+
+            if (!string.Equals(options.ContractHash, intrinsicIdentity.ContractHash, StringComparison.OrdinalIgnoreCase)
+                || !evidence.TryGetProperty("contractHash", out JsonElement receiptContract)
+                || receiptContract.ValueKind != JsonValueKind.String
+                || !string.Equals(receiptContract.GetString(), intrinsicIdentity.ContractHash, StringComparison.OrdinalIgnoreCase))
+            {
+                return "intrinsic-contract-mismatch";
+            }
+        }
+
+        if (intrinsicIdentity.DependencyFingerprints is null
+            || intrinsicIdentity.DependencyFingerprints.Count == 0
+            || intrinsicIdentity.DependencyFingerprints.Any(static pair => string.IsNullOrWhiteSpace(pair.Key) || !IsHexDigest(pair.Value, 64)))
+        {
+            return "intrinsic-dependency-unavailable";
+        }
+
+        if (!evidence.TryGetProperty("dependencyFingerprints", out JsonElement receiptDependencies)
+            || receiptDependencies.ValueKind != JsonValueKind.Object)
+        {
+            return "intrinsic-dependency-missing";
+        }
+
+        foreach (KeyValuePair<string, string> required in intrinsicIdentity.DependencyFingerprints)
+        {
+            if (!receiptDependencies.TryGetProperty(required.Key, out JsonElement actual)
+                || actual.ValueKind != JsonValueKind.String)
+            {
+                return "intrinsic-dependency-missing";
+            }
+
+            string? actualValue = actual.GetString();
+            if (!IsHexDigest(actualValue, 64)
+                || !string.Equals(actualValue, required.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                return "intrinsic-dependency-mismatch";
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsHexDigest(string? value, int length)
+        => value?.Length == length && value.All(Uri.IsHexDigit);
 
     private static bool ValidateNativeReceipts(JsonElement evidence, string evidencePath, string mode)
     {

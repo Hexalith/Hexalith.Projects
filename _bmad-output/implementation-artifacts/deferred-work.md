@@ -1838,7 +1838,8 @@ archived: 2026-12-03
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: Bind released read-cutover evidence to intrinsic running application, contract and dependency fingerprints before production adoption.
   evidence: The source-only gate compares receipt identity with operator-supplied startup configuration; retaining both an old receipt and its old configuration after binary replacement can still qualify. Current local proof verifies exact source hashes, and no deployed acceptance is claimed.
-  status: open
+  status: done 2026-12-12
+  resolution: Added `ProjectsReadIntrinsicIdentity` (`src/Hexalith.Projects.Client/ProjectsReadIntrinsicIdentity.cs`) capturing the compiled `HexalithProjectsGeneratedArtifacts.ContractSpineSha256`, embedded 40-hex Git revision from the running entry/client assembly, and SHA-256 image fingerprints of the entry assembly plus core read-cutover dependency assemblies (`Hexalith.Projects.Client`, `Hexalith.Projects.Contracts`, `Hexalith.EventStore.Client`, `Hexalith.EventStore.Contracts`). Updated `ProjectsReadRouteSelection.Create` to verify receipt `sourceRevision`, `contractHash` (for `Supported`), and `dependencyFingerprints` against the intrinsic runtime identity (with an injectable overload for deterministic tests), failing closed with bounded refusal reasons when a stale receipt matches stale startup options. Verified in CI Release package mode: `Client.Tests` (191/191), `UI.Tests` (313/313), and `Server.Tests` `ReadCutoverTests` (41/41) passed with 0 warnings and 0 errors.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-7-cut-over-supported-reads-while-preserving-compatibility-and-rollback.md`
   summary: DW-85 owns current Folder owner/RTI admission for context/setup/explain together with supported Refresh.

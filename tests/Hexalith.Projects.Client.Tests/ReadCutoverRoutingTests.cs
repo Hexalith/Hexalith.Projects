@@ -14,6 +14,16 @@ public sealed class ReadCutoverRoutingTests
 {
     private const string Revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private const string Contract = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    private static readonly ProjectsReadIntrinsicIdentity SyntheticIntrinsicIdentity = new(
+        Revision,
+        Contract,
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Hexalith.Projects.Client"] = new('1', 64),
+            ["Hexalith.Projects.Contracts"] = new('2', 64),
+            ["Hexalith.EventStore.Client"] = new('3', 64),
+            ["Hexalith.EventStore.Contracts"] = new('4', 64),
+        });
 
     [Theory]
     [InlineData("null-receipt")]
@@ -126,10 +136,10 @@ public sealed class ReadCutoverRoutingTests
                 Mode = "Supported", EvidencePath = path, EvidenceHash = Convert.ToHexString(SHA256.HashData(bytes)),
                 SourceRevision = Revision, ContractHash = Contract,
             };
-            ProjectsReadRouteSelection selected = ProjectsReadRouteSelection.Create(options);
+            ProjectsReadRouteSelection selected = ProjectsReadRouteSelection.Create(options, SyntheticIntrinsicIdentity);
             selected.Mode.ShouldBe("Supported");
             options.Mode = "LegacyRollback";
-            ProjectsReadRouteSelection.Create(options).Mode.ShouldBe("Unavailable");
+            ProjectsReadRouteSelection.Create(options, SyntheticIntrinsicIdentity).Mode.ShouldBe("Unavailable");
             selected.Mode.ShouldBe("Supported");
 
             evidence["legacySecurity"] = new JsonArray(ProjectReadCutoverGate.Operations.Select(operation => (JsonNode)new JsonObject
@@ -140,12 +150,12 @@ public sealed class ReadCutoverRoutingTests
             bytes = JsonSerializer.SerializeToUtf8Bytes(evidence);
             File.WriteAllBytes(path, bytes);
             options.EvidenceHash = Convert.ToHexString(SHA256.HashData(bytes));
-            ProjectsReadRouteSelection.Create(options).Mode.ShouldBe("LegacyRollback");
+            ProjectsReadRouteSelection.Create(options, SyntheticIntrinsicIdentity).Mode.ShouldBe("LegacyRollback");
             evidence["legacySecurity"]![0]!["currentAuthority"] = false;
             bytes = JsonSerializer.SerializeToUtf8Bytes(evidence);
             File.WriteAllBytes(path, bytes);
             options.EvidenceHash = Convert.ToHexString(SHA256.HashData(bytes));
-            ProjectsReadRouteSelection.Create(options).Mode.ShouldBe("Unavailable");
+            ProjectsReadRouteSelection.Create(options, SyntheticIntrinsicIdentity).Mode.ShouldBe("Unavailable");
             selected.Mode.ShouldBe("Supported");
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -221,10 +231,198 @@ public sealed class ReadCutoverRoutingTests
                 SourceRevision = Revision, ContractHash = fault == "missing-contract-hash" ? null : Contract };
             if (fault == "missing-evidence") File.Delete(path);
             if (fault == "missing-receipt") File.Delete(Path.Combine(directory, "native.xml"));
-            var selected = ProjectsReadRouteSelection.Create(options);
+            var selected = ProjectsReadRouteSelection.Create(options, SyntheticIntrinsicIdentity);
             selected.Mode.ShouldBe("Unavailable");
             selected.RefusalReason.ShouldBe(reason);
             selected.RefusalReason!.ShouldNotContain(directory);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("revision-mismatch", "intrinsic-revision-mismatch")]
+    [InlineData("contract-mismatch", "intrinsic-contract-mismatch")]
+    [InlineData("dependency-missing", "intrinsic-dependency-missing")]
+    [InlineData("dependency-entry-missing", "intrinsic-dependency-missing")]
+    [InlineData("dependency-mismatch", "intrinsic-dependency-mismatch")]
+    [InlineData("revision-unavailable", "intrinsic-revision-unavailable")]
+    public void StaleReceiptWithMatchingStaleOptionsFailsClosedAgainstIntrinsicRuntimeIdentity(string fault, string expectedReason)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "story67-intrinsic-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            byte[] xml = System.Text.Encoding.UTF8.GetBytes(BuildNativeXml(AllPassingTestNames()));
+            File.WriteAllBytes(Path.Combine(directory, "native.xml"), xml);
+            string xmlHash = Convert.ToHexString(SHA256.HashData(xml));
+            JsonObject evidence = Evidence(xmlHash);
+            evidence["nativeReceipts"] = new JsonArray(new JsonObject { ["path"] = "native.xml", ["sha256"] = xmlHash });
+
+            ProjectsReadIntrinsicIdentity runtimeIdentity = SyntheticIntrinsicIdentity;
+            if (fault == "revision-mismatch")
+            {
+                runtimeIdentity = runtimeIdentity with { SourceRevision = new string('9', 40) };
+            }
+            else if (fault == "contract-mismatch")
+            {
+                runtimeIdentity = runtimeIdentity with { ContractHash = new string('8', 64) };
+            }
+            else if (fault == "dependency-missing")
+            {
+                evidence.Remove("dependencyFingerprints");
+            }
+            else if (fault == "dependency-entry-missing")
+            {
+                ((JsonObject)evidence["dependencyFingerprints"]!).Remove("Hexalith.EventStore.Client");
+            }
+            else if (fault == "dependency-mismatch")
+            {
+                Dictionary<string, string> updated = new(runtimeIdentity.DependencyFingerprints, StringComparer.Ordinal)
+                {
+                    ["Hexalith.EventStore.Client"] = new('7', 64),
+                };
+                runtimeIdentity = runtimeIdentity with { DependencyFingerprints = updated };
+            }
+            else if (fault == "revision-unavailable")
+            {
+                runtimeIdentity = runtimeIdentity with { SourceRevision = null };
+            }
+
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(evidence);
+            string path = Path.Combine(directory, "receipt.json");
+            File.WriteAllBytes(path, bytes);
+            ProjectsReadRoutingOptions staleMatchingOptions = new()
+            {
+                Mode = "Supported",
+                EvidencePath = path,
+                EvidenceHash = Convert.ToHexString(SHA256.HashData(bytes)),
+                SourceRevision = Revision,
+                ContractHash = Contract,
+            };
+
+            ProjectsReadRouteSelection selected = ProjectsReadRouteSelection.Create(staleMatchingOptions, runtimeIdentity);
+            selected.Mode.ShouldBe("Unavailable");
+            selected.RefusalReason.ShouldBe(expectedReason);
+            selected.RefusalReason!.ShouldNotContain(directory);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void RollbackEnforcesIntrinsicRevisionAndDependencyBinding()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "story67-rollback-intrinsic-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            byte[] xml = System.Text.Encoding.UTF8.GetBytes(BuildNativeXml(AllPassingTestNames()));
+            File.WriteAllBytes(Path.Combine(directory, "native.xml"), xml);
+            string xmlHash = Convert.ToHexString(SHA256.HashData(xml));
+            JsonObject evidence = Evidence(xmlHash);
+            evidence["nativeReceipts"] = new JsonArray(new JsonObject { ["path"] = "native.xml", ["sha256"] = xmlHash });
+            evidence["legacySecurity"] = new JsonArray(ProjectReadCutoverGate.Operations.Select(operation => (JsonNode)new JsonObject
+            {
+                ["operation"] = operation, ["executed"] = true, ["passed"] = true, ["currentAuthority"] = true,
+                ["safeMetadata"] = true, ["safeDenial"] = true, ["noDomainWrites"] = true, ["nativeXmlHash"] = xmlHash, ["nativeTestName"] = "rollback:" + operation,
+            }).ToArray());
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(evidence);
+            string path = Path.Combine(directory, "receipt.json");
+            File.WriteAllBytes(path, bytes);
+            ProjectsReadRoutingOptions options = new()
+            {
+                Mode = "LegacyRollback",
+                EvidencePath = path,
+                EvidenceHash = Convert.ToHexString(SHA256.HashData(bytes)),
+                SourceRevision = Revision,
+            };
+
+            ProjectsReadRouteSelection.Create(options, SyntheticIntrinsicIdentity).Mode.ShouldBe("LegacyRollback");
+
+            ProjectsReadRouteSelection staleRevision = ProjectsReadRouteSelection.Create(
+                options,
+                SyntheticIntrinsicIdentity with { SourceRevision = new string('9', 40) });
+            staleRevision.Mode.ShouldBe("Unavailable");
+            staleRevision.RefusalReason.ShouldBe("intrinsic-revision-mismatch");
+
+            Dictionary<string, string> changedDeps = new(SyntheticIntrinsicIdentity.DependencyFingerprints, StringComparer.Ordinal)
+            {
+                ["Hexalith.Projects.Contracts"] = new('6', 64),
+            };
+            ProjectsReadRouteSelection staleDependency = ProjectsReadRouteSelection.Create(
+                options,
+                SyntheticIntrinsicIdentity with { DependencyFingerprints = changedDeps });
+            staleDependency.Mode.ShouldBe("Unavailable");
+            staleDependency.RefusalReason.ShouldBe("intrinsic-dependency-mismatch");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void CurrentIntrinsicIdentityBindsCompiledContractSpineAndCoreAssemblies()
+    {
+        ProjectsReadIntrinsicIdentity current = ProjectsReadIntrinsicIdentity.Current;
+        current.ContractHash.ShouldBe(Hexalith.Projects.Client.Generated.HexalithProjectsGeneratedArtifacts.ContractSpineSha256);
+        current.DependencyFingerprints.Keys.ShouldContain("Hexalith.Projects.Client");
+        current.DependencyFingerprints.Keys.ShouldContain("Hexalith.Projects.Contracts");
+        current.DependencyFingerprints.Keys.ShouldContain("Hexalith.EventStore.Client");
+        current.DependencyFingerprints.Keys.ShouldContain("Hexalith.EventStore.Contracts");
+        string? entryAssemblyName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
+        if (!string.IsNullOrWhiteSpace(entryAssemblyName))
+        {
+            current.DependencyFingerprints.Keys.ShouldContain(entryAssemblyName);
+        }
+
+        current.DependencyFingerprints.Values.ShouldAllBe(value => value.Length == 64 && value.All(Uri.IsHexDigit));
+
+        ProjectsReadIntrinsicIdentity.ExtractGitRevision("1.0.0+" + Revision).ShouldBe(Revision);
+        ProjectsReadIntrinsicIdentity.ExtractGitRevision("1.0.0+" + Revision + ".dirty").ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ExtractGitRevision("1.0.0").ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ExtractGitRevision(null).ShouldBeNull();
+
+        // Default Create(options) rejects a synthetic stale receipt even when options match the stale receipt.
+        string directory = Path.Combine(Path.GetTempPath(), "story67-default-intrinsic-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            byte[] xml = System.Text.Encoding.UTF8.GetBytes(BuildNativeXml(AllPassingTestNames()));
+            File.WriteAllBytes(Path.Combine(directory, "native.xml"), xml);
+            string xmlHash = Convert.ToHexString(SHA256.HashData(xml));
+            JsonObject stale = Evidence(xmlHash);
+            stale["nativeReceipts"] = new JsonArray(new JsonObject { ["path"] = "native.xml", ["sha256"] = xmlHash });
+            byte[] staleBytes = JsonSerializer.SerializeToUtf8Bytes(stale);
+            string stalePath = Path.Combine(directory, "stale.json");
+            File.WriteAllBytes(stalePath, staleBytes);
+
+            ProjectsReadRouteSelection rejected = ProjectsReadRouteSelection.Create(new ProjectsReadRoutingOptions
+            {
+                Mode = "Supported",
+                EvidencePath = stalePath,
+                EvidenceHash = Convert.ToHexString(SHA256.HashData(staleBytes)),
+                SourceRevision = Revision,
+                ContractHash = Contract,
+            });
+            rejected.Mode.ShouldBe("Unavailable");
+            rejected.RefusalReason.ShouldBeOneOf("intrinsic-revision-mismatch", "intrinsic-revision-unavailable");
+
+            if (current.SourceRevision is not null)
+            {
+                JsonObject matching = Evidence(xmlHash, current);
+                matching["nativeReceipts"] = new JsonArray(new JsonObject { ["path"] = "native.xml", ["sha256"] = xmlHash });
+                byte[] matchingBytes = JsonSerializer.SerializeToUtf8Bytes(matching);
+                string matchingPath = Path.Combine(directory, "matching.json");
+                File.WriteAllBytes(matchingPath, matchingBytes);
+
+                ProjectsReadRouteSelection admitted = ProjectsReadRouteSelection.Create(new ProjectsReadRoutingOptions
+                {
+                    Mode = "Supported",
+                    EvidencePath = matchingPath,
+                    EvidenceHash = Convert.ToHexString(SHA256.HashData(matchingBytes)),
+                    SourceRevision = current.SourceRevision,
+                    ContractHash = current.ContractHash,
+                });
+                admitted.Mode.ShouldBe("Supported");
+                admitted.RefusalReason.ShouldBeNull();
+            }
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -289,29 +487,40 @@ public sealed class ReadCutoverRoutingTests
         return $"<assemblies><assembly total=\"{testNames.Count}\" passed=\"{testNames.Count}\" failed=\"0\" skipped=\"0\" errors=\"0\" not-run=\"0\"><collection>{tests}</collection></assembly></assemblies>";
     }
 
-    private static JsonObject Evidence(string xmlHash = Contract) => new()
+    private static JsonObject Evidence(string xmlHash = Contract, ProjectsReadIntrinsicIdentity? identity = null)
     {
-        ["normalizationRevision"] = ProjectReadCutoverGate.NormalizationRevision, ["sourceRevision"] = Revision,
-        ["contractHash"] = Contract, ["contractParity"] = true, ["identityCompatibility"] = true,
-        ["contractParityProof"] = new JsonObject
+        ProjectsReadIntrinsicIdentity effective = identity ?? SyntheticIntrinsicIdentity;
+        JsonObject deps = new();
+        foreach (KeyValuePair<string, string> pair in effective.DependencyFingerprints)
         {
-            ["nativeXmlHash"] = xmlHash,
-            ["nativeTests"] = new JsonArray("parity:fingerprint"),
-            ["hostNativeXmlHash"] = xmlHash,
-            ["hostNativeTest"] = "parity:host",
-        },
-        ["identityCompatibilityProof"] = new JsonObject
+            deps[pair.Key] = pair.Value;
+        }
+
+        return new()
         {
-            ["nativeXmlHash"] = xmlHash,
-            ["nativeTests"] = new JsonArray("identity:opaque"),
-            ["currentUlidNativeXmlHash"] = xmlHash,
-        },
-        ["cases"] = new JsonArray(ProjectReadCutoverGate.Operations.SelectMany(operation => ProjectReadCutoverGate.Scenarios.Select(scenario => (JsonNode)new JsonObject
-        {
-            ["operation"] = operation, ["scenario"] = scenario, ["executed"] = true, ["passed"] = true, ["skipped"] = false,
-            ["canonicalOutput"] = true, ["independentKeys"] = true, ["exactPositions"] = true,
-            ["cursorScope"] = true, ["isolation"] = true, ["supportedOnlyAssertions"] = true, ["noDomainWrites"] = true,
-            ["nativeXmlHash"] = xmlHash, ["nativeTestName"] = $"cell:{operation}/{scenario}",
-        })).ToArray()),
-    };
+            ["normalizationRevision"] = ProjectReadCutoverGate.NormalizationRevision, ["sourceRevision"] = effective.SourceRevision ?? Revision,
+            ["contractHash"] = effective.ContractHash, ["contractParity"] = true, ["identityCompatibility"] = true,
+            ["dependencyFingerprints"] = deps,
+            ["contractParityProof"] = new JsonObject
+            {
+                ["nativeXmlHash"] = xmlHash,
+                ["nativeTests"] = new JsonArray("parity:fingerprint"),
+                ["hostNativeXmlHash"] = xmlHash,
+                ["hostNativeTest"] = "parity:host",
+            },
+            ["identityCompatibilityProof"] = new JsonObject
+            {
+                ["nativeXmlHash"] = xmlHash,
+                ["nativeTests"] = new JsonArray("identity:opaque"),
+                ["currentUlidNativeXmlHash"] = xmlHash,
+            },
+            ["cases"] = new JsonArray(ProjectReadCutoverGate.Operations.SelectMany(operation => ProjectReadCutoverGate.Scenarios.Select(scenario => (JsonNode)new JsonObject
+            {
+                ["operation"] = operation, ["scenario"] = scenario, ["executed"] = true, ["passed"] = true, ["skipped"] = false,
+                ["canonicalOutput"] = true, ["independentKeys"] = true, ["exactPositions"] = true,
+                ["cursorScope"] = true, ["isolation"] = true, ["supportedOnlyAssertions"] = true, ["noDomainWrites"] = true,
+                ["nativeXmlHash"] = xmlHash, ["nativeTestName"] = $"cell:{operation}/{scenario}",
+            })).ToArray()),
+        };
+    }
 }
