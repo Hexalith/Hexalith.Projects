@@ -1640,5 +1640,148 @@ public sealed class SupportedProjectReadEvidenceTests
         Assert.Null(oversizedMeta.ErrorCode);
         Assert.Null(oversizedMeta.ProblemTitle);
     }
+
+    /// <summary>Metadata probe retries transient 500/502/503/504 responses and returns the parsed catalog on recovery.</summary>
+    [Fact]
+    public async Task MetadataProbeRetriesTransient5xxStatusesAndSucceedsOnRecovery()
+    {
+        System.Net.HttpStatusCode[] sequence =
+        [
+            System.Net.HttpStatusCode.InternalServerError,
+            System.Net.HttpStatusCode.BadGateway,
+            System.Net.HttpStatusCode.ServiceUnavailable,
+            System.Net.HttpStatusCode.GatewayTimeout,
+            System.Net.HttpStatusCode.OK,
+        ];
+        int attempts = 0;
+        List<TimeSpan> observedDelays = [];
+        using JsonDocument metadata = await ProtectedCatalogMetadataProbe.ReadAsync(
+            _ =>
+            {
+                System.Net.HttpStatusCode code = sequence[attempts++];
+                HttpResponseMessage response = code == System.Net.HttpStatusCode.OK
+                    ? new HttpResponseMessage(code)
+                    {
+                        Content = new StringContent("""{"catalogFingerprint":"abc","domains":[]}""", System.Text.Encoding.UTF8, "application/json"),
+                    }
+                    : new HttpResponseMessage(code)
+                    {
+                        Content = new StringContent("""{"errorCode":"ERR_DIRECT_INVOKE","message":"transient"}""", System.Text.Encoding.UTF8, "application/json"),
+                    };
+                return Task.FromResult(response);
+            },
+            TestContext.Current.CancellationToken,
+            maxAttempts: 5,
+            retryDelay: TimeSpan.FromMilliseconds(10),
+            delayAsync: (delay, _) =>
+            {
+                observedDelays.Add(delay);
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(5, attempts);
+        Assert.Equal(4, observedDelays.Count);
+        Assert.Equal("abc", metadata.RootElement.GetProperty("catalogFingerprint").GetString());
+    }
+
+    /// <summary>Metadata probe fails fast on deterministic 4xx responses without retrying and reports status plus safe Dapr errorCode.</summary>
+    /// <param name="status">The deterministic 4xx HTTP status code.</param>
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.Unauthorized)]
+    [InlineData(System.Net.HttpStatusCode.Forbidden)]
+    [InlineData(System.Net.HttpStatusCode.BadRequest)]
+    [InlineData(System.Net.HttpStatusCode.NotFound)]
+    public async Task MetadataProbeFailsFastOn4xxAndReportsStatusAndSafeErrorCode(System.Net.HttpStatusCode status)
+    {
+        const string secretToken = "Bearer secret-jwt-metadata-token";
+        int attempts = 0;
+        int delays = 0;
+        InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProtectedCatalogMetadataProbe.ReadAsync(
+                _ =>
+                {
+                    attempts++;
+                    return Task.FromResult(new HttpResponseMessage(status)
+                    {
+                        Content = new StringContent(
+                            $$"""{"errorCode":"ERR_DAPR_AUTH","message":"denied {{secretToken}}"}""",
+                            System.Text.Encoding.UTF8,
+                            "application/json"),
+                    });
+                },
+                TestContext.Current.CancellationToken,
+                maxAttempts: 5,
+                retryDelay: TimeSpan.FromMilliseconds(10),
+                delayAsync: (_, _) =>
+                {
+                    delays++;
+                    return Task.CompletedTask;
+                }));
+
+        Assert.Equal(1, attempts);
+        Assert.Equal(0, delays);
+        Assert.Contains("HTTP " + ((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture), failure.Message, StringComparison.Ordinal);
+        Assert.Contains("errorCode=ERR_DAPR_AUTH", failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretToken, failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Exhausted transient 5xx retries report exact attempt count, HTTP status, and allowlisted Dapr errorCode without leaking body text.</summary>
+    [Fact]
+    public async Task MetadataProbeExhausted5xxReportsStatusAndSafeDaprErrorCode()
+    {
+        const string secretBody = "protected-secret-payload-2052";
+        int attempts = 0;
+        InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProtectedCatalogMetadataProbe.ReadAsync(
+                _ =>
+                {
+                    attempts++;
+                    return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable)
+                    {
+                        Content = new StringContent(
+                            $$"""{"errorCode":"ERR_DIRECT_INVOKE","message":"{{secretBody}}"}""",
+                            System.Text.Encoding.UTF8,
+                            "application/json"),
+                    });
+                },
+                TestContext.Current.CancellationToken,
+                maxAttempts: 3,
+                retryDelay: TimeSpan.FromMilliseconds(5),
+                delayAsync: (_, _) => Task.CompletedTask));
+
+        Assert.Equal(3, attempts);
+        Assert.Contains("after 3 attempt(s)", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("HTTP 503", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("errorCode=ERR_DIRECT_INVOKE", failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretBody, failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Caller cancellation interrupts transient 5xx retry backoff immediately without launching extra attempts.</summary>
+    [Fact]
+    public async Task MetadataProbeHonorsCallerCancellationDuringTransientRetryBackoff()
+    {
+        using CancellationTokenSource cancellation = new();
+        int attempts = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ProtectedCatalogMetadataProbe.ReadAsync(
+                _ =>
+                {
+                    attempts++;
+                    return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError)
+                    {
+                        Content = new StringContent("""{"errorCode":"ERR_DIRECT_INVOKE"}""", System.Text.Encoding.UTF8, "application/json"),
+                    });
+                },
+                cancellation.Token,
+                maxAttempts: 5,
+                retryDelay: TimeSpan.FromSeconds(30),
+                delayAsync: (_, token) =>
+                {
+                    cancellation.Cancel();
+                    return Task.FromCanceled(token);
+                }));
+
+        Assert.Equal(1, attempts);
+    }
 }
 #endif

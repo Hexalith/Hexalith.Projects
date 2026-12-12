@@ -1500,24 +1500,24 @@ internal sealed partial class SupportedProjectReadDistributedFixture : IDisposab
             ownedDomainKeyCensus = _ownedDomainKeyCensus.Select(Digest).Order(StringComparer.Ordinal), observations = _replayObservations },
             new JsonSerializerOptions { WriteIndented = true }), cancellation);
 
-    private async Task<JsonDocument> MetadataAsync(string domain)
-    {
-        using HttpResponseMessage response = await InvokeWorkloadAsync(domain, "admin/operational-index-metadata", new AdminOperationalIndexMetadata.Request([domain]) { AppId = domain, ServiceVersion = "v1" }, "domain-service:metadata").ConfigureAwait(false);
-        Require(response.StatusCode == HttpStatusCode.OK, "The real protected query catalog is unavailable.");
-        return JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(Cancellation).ConfigureAwait(false));
-    }
+    private Task<JsonDocument> MetadataAsync(string domain)
+        => ProtectedCatalogMetadataProbe.ReadAsync(
+            token => InvokeWorkloadAsync(domain, "admin/operational-index-metadata",
+                new AdminOperationalIndexMetadata.Request([domain]) { AppId = domain, ServiceVersion = "v1" },
+                "domain-service:metadata", token),
+            Cancellation);
 
-    private Task<HttpResponseMessage> InvokeWorkloadAsync(string domain, string method, object payload, string operation)
+    private Task<HttpResponseMessage> InvokeWorkloadAsync(string domain, string method, object payload, string operation, CancellationToken? cancellation = null)
     {
         Require(operation == (method == "admin/operational-index-metadata" ? "domain-service:metadata" : "domain-service:project"),
             "Fixture workload operation mismatched its finite callback.");
-        return InvokeCatalogAsync(domain, method, payload);
+        return InvokeCatalogAsync(domain, method, payload, cancellation: cancellation);
     }
 
     private Task<HttpResponseMessage> InvokeCatalogAsync(string domain, string method, object payload,
-        CatalogInvocationCredential credential = CatalogInvocationCredential.Workload, string? token = null) =>
+        CatalogInvocationCredential credential = CatalogInvocationCredential.Workload, string? token = null, CancellationToken? cancellation = null) =>
         new CatalogInvocationClient(Setting("InvocationDirectory")).InvokeAsync(domain, method,
-            JsonSerializer.SerializeToElement(payload, payload.GetType(), Json), credential, token, Cancellation);
+            JsonSerializer.SerializeToElement(payload, payload.GetType(), Json), credential, token, cancellation ?? Cancellation);
 
     private async Task<StreamReadPage> AwaitHostedBootstrapAsync()
     {

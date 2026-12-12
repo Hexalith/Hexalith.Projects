@@ -2058,7 +2058,8 @@ archived: 2026-12-03
 - source_spec: `_bmad-output/implementation-artifacts/spec-dw-63-migrate-projects-server-to-eventstore-sdk-host-2.md`
   summary: Diagnose the transient `full-replay` startup flake where `SupportedProjectReadDistributedFixture.MetadataAsync` fails with `The real protected query catalog is unavailable.`.
   evidence: Review finding BH-6. During DW-63 qualification on `d5dfcda5` + runner fixes, `full-replay` attempt 1 failed in `SupportedProjectReadDistributedFixture.MetadataAsync` (`line 1533`) with `The real protected query catalog is unavailable.` (`live/full-replay-attempt1/distributed.xml` SHA-256 `8cc7491e1f3022355a582b6c3da28252f1417a1f9733a2b409f3afb0e1d89111`) and passed on its single retry (`live/full-replay/distributed.xml` SHA-256 `c0d6ce55d6dba60afaf4e2c46ac291e31f2e7a55c03b3241b37d838b4d33eb92`).
-  status: open
+  status: done 2026-12-12
+  resolution: Extracted `ProtectedCatalogMetadataProbe.ReadAsync` (`tests/Hexalith.Projects.Integration.Tests/ProtectedCatalogMetadataProbe.cs`) and wired it into `MetadataAsync` in both `SupportedProjectReadDistributedFixture.cs` and `PackageReadFixture.cs` (propagating caller `CancellationToken` through `InvokeWorkloadAsync`/`InvokeCatalogAsync`). Transient startup/sidecar 5xx responses (`500`, `502`, `503`, `504`) are retried with bounded linear backoff honoring caller cancellation and succeed on recovery; deterministic 4xx responses (`400`, `401`, `403`, `404`) fail fast without retry; exhausted retries and 4xx failures report exact attempt count, HTTP status, and allowlisted payload-free `SupportedProjectReadHttpFailureMetadata` (`contentType`, Dapr `ERR_*` `errorCode`, RFC 7807 `problemTitle`, `contentLength`). Verified in CI Release mode (`SupportedProjectReadEvidenceTests` 115/115 passed, 0 warnings, 0 errors).
   triage: A passing retry does not establish the catalog startup failure's cause.
 
 ## Deferred from: DW-114 Platform enrollment review
