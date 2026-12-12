@@ -58,10 +58,12 @@ public sealed class ReadCutoverRoutingTests
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(evidence);
             string path = Path.Combine(directory, "receipt.json");
             File.WriteAllBytes(path, bytes);
-            ProjectsReadRouteSelection.Create(new ProjectsReadRoutingOptions
+            ProjectsReadRouteSelection selected = ProjectsReadRouteSelection.Create(new ProjectsReadRoutingOptions
             {
                 Mode = "Supported", EvidencePath = path, EvidenceHash = Convert.ToHexString(SHA256.HashData(bytes)), SourceRevision = Revision, ContractHash = Contract,
-            }).Mode.ShouldBe("Unavailable");
+            }, SyntheticIntrinsicIdentity);
+            selected.Mode.ShouldBe("Unavailable");
+            selected.RefusalReason.ShouldBe("native-receipts-rejected");
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -170,6 +172,12 @@ public sealed class ReadCutoverRoutingTests
     [InlineData("unmatched-test-name", "native-receipts-rejected")]
     [InlineData("aliased-cell-test", "supported-gate-rejected")]
     [InlineData("single-test-all-cells", "supported-gate-rejected")]
+    [InlineData("aliased-host-and-parity-test", "supported-gate-rejected")]
+    [InlineData("aliased-identity-and-parity-test", "supported-gate-rejected")]
+    [InlineData("aliased-identity-and-host-test", "supported-gate-rejected")]
+    [InlineData("aliased-cell-and-parity-test", "supported-gate-rejected")]
+    [InlineData("aliased-cell-and-host-test", "supported-gate-rejected")]
+    [InlineData("aliased-cell-and-identity-test", "supported-gate-rejected")]
     [InlineData("missing-contract-parity-proof", "supported-gate-rejected")]
     [InlineData("empty-contract-parity-tests", "supported-gate-rejected")]
     [InlineData("duplicate-contract-parity-tests", "supported-gate-rejected")]
@@ -208,6 +216,12 @@ public sealed class ReadCutoverRoutingTests
             {
                 foreach (JsonNode? cell in (JsonArray)evidence["cases"]!) cell!["nativeTestName"] = "cell:list/complete";
             }
+            if (fault == "aliased-host-and-parity-test") evidence["contractParityProof"]!["hostNativeTest"] = "parity:fingerprint";
+            if (fault == "aliased-identity-and-parity-test") evidence["identityCompatibilityProof"]!["nativeTests"] = new JsonArray("parity:fingerprint");
+            if (fault == "aliased-identity-and-host-test") evidence["identityCompatibilityProof"]!["nativeTests"] = new JsonArray("parity:host");
+            if (fault == "aliased-cell-and-parity-test") evidence["cases"]![0]!["nativeTestName"] = "parity:fingerprint";
+            if (fault == "aliased-cell-and-host-test") evidence["cases"]![0]!["nativeTestName"] = "parity:host";
+            if (fault == "aliased-cell-and-identity-test") evidence["cases"]![0]!["nativeTestName"] = "identity:opaque";
             if (fault == "missing-contract-parity-proof") evidence.Remove("contractParityProof");
             if (fault == "empty-contract-parity-tests") evidence["contractParityProof"]!["nativeTests"] = new JsonArray();
             if (fault == "duplicate-contract-parity-tests") evidence["contractParityProof"]!["nativeTests"] = new JsonArray("parity:fingerprint", "parity:fingerprint");
@@ -376,8 +390,28 @@ public sealed class ReadCutoverRoutingTests
 
         ProjectsReadIntrinsicIdentity.ExtractGitRevision("1.0.0+" + Revision).ShouldBe(Revision);
         ProjectsReadIntrinsicIdentity.ExtractGitRevision("1.0.0+" + Revision + ".dirty").ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ExtractGitRevision("1.0.0+local").ShouldBeNull();
         ProjectsReadIntrinsicIdentity.ExtractGitRevision("1.0.0").ShouldBeNull();
         ProjectsReadIntrinsicIdentity.ExtractGitRevision(null).ShouldBeNull();
+
+        // Dirty or non-commit '+' informational version suffixes fail closed without falling back to SourceRevisionId metadata.
+        ProjectsReadIntrinsicIdentity.ResolveAssemblyRevision("1.0.0+local", Revision).ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ResolveAssemblyRevision("1.0.0+" + Revision + ".dirty", Revision).ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ResolveAssemblyRevision("1.0.0+", Revision).ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ResolveAssemblyRevision("1.0.0", Revision).ShouldBe(Revision);
+        ProjectsReadIntrinsicIdentity.ResolveAssemblyRevision(null, Revision).ShouldBe(Revision);
+
+        // When an entry assembly is present, both entry and client assemblies must carry clean matching 40-hex revisions.
+        string otherRevision = new('c', 40);
+        ProjectsReadIntrinsicIdentity.ResolveRuntimeRevision(true, "1.0.0+" + Revision, null, "1.0.0+" + Revision, null).ShouldBe(Revision);
+        ProjectsReadIntrinsicIdentity.ResolveRuntimeRevision(true, "1.0.0+local", Revision, "1.0.0+" + Revision, Revision).ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ResolveRuntimeRevision(true, "1.0.0+" + Revision + ".dirty", Revision, "1.0.0+" + Revision, Revision).ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ResolveRuntimeRevision(true, "1.0.0+" + Revision, null, "1.0.0+local", Revision).ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ResolveRuntimeRevision(true, "1.0.0+" + Revision, null, "1.0.0+" + otherRevision, null).ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ResolveRuntimeRevision(true, null, null, "1.0.0+" + Revision, null).ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ResolveRuntimeRevision(true, "1.0.0+" + Revision, null, null, null).ShouldBeNull();
+        ProjectsReadIntrinsicIdentity.ResolveRuntimeRevision(false, null, null, "1.0.0+" + Revision, null).ShouldBe(Revision);
+        ProjectsReadIntrinsicIdentity.ResolveRuntimeRevision(false, null, null, "1.0.0+local", Revision).ShouldBeNull();
 
         // Default Create(options) rejects a synthetic stale receipt even when options match the stale receipt.
         string directory = Path.Combine(Path.GetTempPath(), "story67-default-intrinsic-" + Guid.NewGuid().ToString("N"));

@@ -731,6 +731,7 @@ def load_and_validate_journal(bmad_root: Path, transaction_dir: Path) -> tuple[d
         staged_raw = target.get("staged_path")
         tree_sha256 = target.get("tree_sha256")
         file_count = target.get("file_count")
+        regular_file_count = target.get("regular_file_count")
         if (
             not isinstance(dirname, str)
             or not dirname
@@ -749,6 +750,14 @@ def load_and_validate_journal(bmad_root: Path, transaction_dir: Path) -> tuple[d
             or not isinstance(file_count, int)
             or isinstance(file_count, bool)
             or file_count < 0
+            or (
+                regular_file_count is not None
+                and (
+                    not isinstance(regular_file_count, int)
+                    or isinstance(regular_file_count, bool)
+                    or regular_file_count < 0
+                )
+            )
         ):
             runtime_error(
                 "Cleanup journal target entry failed containment or integrity schema validation",
@@ -763,7 +772,9 @@ def load_and_validate_journal(bmad_root: Path, transaction_dir: Path) -> tuple[d
     return journal, journal_path
 
 
-def remove_transaction_metadata(transaction_dir: Path, bmad_root: Path) -> None:
+def remove_transaction_metadata(
+    transaction_dir: Path, bmad_root: Path, journal: dict | None = None
+) -> None:
     """Remove journal and temporary journal files, then remove the empty transaction directory."""
     with os.scandir(transaction_dir) as entries:
         for entry in entries:
@@ -771,18 +782,33 @@ def remove_transaction_metadata(transaction_dir: Path, bmad_root: Path) -> None:
                 f"{JOURNAL_FILENAME}.tmp."
             ):
                 os.unlink(entry.path)
-    transaction_dir.rmdir()
+    try:
+        transaction_dir.rmdir()
+    except (OSError, RuntimeError):
+        if (
+            journal is not None
+            and transaction_dir.exists()
+            and not (transaction_dir / JOURNAL_FILENAME).exists()
+        ):
+            try:
+                write_journal_atomic(transaction_dir, journal)
+            except (OSError, RuntimeError):
+                pass
+        raise
     fsync_directory(bmad_root)
 
 
 def purge_staged_targets_before_journal(
-    bmad_root: Path, transaction_dir: Path, staged_paths: list[Path]
+    bmad_root: Path,
+    transaction_dir: Path,
+    staged_paths: list[Path],
+    journal: dict | None = None,
 ) -> None:
     """Remove every staged target tree before removing the journal and transaction directory."""
     for staged_path in staged_paths:
         if staged_path.exists() or staged_path.is_symlink():
             shutil.rmtree(staged_path)
-    remove_transaction_metadata(transaction_dir, bmad_root)
+    remove_transaction_metadata(transaction_dir, bmad_root, journal)
 
 
 def recover_transactions(
@@ -967,11 +993,22 @@ def recover_transactions(
                         byte_complete_recovery=False,
                     )
                 target["state"] = "restored"
-                write_journal_atomic(tx_dir, journal)
                 restored_names.append(dirname)
+                try:
+                    write_journal_atomic(tx_dir, journal)
+                except (OSError, RuntimeError) as error:
+                    runtime_error(
+                        f"Target '{dirname}' restored and SHA-256 verified, but failed to persist cleanup journal: {error}",
+                        phase="recovery",
+                        recovery_directory=str(tx_dir),
+                        journal_path=str(journal_path),
+                        directories_restored=restored_names,
+                        directory=dirname,
+                        byte_complete_recovery=False,
+                    )
 
             try:
-                remove_transaction_metadata(tx_dir, bmad_root)
+                remove_transaction_metadata(tx_dir, bmad_root, journal)
             except (OSError, RuntimeError) as error:
                 runtime_error(
                     f"Targets restored and SHA-256 verified, but failed to remove transaction directory {tx_dir}: {error}",
@@ -1003,12 +1040,15 @@ def recover_transactions(
             original_path = Path(target["original_path"])
             staged_path = Path(target["staged_path"])
             staged_paths.append(staged_path)
+            expected_regular_count = target.get("regular_file_count")
             report, probe_error = assess_staged_target_integrity(
                 dirname,
                 original_path,
                 staged_path,
                 target["tree_sha256"],
-                target["file_count"],
+                expected_regular_count
+                if expected_regular_count is not None
+                else target["file_count"],
             )
             target_reports.append(report)
             if probe_error is not None:
@@ -1055,7 +1095,7 @@ def recover_transactions(
             )
 
         try:
-            purge_staged_targets_before_journal(bmad_root, tx_dir, staged_paths)
+            purge_staged_targets_before_journal(bmad_root, tx_dir, staged_paths, journal)
         except (OSError, RuntimeError) as error:
             runtime_error(
                 f"Failed to purge finalizing transaction at {tx_dir}: {error}",
@@ -1140,6 +1180,7 @@ def cleanup_directories(
     if not removable:
         return [], not_found, 0
 
+    transaction_dir = None
     try:
         transaction_dir = Path(
             tempfile.mkdtemp(prefix=TRANSACTION_PREFIX, dir=bmad_root)
@@ -1167,6 +1208,21 @@ def cleanup_directories(
         journal_path = write_journal_atomic(transaction_dir, journal)
         fsync_directory(bmad_root)
     except (OSError, RuntimeError) as e:
+        recovery_directory = None
+        staging_cleanup_error = None
+        if transaction_dir is not None:
+            try:
+                with os.scandir(transaction_dir) as entries:
+                    for entry in entries:
+                        if entry.name == JOURNAL_FILENAME or entry.name.startswith(
+                            f"{JOURNAL_FILENAME}.tmp."
+                        ):
+                            os.unlink(entry.path)
+                transaction_dir.rmdir()
+                fsync_directory(bmad_root)
+            except (OSError, RuntimeError) as cleanup_error:
+                staging_cleanup_error = str(cleanup_error)
+                recovery_directory = str(transaction_dir)
         failed_dirname, failed_target, _, _ = removable[0]
         error_result = {
             "status": "error",
@@ -1176,9 +1232,11 @@ def cleanup_directories(
             "directories_failed": failed_dirname,
             "failed_target": str(failed_target),
             "directories_restored": [],
-            "recovery_directory": None,
+            "recovery_directory": recovery_directory,
             "recovery_targets": [],
         }
+        if staging_cleanup_error is not None:
+            error_result["staging_cleanup_error"] = staging_cleanup_error
         print(json.dumps(error_result, indent=2))
         sys.exit(2)
 
@@ -1246,7 +1304,7 @@ def cleanup_directories(
             recovery_directory = None
             if not recovery_targets:
                 try:
-                    remove_transaction_metadata(transaction_dir, bmad_root)
+                    remove_transaction_metadata(transaction_dir, bmad_root, journal)
                 except (OSError, RuntimeError) as cleanup_error:
                     staging_cleanup_error = str(cleanup_error)
                     recovery_directory = str(transaction_dir)
@@ -1281,18 +1339,19 @@ def cleanup_directories(
             bmad_root,
             transaction_dir,
             [staged_path for _, _, _, staged_path, _, _ in staged],
+            journal,
         )
     except (OSError, RuntimeError) as e:
         recovery_targets = []
         recovery_probe_errors = []
         target_integrity = []
-        for _, dirname, original_path, staged_path, file_count, snapshot in staged:
+        for _, dirname, original_path, staged_path, _, snapshot in staged:
             report, probe_error = assess_staged_target_integrity(
                 dirname,
                 original_path,
                 staged_path,
                 snapshot["tree_sha256"],
-                file_count,
+                snapshot["regular_file_count"],
             )
             target_integrity.append(report)
             if probe_error is not None:

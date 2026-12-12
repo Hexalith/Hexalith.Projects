@@ -1198,6 +1198,18 @@ def safe_log_facts(raw: str) -> dict:
     native = set()
     dapr_errors = set()
 
+    allowlisted_dapr_tags = frozenset({
+        "APP_CHANNEL_ERROR",
+        "INIT_COMPONENT_FAILURE",
+        "COMPONENT_INIT_FAILURE",
+        "GRPC_ERROR",
+        "HTTP_ERROR",
+        "STATE_ERROR",
+        "PUBSUB_ERROR",
+        "INVOKE_ERROR",
+        "ACTOR_ERROR",
+    })
+
     def inspect_dapr_errors(value):
         if not isinstance(value, dict):
             return
@@ -1216,7 +1228,8 @@ def safe_log_facts(raw: str) -> dict:
         for code in re.findall(r"\b(ERR_[A-Z0-9_]{1,96})\b", message):
             dapr_errors.add(prefix + "errorCode=" + code)
         for tag in re.findall(r"\[([A-Z][A-Z0-9_]{2,64})\]", message):
-            dapr_errors.add(prefix + "tag=" + tag)
+            if tag in allowlisted_dapr_tags:
+                dapr_errors.add(prefix + "tag=" + tag)
         for grpc_code in re.findall(
                 r"\bcode\s*=\s*(Canceled|Unknown|InvalidArgument|DeadlineExceeded|NotFound|AlreadyExists|"
                 r"PermissionDenied|ResourceExhausted|FailedPrecondition|Aborted|OutOfRange|Unimplemented|"

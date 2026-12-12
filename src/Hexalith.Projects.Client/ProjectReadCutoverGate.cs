@@ -29,16 +29,16 @@ public static class ProjectReadCutoverGate
     /// <returns>Whether the complete supported route is eligible.</returns>
     public static bool CanActivate(JsonElement evidence, string revision, string contractHash)
     {
+        var usedTests = new HashSet<string>(StringComparer.Ordinal);
         if (!HasString(evidence, "normalizationRevision", NormalizationRevision)
             || !HasString(evidence, "sourceRevision", revision) || !IsDigest(revision, 40)
             || !HasString(evidence, "contractHash", contractHash) || !IsDigest(contractHash, 64)
             || !HasTrue(evidence, "contractParity") || !HasTrue(evidence, "identityCompatibility")
-            || !HasValidContractParityProof(evidence) || !HasValidIdentityCompatibilityProof(evidence)
+            || !HasValidContractParityProof(evidence, usedTests) || !HasValidIdentityCompatibilityProof(evidence, usedTests)
             || !evidence.TryGetProperty("cases", out JsonElement cases) || cases.ValueKind != JsonValueKind.Array)
             return false;
 
         var required = Operations.SelectMany(operation => Scenarios.Select(scenario => operation + "/" + scenario)).ToHashSet(StringComparer.Ordinal);
-        var usedTests = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement cell in cases.EnumerateArray())
         {
             if (!TryString(cell, "operation", out string? operation) || !TryString(cell, "scenario", out string? scenario)
@@ -77,26 +77,26 @@ public static class ProjectReadCutoverGate
         return required.Count == 0;
     }
 
-    private static bool HasValidContractParityProof(JsonElement evidence)
+    private static bool HasValidContractParityProof(JsonElement evidence, HashSet<string> usedTests)
     {
         if (evidence.ValueKind != JsonValueKind.Object
             || !evidence.TryGetProperty("contractParityProof", out JsonElement proof)
             || proof.ValueKind != JsonValueKind.Object)
             return false;
         return TryString(proof, "nativeXmlHash", out string? xmlHash) && IsDigest(xmlHash, 64)
-            && HasDistinctStringArray(proof, "nativeTests")
+            && HasDistinctStringArray(proof, "nativeTests", usedTests)
             && TryString(proof, "hostNativeXmlHash", out string? hostXmlHash) && IsDigest(hostXmlHash, 64)
-            && TryString(proof, "hostNativeTest", out _);
+            && TryString(proof, "hostNativeTest", out string? hostTest) && usedTests.Add(hostTest!);
     }
 
-    private static bool HasValidIdentityCompatibilityProof(JsonElement evidence)
+    private static bool HasValidIdentityCompatibilityProof(JsonElement evidence, HashSet<string> usedTests)
     {
         if (evidence.ValueKind != JsonValueKind.Object
             || !evidence.TryGetProperty("identityCompatibilityProof", out JsonElement proof)
             || proof.ValueKind != JsonValueKind.Object)
             return false;
         if (!TryString(proof, "nativeXmlHash", out string? xmlHash) || !IsDigest(xmlHash, 64)
-            || !HasDistinctStringArray(proof, "nativeTests"))
+            || !HasDistinctStringArray(proof, "nativeTests", usedTests))
             return false;
         if (proof.TryGetProperty("currentUlidNativeXmlHash", out JsonElement ulidHash))
         {
@@ -106,20 +106,21 @@ public static class ProjectReadCutoverGate
         return true;
     }
 
-    private static bool HasDistinctStringArray(JsonElement value, string name)
+    private static bool HasDistinctStringArray(JsonElement value, string name, HashSet<string> usedTests)
     {
         if (value.ValueKind != JsonValueKind.Object
             || !value.TryGetProperty(name, out JsonElement items)
             || items.ValueKind != JsonValueKind.Array)
             return false;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        int count = 0;
         foreach (JsonElement item in items.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.String) return false;
             string? text = item.GetString();
-            if (string.IsNullOrWhiteSpace(text) || !seen.Add(text)) return false;
+            if (string.IsNullOrWhiteSpace(text) || !usedTests.Add(text)) return false;
+            count++;
         }
-        return seen.Count > 0;
+        return count > 0;
     }
 
     private static bool HasString(JsonElement value, string name, string expected)

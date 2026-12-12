@@ -70,11 +70,64 @@ public sealed record ProjectsReadIntrinsicIdentity(
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
     }
 
+    /// <summary>Resolves an assembly's clean 40-hex Git revision without falling back past a dirty or non-commit '+' suffix.</summary>
+    /// <param name="informationalVersion">The assembly informational version attribute value, if any.</param>
+    /// <param name="sourceRevisionIdMetadata">The <c>SourceRevisionId</c> assembly metadata value, if any.</param>
+    /// <returns>The lowercase 40-hex Git revision, or null when absent, dirty, or malformed.</returns>
+    internal static string? ResolveAssemblyRevision(string? informationalVersion, string? sourceRevisionIdMetadata)
+    {
+        if (!string.IsNullOrWhiteSpace(informationalVersion)
+            && informationalVersion.Contains('+', StringComparison.Ordinal))
+        {
+            return ExtractGitRevision(informationalVersion);
+        }
+
+        return IsHexDigest(sourceRevisionIdMetadata, 40)
+            ? sourceRevisionIdMetadata!.ToLowerInvariant()
+            : null;
+    }
+
+    /// <summary>Resolves the runtime revision across entry and client assemblies, failing closed on missing, dirty, or mismatched revisions.</summary>
+    /// <param name="hasEntryAssembly">Whether an entry assembly is present in the current host.</param>
+    /// <param name="entryInformationalVersion">The entry assembly informational version, if any.</param>
+    /// <param name="entrySourceRevisionId">The entry assembly <c>SourceRevisionId</c> metadata, if any.</param>
+    /// <param name="clientInformationalVersion">The client assembly informational version, if any.</param>
+    /// <param name="clientSourceRevisionId">The client assembly <c>SourceRevisionId</c> metadata, if any.</param>
+    /// <returns>The verified lowercase 40-hex revision, or null when unavailable or mismatched.</returns>
+    internal static string? ResolveRuntimeRevision(
+        bool hasEntryAssembly,
+        string? entryInformationalVersion,
+        string? entrySourceRevisionId,
+        string? clientInformationalVersion,
+        string? clientSourceRevisionId)
+    {
+        string? clientRevision = ResolveAssemblyRevision(clientInformationalVersion, clientSourceRevisionId);
+        if (!hasEntryAssembly)
+        {
+            return clientRevision;
+        }
+
+        string? entryRevision = ResolveAssemblyRevision(entryInformationalVersion, entrySourceRevisionId);
+        if (entryRevision is null || clientRevision is null)
+        {
+            return null;
+        }
+
+        return string.Equals(entryRevision, clientRevision, StringComparison.OrdinalIgnoreCase)
+            ? entryRevision
+            : null;
+    }
+
     private static ProjectsReadIntrinsicIdentity CaptureCurrent()
     {
         Assembly clientAssembly = typeof(ProjectsReadRouteSelection).Assembly;
         Assembly? entryAssembly = Assembly.GetEntryAssembly();
-        string? revision = TryGetRevision(entryAssembly) ?? TryGetRevision(clientAssembly);
+        string? revision = ResolveRuntimeRevision(
+            hasEntryAssembly: entryAssembly is not null,
+            entryInformationalVersion: GetInformationalVersion(entryAssembly),
+            entrySourceRevisionId: GetSourceRevisionIdMetadata(entryAssembly),
+            clientInformationalVersion: GetInformationalVersion(clientAssembly),
+            clientSourceRevisionId: GetSourceRevisionIdMetadata(clientAssembly));
 
         List<Assembly> boundAssemblies =
         [
@@ -101,26 +154,14 @@ public sealed record ProjectsReadIntrinsicIdentity(
             new ReadOnlyDictionary<string, string>(fingerprints));
     }
 
-    private static string? TryGetRevision(Assembly? assembly)
-    {
-        if (assembly is null)
-        {
-            return null;
-        }
+    private static string? GetInformationalVersion(Assembly? assembly)
+        => assembly?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 
-        string? revision = ExtractGitRevision(
-            assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
-        if (revision is not null)
-        {
-            return revision;
-        }
-
-        string? metadataRevision = assembly
+    private static string? GetSourceRevisionIdMetadata(Assembly? assembly)
+        => assembly?
             .GetCustomAttributes<AssemblyMetadataAttribute>()
             .FirstOrDefault(static attr => string.Equals(attr.Key, "SourceRevisionId", StringComparison.Ordinal))?
             .Value;
-        return IsHexDigest(metadataRevision, 40) ? metadataRevision!.ToLowerInvariant() : null;
-    }
 
     private static bool IsHexDigest(string? value, int expectedLength)
         => value?.Length == expectedLength && value.All(Uri.IsHexDigit);

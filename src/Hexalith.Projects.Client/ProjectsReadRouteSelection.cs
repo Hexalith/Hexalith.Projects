@@ -176,7 +176,7 @@ public sealed class ProjectsReadRouteSelection
             passing.Add(hash, tests.Select(test => (string?)test.Attribute("name") ?? string.Empty).ToHashSet(StringComparer.Ordinal));
         }
         string cellsName = mode == "Supported" ? "cases" : "legacySecurity";
-        var claimedCellTests = new HashSet<string>(StringComparer.Ordinal);
+        var claimedTests = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonElement cell in evidence.GetProperty(cellsName).EnumerateArray())
         {
             if (!cell.TryGetProperty("nativeTestName", out JsonElement name) || name.ValueKind != JsonValueKind.String
@@ -185,25 +185,29 @@ public sealed class ProjectsReadRouteSelection
             string? testName = name.GetString();
             string? xmlHash = cellHash.GetString();
             if (string.IsNullOrWhiteSpace(testName) || string.IsNullOrWhiteSpace(xmlHash)
-                || !claimedCellTests.Add(testName)
+                || !claimedTests.Add(testName)
                 || !passing.TryGetValue(xmlHash, out HashSet<string>? tests)
                 || !tests.Contains(testName)) return false;
         }
 
         if (mode == "Supported")
         {
-            if (!ValidateContractParityProof(evidence, passing) || !ValidateIdentityCompatibilityProof(evidence, passing))
+            if (!ValidateContractParityProof(evidence, passing, claimedTests)
+                || !ValidateIdentityCompatibilityProof(evidence, passing, claimedTests))
                 return false;
         }
 
         return true;
     }
 
-    private static bool ValidateContractParityProof(JsonElement evidence, Dictionary<string, HashSet<string>> passing)
+    private static bool ValidateContractParityProof(
+        JsonElement evidence,
+        Dictionary<string, HashSet<string>> passing,
+        HashSet<string> claimedTests)
     {
         if (!evidence.TryGetProperty("contractParityProof", out JsonElement proof) || proof.ValueKind != JsonValueKind.Object)
             return false;
-        if (!ValidateProofTestArray(proof, "nativeXmlHash", "nativeTests", passing))
+        if (!ValidateProofTestArray(proof, "nativeXmlHash", "nativeTests", passing, claimedTests))
             return false;
         if (!proof.TryGetProperty("hostNativeXmlHash", out JsonElement hostHashValue) || hostHashValue.ValueKind != JsonValueKind.String
             || !proof.TryGetProperty("hostNativeTest", out JsonElement hostTestValue) || hostTestValue.ValueKind != JsonValueKind.String)
@@ -211,14 +215,18 @@ public sealed class ProjectsReadRouteSelection
         string? hostHash = hostHashValue.GetString();
         string? hostTest = hostTestValue.GetString();
         return !string.IsNullOrWhiteSpace(hostHash) && !string.IsNullOrWhiteSpace(hostTest)
+            && claimedTests.Add(hostTest)
             && passing.TryGetValue(hostHash, out HashSet<string>? hostTests) && hostTests.Contains(hostTest);
     }
 
-    private static bool ValidateIdentityCompatibilityProof(JsonElement evidence, Dictionary<string, HashSet<string>> passing)
+    private static bool ValidateIdentityCompatibilityProof(
+        JsonElement evidence,
+        Dictionary<string, HashSet<string>> passing,
+        HashSet<string> claimedTests)
     {
         if (!evidence.TryGetProperty("identityCompatibilityProof", out JsonElement proof) || proof.ValueKind != JsonValueKind.Object)
             return false;
-        if (!ValidateProofTestArray(proof, "nativeXmlHash", "nativeTests", passing))
+        if (!ValidateProofTestArray(proof, "nativeXmlHash", "nativeTests", passing, claimedTests))
             return false;
         if (proof.TryGetProperty("currentUlidNativeXmlHash", out JsonElement ulidHashValue))
         {
@@ -233,7 +241,8 @@ public sealed class ProjectsReadRouteSelection
         JsonElement proof,
         string hashProperty,
         string testsProperty,
-        Dictionary<string, HashSet<string>> passing)
+        Dictionary<string, HashSet<string>> passing,
+        HashSet<string> claimedTests)
     {
         if (!proof.TryGetProperty(hashProperty, out JsonElement hashValue) || hashValue.ValueKind != JsonValueKind.String
             || !proof.TryGetProperty(testsProperty, out JsonElement testArray) || testArray.ValueKind != JsonValueKind.Array)
@@ -241,15 +250,16 @@ public sealed class ProjectsReadRouteSelection
         string? hash = hashValue.GetString();
         if (string.IsNullOrWhiteSpace(hash) || !passing.TryGetValue(hash, out HashSet<string>? tests))
             return false;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        int count = 0;
         foreach (JsonElement item in testArray.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.String) return false;
             string? testName = item.GetString();
-            if (string.IsNullOrWhiteSpace(testName) || !seen.Add(testName) || !tests.Contains(testName))
+            if (string.IsNullOrWhiteSpace(testName) || !claimedTests.Add(testName) || !tests.Contains(testName))
                 return false;
+            count++;
         }
-        return seen.Count > 0;
+        return count > 0;
     }
 
     private static bool HasDuplicateProperties(JsonElement element)

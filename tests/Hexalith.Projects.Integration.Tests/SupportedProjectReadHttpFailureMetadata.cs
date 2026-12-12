@@ -105,7 +105,7 @@ internal sealed record SupportedProjectReadHttpFailureMetadata(
         string? errorCode = null;
         string? problemTitle = null;
 
-        if (IsJsonMediaType(safeContentType) && !body.IsEmpty)
+        if (!body.IsEmpty && (IsJsonMediaType(safeContentType) || (safeContentType is null && StartsWithJsonObject(body))))
         {
             try
             {
@@ -177,6 +177,26 @@ internal sealed record SupportedProjectReadHttpFailureMetadata(
     private static bool IsJsonMediaType(string? mediaType)
         => mediaType is "application/json" or "application/problem+json"
             || (mediaType is not null && mediaType.EndsWith("+json", StringComparison.Ordinal));
+
+    private static bool StartsWithJsonObject(ReadOnlySpan<byte> body)
+    {
+        if (body.Length >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF)
+        {
+            body = body[3..];
+        }
+
+        foreach (byte value in body)
+        {
+            if (value is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+            {
+                continue;
+            }
+
+            return value == (byte)'{';
+        }
+
+        return false;
+    }
 
     private static bool TryGetStringProperty(JsonElement root, string name, out string? value)
     {

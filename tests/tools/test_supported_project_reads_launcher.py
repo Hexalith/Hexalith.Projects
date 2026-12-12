@@ -586,7 +586,7 @@ class SupportedReadLauncherCleanupTests(unittest.TestCase):
             "scope": "dapr.runtime.grpc.api",
             "type": "log",
             "app_id": secret_tenant,
-            "msg": f"[APP_CHANNEL_ERROR] ERR_DIRECT_INVOKE rpc error: code = Unavailable desc = connection refused status code: 500 for {secret_tenant} {secret_token}",
+            "msg": f"[APP_CHANNEL_ERROR] [SECRET_TENANT_KEY] ERR_DIRECT_INVOKE rpc error: code = Unavailable desc = connection refused status code: 500 for {secret_tenant} {secret_token}",
         }
         dapr_logfmt = (
             'time="2026-12-12T18:00:01Z" level=warning '
@@ -617,6 +617,7 @@ class SupportedReadLauncherCleanupTests(unittest.TestCase):
         serialized = json.dumps(facts)
         self.assertNotIn(secret_token, serialized)
         self.assertNotIn(secret_tenant, serialized)
+        self.assertNotIn("SECRET_TENANT_KEY", serialized)
         self.assertEqual(facts["daprErrorFacts"], sorted([
             "dapr:errorCode=ERR_MALFORMED_REQUEST",
             "dapr.runtime.grpc.api:error:errorCode=ERR_DIRECT_INVOKE",

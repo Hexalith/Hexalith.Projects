@@ -1405,6 +1405,169 @@ def test_corrupt_missing_escape_and_tampered_recovery_fail_closed():
             assert not (bmad_root / "first").exists()
 
 
+def test_journal_and_metadata_error_paths_and_symlink_count_consistency():
+    """Post-restore journal write failure, staging-init cleanup, rmdir journal restore, and symlink counts."""
+    harness = r'''
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+script, scenario, bmad_dir = sys.argv[1:4]
+extra = sys.argv[4:]
+spec = importlib.util.spec_from_file_location("cleanup_review_fault", script)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+if scenario == "recover-post-restore-write-fail":
+    real_write = module.write_journal_atomic
+    calls = {"count": 0}
+    def flaky_write(tx_dir, journal):
+        calls["count"] += 1
+        if calls["count"] >= 2:
+            raise OSError("simulated post-restore journal write failure")
+        return real_write(tx_dir, journal)
+    module.write_journal_atomic = flaky_write
+    sys.argv = [script, "--bmad-dir", bmad_dir, "--recover"]
+elif scenario in ("staging-init-write-fail", "staging-init-write-and-rmdir-fail"):
+    def fail_write(tx_dir, journal):
+        (tx_dir / ".cleanup-journal.json.tmp.99999").write_text("partial", encoding="utf-8")
+        raise OSError("simulated staging-init journal write failure")
+    module.write_journal_atomic = fail_write
+    if scenario == "staging-init-write-and-rmdir-fail":
+        real_rmdir = Path.rmdir
+        def fail_rmdir(self):
+            if self.name.startswith(".legacy-cleanup-"):
+                raise OSError("simulated rmdir failure")
+            return real_rmdir(self)
+        Path.rmdir = fail_rmdir
+    sys.argv = [script, "--bmad-dir", bmad_dir, "--module-code", "first", *extra]
+elif scenario == "purge-rmdir-fail-restores-journal":
+    real_rmdir = Path.rmdir
+    def fail_rmdir(self):
+        if self.name.startswith(".legacy-cleanup-"):
+            raise OSError("simulated rmdir failure")
+        return real_rmdir(self)
+    Path.rmdir = fail_rmdir
+    sys.argv = [script, "--bmad-dir", bmad_dir, "--recover", "--purge"]
+elif scenario == "final-rmtree-fail-symlink":
+    def fail_rmtree(path, *args, **kwargs):
+        raise OSError("simulated final rmtree failure")
+    module.shutil.rmtree = fail_rmtree
+    sys.argv = [script, "--bmad-dir", bmad_dir, "--module-code", "first"]
+else:
+    raise AssertionError(f"Unknown scenario: {scenario}")
+
+module.main()
+'''
+    for script in LOCAL_SCRIPTS:
+        # 1. Post-restore write_journal_atomic failure emits structured JSON exit 2 with restored target recorded.
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            write_target(bmad_root, "first", b"first-bytes")
+            write_target(bmad_root, "core", b"core-bytes")
+            assert (
+                run_crash(
+                    script,
+                    bmad_root,
+                    mode="crash-staging",
+                    failed_stage="core",
+                )
+                == 137
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", harness, str(script), "recover-post-restore-write-fail", str(bmad_root)],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert result.returncode == 2, (result.stdout, result.stderr)
+            assert not result.stderr, result.stderr
+            data = json.loads(result.stdout)
+            assert data["status"] == "error"
+            assert data["phase"] == "recovery"
+            assert data["byte_complete_recovery"] is False
+            assert data["directories_restored"] == ["first"]
+            assert (bmad_root / "first" / "sentinel.bin").read_bytes() == b"first-bytes"
+
+        # 2a. Staging-init write failure removes empty transaction dir so future runs are not wedged.
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            write_target(bmad_root, "first", b"init-first")
+            write_target(bmad_root, "core", b"init-core")
+            result = subprocess.run(
+                [sys.executable, "-c", harness, str(script), "staging-init-write-fail", str(bmad_root)],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert result.returncode == 2, (result.stdout, result.stderr)
+            data = json.loads(result.stdout)
+            assert data["recovery_directory"] is None
+            assert not transaction_directories(bmad_root)
+            ok_code, ok_data = run_cleanup(script, bmad_root)
+            assert ok_code == 0, ok_data
+
+        # 2b. Staging-init write failure when rmdir also fails reports recovery_directory honestly.
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            write_target(bmad_root, "first", b"init-first-2")
+            result = subprocess.run(
+                [sys.executable, "-c", harness, str(script), "staging-init-write-and-rmdir-fail", str(bmad_root)],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert result.returncode == 2, (result.stdout, result.stderr)
+            data = json.loads(result.stdout)
+            tx_dirs = transaction_directories(bmad_root)
+            assert len(tx_dirs) == 1
+            assert data["recovery_directory"] == str(tx_dirs[0])
+            assert "staging_cleanup_error" in data
+
+        # 3. Failing rmdir during remove_transaction_metadata restores .cleanup-journal.json for idempotent retry.
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            write_target(bmad_root, "first", b"rmdir-first")
+            write_target(bmad_root, "core", b"rmdir-core")
+            code, _ = run_cleanup(script, bmad_root, mode="partial-unlink-final")
+            assert code == 2
+            tx_dir = transaction_directories(bmad_root)[0]
+            result = subprocess.run(
+                [sys.executable, "-c", harness, str(script), "purge-rmdir-fail-restores-journal", str(bmad_root)],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert result.returncode == 2, (result.stdout, result.stderr)
+            assert (tx_dir / ".cleanup-journal.json").is_file()
+            retry_code, retry_data = run_recover(script, bmad_root, purge=True)
+            assert retry_code == 0, retry_data
+            assert retry_data["action"] == "purged"
+            assert not transaction_directories(bmad_root)
+
+        # 4. File symlinks inside a target keep expected_file_count consistent with regular_file_count.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bmad_root = root / "_bmad"
+            bmad_root.mkdir()
+            external = root / "external.txt"
+            external.write_text("external", encoding="utf-8")
+            target = write_target(bmad_root, "first", b"regular-file")
+            (target / "linked.txt").symlink_to(external)
+            result = subprocess.run(
+                [sys.executable, "-c", harness, str(script), "final-rmtree-fail-symlink", str(bmad_root)],
+                capture_output=True, text=True, timeout=10,
+            )
+            assert result.returncode == 2, (result.stdout, result.stderr)
+            data = json.loads(result.stdout)
+            integrity = data["target_integrity"][0]
+            assert integrity["integrity"] == "intact"
+            assert integrity["expected_file_count"] == 1
+            assert integrity["actual_file_count"] == 1
+            inspect_code, inspect_data = run_recover(script, bmad_root, purge=False)
+            assert inspect_code == 2, inspect_data
+            inspect_target = inspect_data["targets"][0]
+            assert inspect_target["expected_file_count"] == 1
+            assert inspect_target["actual_file_count"] == 1
+
+
 if __name__ == "__main__":
     tests = [
         test_verified_duplicate_removal,
@@ -1431,6 +1594,7 @@ if __name__ == "__main__":
         test_abrupt_crash_during_rollback_recovers_remaining_targets_byte_exact,
         test_partial_final_delete_reports_exact_integrity_and_purges_idempotently,
         test_corrupt_missing_escape_and_tampered_recovery_fail_closed,
+        test_journal_and_metadata_error_paths_and_symlink_count_consistency,
         test_agent_entry_points_are_byte_identical,
         test_manifest_hashes_match_canonical_files,
         test_ci_runs_canonical_suite_as_blocking_no_bytecode_gate,

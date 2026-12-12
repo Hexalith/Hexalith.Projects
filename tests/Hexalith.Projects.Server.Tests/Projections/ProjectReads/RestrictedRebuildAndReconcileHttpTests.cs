@@ -119,7 +119,19 @@ public sealed class RestrictedRebuildAndReconcileHttpTests
                     token);
                 conflictPart.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
-                // 2. Persisted full-prefix rebuild via POST /project/rebuild/v1 updates detail and index rows.
+                // Verify the current upstream EventStore SDK boundary: DomainProjectionDispatcher.RebuildAsync
+                // (/project/rebuild/v1) does not invoke DomainProjectionRebuildTransport.ResolveAsync, so
+                // posting transportHeader (Events = []) to /project/rebuild/v1 is rejected with HTTP 400
+                // while leaving persisted transport parts untouched (staged callbacks remain ungranted).
+                int storeCountBeforeTransportRebuild = store.Count;
+                using HttpResponseMessage transportOnlyRebuild = await client.PostAsJsonAsync(
+                    "/project/rebuild/v1",
+                    transportHeader,
+                    token);
+                transportOnlyRebuild.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+                store.Count.ShouldBe(storeCountBeforeTransportRebuild);
+
+                // 2. Persisted inline full-prefix rebuild via POST /project/rebuild/v1 updates detail and index rows.
                 ProjectionRequest rebuildRequest = new("tenant-a", "projects", projectId, fullEvents) { RebuildSourceHeadSequence = 2 };
                 using HttpResponseMessage rebuilt = await client.PostAsJsonAsync(
                     "/project/rebuild/v1",

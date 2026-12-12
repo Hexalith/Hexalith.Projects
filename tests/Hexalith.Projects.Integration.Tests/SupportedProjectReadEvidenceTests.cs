@@ -1639,6 +1639,58 @@ public sealed class SupportedProjectReadEvidenceTests
         Assert.Equal(70_000, oversizedMeta.ContentLength);
         Assert.Null(oversizedMeta.ErrorCode);
         Assert.Null(oversizedMeta.ProblemTitle);
+
+        // Headerless ByteArrayContent (matching CatalogInvocationClient.InvokeAsync responses).
+        byte[] headerlessDaprBytes = System.Text.Encoding.UTF8.GetBytes(
+            $$"""{"errorCode":"ERR_DIRECT_INVOKE","message":"headerless {{secretTenant}} {{secretToken}}"}""");
+        using HttpResponseMessage headerlessDapr = new(System.Net.HttpStatusCode.InternalServerError)
+        {
+            Content = new ByteArrayContent(headerlessDaprBytes),
+        };
+        SupportedProjectReadHttpFailureMetadata headerlessDaprMeta = await SupportedProjectReadHttpFailureMetadata.ReadAsync(
+            headerlessDapr,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(500, headerlessDaprMeta.StatusCode);
+        Assert.Null(headerlessDaprMeta.ContentType);
+        Assert.Equal("ERR_DIRECT_INVOKE", headerlessDaprMeta.ErrorCode);
+        Assert.Null(headerlessDaprMeta.ProblemTitle);
+        Assert.Equal(headerlessDaprBytes.Length, headerlessDaprMeta.ContentLength);
+        string headerlessDaprText = JsonSerializer.Serialize(headerlessDaprMeta) + " " + headerlessDaprMeta.FormatSummary();
+        Assert.Contains("errorCode=ERR_DIRECT_INVOKE", headerlessDaprText, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretTenant, headerlessDaprText, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretToken, headerlessDaprText, StringComparison.Ordinal);
+
+        byte[] headerlessProblemBytes = System.Text.Encoding.UTF8.GetBytes(
+            $$"""  {"title":"Service Unavailable","detail":"{{secretTenant}} {{secretToken}}"}""");
+        using HttpResponseMessage headerlessProblem = new(System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            Content = new ByteArrayContent(headerlessProblemBytes),
+        };
+        SupportedProjectReadHttpFailureMetadata headerlessProblemMeta = await SupportedProjectReadHttpFailureMetadata.ReadAsync(
+            headerlessProblem,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(503, headerlessProblemMeta.StatusCode);
+        Assert.Null(headerlessProblemMeta.ContentType);
+        Assert.Null(headerlessProblemMeta.ErrorCode);
+        Assert.Equal("Service Unavailable", headerlessProblemMeta.ProblemTitle);
+        Assert.DoesNotContain(secretTenant, headerlessProblemMeta.FormatSummary(), StringComparison.Ordinal);
+        Assert.DoesNotContain(secretToken, headerlessProblemMeta.FormatSummary(), StringComparison.Ordinal);
+
+        byte[] headerlessPlainBytes = System.Text.Encoding.UTF8.GetBytes("plain body " + secretTenant + " " + secretToken);
+        using HttpResponseMessage headerlessPlain = new(System.Net.HttpStatusCode.BadGateway)
+        {
+            Content = new ByteArrayContent(headerlessPlainBytes),
+        };
+        SupportedProjectReadHttpFailureMetadata headerlessPlainMeta = await SupportedProjectReadHttpFailureMetadata.ReadAsync(
+            headerlessPlain,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(502, headerlessPlainMeta.StatusCode);
+        Assert.Null(headerlessPlainMeta.ContentType);
+        Assert.Null(headerlessPlainMeta.ErrorCode);
+        Assert.Null(headerlessPlainMeta.ProblemTitle);
+        Assert.Equal(headerlessPlainBytes.Length, headerlessPlainMeta.ContentLength);
+        Assert.DoesNotContain(secretTenant, headerlessPlainMeta.FormatSummary(), StringComparison.Ordinal);
+        Assert.DoesNotContain(secretToken, headerlessPlainMeta.FormatSummary(), StringComparison.Ordinal);
     }
 
     /// <summary>Metadata probe retries transient 500/502/503/504 responses and returns the parsed catalog on recovery.</summary>
