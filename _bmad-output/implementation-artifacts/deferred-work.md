@@ -572,7 +572,8 @@ archived: 2026-10-23
 - source_spec: `/home/administrator/projects/hexalith/projects/_bmad-output/implementation-artifacts/spec-g-6-runtime-toolchain-baseline.md`
   summary: Make legacy cleanup recovery durable across abrupt process termination and partial final deletion.
   evidence: Staging has no persistent original-to-staged journal, and a partially failed `rmtree` reports remaining paths without proving byte-complete recovery.
-  status: open
+  status: done 2026-12-12
+  resolution: Added atomic fsync-flushed .cleanup-journal.json persistence with pre-commit SHA-256 directory manifests, fail-closed startup leftover-transaction detection, per-target staged deletion before journal removal, --recover byte-exact SHA-256 pre-commit restoration, and post-commit per-target intact/partially_deleted/deleted integrity reporting with idempotent --recover --purge across all four cleanup-legacy.py copies. Updated ENTRY_POINTS (.agents, .claude) and added hermetic crash/partial-delete/corruption tests in both test-cleanup-legacy.py copies plus updated SHA-256 entries in _bmad/_config/files-manifest.csv. All 27/27 cleanup tests passed on both .agents and .claude entry points with PYTHONDONTWRITEBYTECODE=1.
 - source_spec: `/home/administrator/projects/hexalith/projects/_bmad-output/implementation-artifacts/spec-g-6-runtime-toolchain-baseline.md`
   summary: Run the failure-atomic legacy cleanup suite in a blocking root CI job.
   evidence: The seven cleanup tests pass locally but no workflow invokes them, so rollback regressions can merge unnoticed.

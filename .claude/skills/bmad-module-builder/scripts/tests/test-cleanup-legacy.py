@@ -24,7 +24,7 @@ LOCAL_SCRIPTS = [
     / "scripts"
     / "cleanup-legacy.py",
 ]
-ENTRY_POINTS = [PROJECT_ROOT / name for name in (".agent", ".agents", ".claude")]
+ENTRY_POINTS = [PROJECT_ROOT / name for name in (".agents", ".claude")]
 ALL_SCRIPTS = [
     path
     for entry_point in ENTRY_POINTS
@@ -56,6 +56,7 @@ MANIFEST = PROJECT_ROOT / "_bmad" / "_config" / "files-manifest.csv"
 CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
 
 FAULT_RUNNER = r"""
+import os
 import runpy
 import shutil
 import sys
@@ -73,8 +74,18 @@ original_stderr = sys.stderr
 def injected_rename(source, target):
     source = Path(source)
     target = Path(target)
+    if mode == "crash-staging" and source.parent == bmad_root and source.name == failed_stage:
+        os._exit(137)
     if source.parent == bmad_root and source.name == failed_stage:
         raise OSError("injected staging failure")
+    if (
+        mode == "crash-rollback"
+        and source.parent.parent == bmad_root
+        and source.parent.name.startswith(".legacy-cleanup-")
+        and target.parent == bmad_root
+        and target.name == failed_restore
+    ):
+        os._exit(137)
     if (
         mode == "rollback"
         and source.parent.parent == bmad_root
@@ -87,10 +98,18 @@ def injected_rename(source, target):
 
 def injected_rmtree(path, *args, **kwargs):
     path = Path(path)
-    if mode == "partial-final" and path.parent == bmad_root and path.name.startswith(".legacy-cleanup-"):
-        original_rmtree(path / "0000")
+    is_staged_target = (
+        path.parent.parent == bmad_root
+        and path.parent.name.startswith(".legacy-cleanup-")
+    )
+    if mode == "partial-final" and is_staged_target and path.name == "0001":
         raise OSError("injected partial final cleanup failure")
-    if mode in ("final", "probe") and path.parent == bmad_root and path.name.startswith(".legacy-cleanup-"):
+    if mode == "partial-unlink-final" and is_staged_target and path.name == "0001":
+        sentinel = path / "sentinel.bin"
+        if sentinel.exists():
+            sentinel.unlink()
+        raise OSError("injected mid-directory partial unlink failure")
+    if mode in ("final", "probe") and is_staged_target and path.name == "0000":
         raise OSError("injected final cleanup failure")
     return original_rmtree(path, *args, **kwargs)
 
@@ -1090,6 +1109,302 @@ def test_unresolved_project_root_guard_is_preserved():
 
 
 
+def run_recover(
+    script: Path, bmad_root: Path, purge: bool = False
+) -> tuple[int, dict]:
+    """Run cleanup-legacy.py in --recover mode and return exit code and parsed JSON."""
+    command = [
+        sys.executable,
+        str(script),
+        "--bmad-dir",
+        str(bmad_root),
+        "--recover",
+    ]
+    if purge:
+        command.append("--purge")
+    result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise AssertionError(
+            f"{script} --recover returned non-JSON stdout: {result.stdout!r}; stderr={result.stderr!r}"
+        ) from error
+    return result.returncode, data
+
+
+def run_crash(
+    script: Path,
+    bmad_root: Path,
+    mode: str,
+    also_remove: list[str] | None = None,
+    failed_stage: str = "",
+    failed_restore: str = "",
+) -> int:
+    """Run cleanup-legacy.py with an injected abrupt termination (os._exit)."""
+    cli_args = ["--bmad-dir", str(bmad_root), "--module-code", "first"]
+    for dirname in also_remove or []:
+        cli_args.extend(["--also-remove", dirname])
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            FAULT_RUNNER,
+            str(script),
+            mode,
+            failed_stage,
+            failed_restore,
+            "--",
+            *cli_args,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return result.returncode
+
+
+def test_abrupt_crash_during_staging_blocks_new_cleanup_and_recovers_byte_exact():
+    """Abrupt termination mid-staging persists journal, blocks new runs, and restores via SHA-256."""
+    sentinels = {
+        "first": b"\x00first-crash\xff",
+        "core": b"\x01core-crash\xfe",
+        "third": b"\x02third-crash\xfd",
+    }
+    for script in LOCAL_SCRIPTS:
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            for name, sentinel in sentinels.items():
+                write_target(bmad_root, name, sentinel, extra_files=2)
+
+            crash_code = run_crash(
+                script,
+                bmad_root,
+                mode="crash-staging",
+                also_remove=["third"],
+                failed_stage="third",
+            )
+            assert crash_code == 137
+
+            tx_dirs = transaction_directories(bmad_root)
+            assert len(tx_dirs) == 1
+            journal_path = tx_dirs[0] / ".cleanup-journal.json"
+            assert journal_path.is_file()
+            journal = json.loads(journal_path.read_text(encoding="utf-8"))
+            assert journal["phase"] == "staging"
+            assert not (bmad_root / "first").exists()
+            assert not (bmad_root / "core").exists()
+            assert (bmad_root / "third").is_dir()
+
+            # A fresh normal cleanup must fail closed while leftover transaction exists.
+            blocked_code, blocked_data = run_cleanup(
+                script, bmad_root, also_remove=["third"]
+            )
+            assert blocked_code == 2, blocked_data
+            assert blocked_data["phase"] == "startup-check"
+            assert blocked_data["byte_complete_recovery"] is False
+            assert str(tx_dirs[0]) in blocked_data["leftover_transactions"]
+
+            # --recover restores staged targets byte-for-byte with SHA-256 verification.
+            recover_code, recover_data = run_recover(script, bmad_root)
+            assert recover_code == 0, recover_data
+            assert recover_data["status"] == "recovered"
+            assert recover_data["action"] == "restored"
+            assert recover_data["byte_complete_recovery"] is True
+            tx_report = recover_data["transactions_recovered"][0]
+            assert tx_report["directories_restored"] == ["core", "first"]
+            for name, sentinel in sentinels.items():
+                assert (bmad_root / name / "sentinel.bin").read_bytes() == sentinel
+                assert (bmad_root / name / "nested" / "extra-0.bin").read_bytes() == sentinel + b"\x00"
+                assert (bmad_root / name / "nested" / "extra-1.bin").read_bytes() == sentinel + b"\x01"
+            assert not transaction_directories(bmad_root)
+
+            # Re-running --recover is idempotent once clean.
+            repeat_code, repeat_data = run_recover(script, bmad_root)
+            assert repeat_code == 0, repeat_data
+            assert repeat_data["action"] == "none"
+
+
+def test_abrupt_crash_during_rollback_recovers_remaining_targets_byte_exact():
+    """Abrupt termination mid-rollback leaves a valid rolling-back journal that --recover finishes."""
+    sentinels = {"first": b"rb-first", "core": b"rb-core", "third": b"rb-third"}
+    for script in LOCAL_SCRIPTS:
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            for name, sentinel in sentinels.items():
+                write_target(bmad_root, name, sentinel, extra_files=1)
+
+            crash_code = run_crash(
+                script,
+                bmad_root,
+                mode="crash-rollback",
+                also_remove=["third"],
+                failed_stage="third",
+                failed_restore="first",
+            )
+            assert crash_code == 137
+
+            tx_dirs = transaction_directories(bmad_root)
+            assert len(tx_dirs) == 1
+            journal = json.loads((tx_dirs[0] / ".cleanup-journal.json").read_text(encoding="utf-8"))
+            assert journal["phase"] == "rolling-back"
+            assert not (bmad_root / "first").exists()
+            assert (bmad_root / "core").is_dir()
+            assert (bmad_root / "third").is_dir()
+
+            recover_code, recover_data = run_recover(script, bmad_root)
+            assert recover_code == 0, recover_data
+            assert recover_data["action"] == "restored"
+            assert recover_data["byte_complete_recovery"] is True
+            assert recover_data["transactions_recovered"][0]["directories_restored"] == ["first"]
+            for name, sentinel in sentinels.items():
+                assert (bmad_root / name / "sentinel.bin").read_bytes() == sentinel
+            assert not transaction_directories(bmad_root)
+
+
+def test_partial_final_delete_reports_exact_integrity_and_purges_idempotently():
+    """Post-commit partial unlink reports intact/partially_deleted/deleted and never claims byte-complete recovery."""
+    sentinels = {"first": b"pf-first", "core": b"pf-core", "third": b"pf-third"}
+    for script in LOCAL_SCRIPTS:
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            for name, sentinel in sentinels.items():
+                write_target(bmad_root, name, sentinel, extra_files=1)
+
+            code, data = run_cleanup(
+                script,
+                bmad_root,
+                also_remove=["third"],
+                mode="partial-unlink-final",
+            )
+            assert code == 2, data
+            assert data["phase"] == "final-cleanup"
+            assert data["byte_complete_recovery"] is False
+            integrity_by_dir = {
+                item["directory"]: item["integrity"] for item in data["target_integrity"]
+            }
+            assert integrity_by_dir == {
+                "first": "deleted",
+                "core": "partially_deleted",
+                "third": "intact",
+            }
+            assert Path(data["journal_path"]).is_file()
+
+            # --recover without --purge fails closed with exact per-target integrity and never claims byte-complete recovery.
+            inspect_code, inspect_data = run_recover(script, bmad_root, purge=False)
+            assert inspect_code == 2, inspect_data
+            assert inspect_data["phase"] == "finalizing"
+            assert inspect_data["byte_complete_recovery"] is False
+            assert inspect_data["all_targets_intact"] is False
+            inspect_integrity = {
+                item["directory"]: item["integrity"] for item in inspect_data["targets"]
+            }
+            assert inspect_integrity == {
+                "first": "deleted",
+                "core": "partially_deleted",
+                "third": "intact",
+            }
+            assert len(transaction_directories(bmad_root)) == 1
+
+            # --recover --purge idempotently finishes deletion and reports pre-purge integrity.
+            purge_code, purge_data = run_recover(script, bmad_root, purge=True)
+            assert purge_code == 0, purge_data
+            assert purge_data["status"] == "recovered"
+            assert purge_data["action"] == "purged"
+            assert purge_data["byte_complete_recovery"] is False
+            purge_integrity = {
+                item["directory"]: item["integrity"]
+                for item in purge_data["transactions_recovered"][0]["targets"]
+            }
+            assert purge_integrity == {
+                "first": "deleted",
+                "core": "partially_deleted",
+                "third": "intact",
+            }
+            assert not transaction_directories(bmad_root)
+
+            # Re-running --recover --purge is idempotent.
+            repeat_code, repeat_data = run_recover(script, bmad_root, purge=True)
+            assert repeat_code == 0, repeat_data
+            assert repeat_data["action"] == "none"
+
+
+def test_corrupt_missing_escape_and_tampered_recovery_fail_closed():
+    """Missing journal, corrupt JSON, escaping paths, and SHA-256 mismatch all exit 2 without corrupting state."""
+    for script in LOCAL_SCRIPTS:
+        # 1. Missing journal
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            tx_dir = bmad_root / ".legacy-cleanup-missing"
+            tx_dir.mkdir(parents=True)
+            code, data = run_recover(script, bmad_root)
+            assert code == 2, data
+            assert data["byte_complete_recovery"] is False
+
+        # 2. Corrupt journal JSON
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            tx_dir = bmad_root / ".legacy-cleanup-corrupt"
+            tx_dir.mkdir(parents=True)
+            (tx_dir / ".cleanup-journal.json").write_text("{truncated", encoding="utf-8")
+            code, data = run_recover(script, bmad_root)
+            assert code == 2, data
+            assert data["byte_complete_recovery"] is False
+
+        # 3. Escaping original_path in journal
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bmad_root = root / "_bmad"
+            tx_dir = bmad_root / ".legacy-cleanup-escape"
+            tx_dir.mkdir(parents=True)
+            outside = root / "outside"
+            journal = {
+                "schema_version": 1,
+                "bmad_root": str(bmad_root.resolve()),
+                "phase": "staging",
+                "targets": [
+                    {
+                        "directory": "../outside",
+                        "original_path": str(outside),
+                        "staged_path": str(tx_dir / "0000"),
+                        "file_count": 0,
+                        "tree_sha256": "a" * 64,
+                        "state": "staged",
+                    }
+                ],
+            }
+            (tx_dir / ".cleanup-journal.json").write_text(json.dumps(journal), encoding="utf-8")
+            code, data = run_recover(script, bmad_root)
+            assert code == 2, data
+            assert data["byte_complete_recovery"] is False
+            assert not outside.exists()
+
+        # 4. Tampered bytes in pre-commit staged directory fail SHA-256 verification
+        with tempfile.TemporaryDirectory() as tmp:
+            bmad_root = Path(tmp) / "_bmad"
+            bmad_root.mkdir()
+            write_target(bmad_root, "first", b"original-bytes")
+            write_target(bmad_root, "core", b"core-bytes")
+            write_target(bmad_root, "third", b"third-bytes")
+            crash_code = run_crash(
+                script,
+                bmad_root,
+                mode="crash-staging",
+                also_remove=["third"],
+                failed_stage="third",
+            )
+            assert crash_code == 137
+            tx_dir = transaction_directories(bmad_root)[0]
+            (tx_dir / "0000" / "sentinel.bin").write_bytes(b"tampered-bytes")
+            code, data = run_recover(script, bmad_root)
+            assert code == 2, data
+            assert data["byte_complete_recovery"] is False
+            assert data["integrity"] == "partially_deleted"
+            assert not (bmad_root / "first").exists()
+
+
 if __name__ == "__main__":
     tests = [
         test_verified_duplicate_removal,
@@ -1112,6 +1427,10 @@ if __name__ == "__main__":
         test_recovery_probe_failure_preserves_original_error_json,
         test_verbose_diagnostic_failures_do_not_change_transaction_state,
         test_empty_batch_creates_no_transaction_state,
+        test_abrupt_crash_during_staging_blocks_new_cleanup_and_recovers_byte_exact,
+        test_abrupt_crash_during_rollback_recovers_remaining_targets_byte_exact,
+        test_partial_final_delete_reports_exact_integrity_and_purges_idempotently,
+        test_corrupt_missing_escape_and_tampered_recovery_fail_closed,
         test_agent_entry_points_are_byte_identical,
         test_manifest_hashes_match_canonical_files,
         test_ci_runs_canonical_suite_as_blocking_no_bytecode_gate,
