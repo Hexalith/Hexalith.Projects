@@ -732,13 +732,13 @@ class ReleasePackageToolTests(unittest.TestCase):
 
     def test_package_mode_eventstore_gitlink_matches_released_cohort(self) -> None:
         module = load_consumer_module()
-        self.assertEqual(module.eventstore_sdk_version(module.projects_contracts()), "5.8.0")
+        self.assertEqual(module.eventstore_sdk_version(module.projects_contracts()), "7.0.0")
         gitlink = "references/Hexalith.EventStore.PackageMode"
         entry = subprocess.check_output(
             ["git", "-C", str(REPOSITORY_ROOT), "ls-files", "--stage", "--", gitlink],
             text=True,
         ).strip()
-        self.assertEqual(entry, f"160000 b100b81c756c257dd3b58fe21a465890323d1680 0\t{gitlink}")
+        self.assertEqual(entry, f"160000 699d7c58e0780b0ff72fee397fda14d116a5def9 0\t{gitlink}")
 
     def test_eventstore_host_uses_manifest_cohort_and_checks_both_restored_versions(self) -> None:
         module = load_consumer_module()
@@ -1090,12 +1090,11 @@ class SourcePinnedPackageDeclarationTests(unittest.TestCase):
 
 
 class PlatformMtlsInputTests(unittest.TestCase):
-    """Exercise the imported MSBuild target with all three real consumer projects."""
+    """Exercise the imported MSBuild target with both AppHost consumers."""
 
     def test_direct_mapped_and_sibling_only_inputs(self) -> None:
         consumers = {
             "src/Hexalith.Projects.AppHost/Hexalith.Projects.AppHost.csproj": "true",
-            "tests/Hexalith.Projects.Integration.Tests/Hexalith.Projects.Integration.Tests.csproj": "false",
             "tests/Hexalith.Projects.PackageFixtures.AppHost/Hexalith.Projects.PackageFixtures.AppHost.csproj": "false",
         }
         for project, source_mode in consumers.items():
