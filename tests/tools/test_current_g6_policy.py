@@ -194,6 +194,7 @@ class OwningCurrentPolicyTests(unittest.TestCase):
 
         raw_policy = s.file_bytes(ROOT, SUCCESSOR_1193)
         raw_selection = s.file_bytes(ROOT, SELECTION_1193)
+        self.assertEqual("814e8038e430cc9bbd7f54eb8b3fc49953afba931caa2c03dc895c52ce3f68c2", s.sha(raw_selection))
         selection = s.json_object(raw_selection, "tracked successor selection")
         s.fields(selection, {"schema", "mode", "executionScope", "policy", "buildsExecutionSha",
                              "catalogs", "archives", "controlPlaneBase"}, "tracked successor selection")
@@ -203,46 +204,25 @@ class OwningCurrentPolicyTests(unittest.TestCase):
         self.assertEqual({"path": SUCCESSOR_1193, "sha256": s.sha(raw_policy)}, selection["policy"])
         self.assertEqual(CURRENT.builds_execution_sha(ROOT, "ci"), selection["buildsExecutionSha"])
 
-        builds_head = subprocess.check_output(["git", "-C", str(BUILDS), "rev-parse", "HEAD"], text=True).strip()
-        s.validate_catalog_selection(selection, {"rootGitlinks": {s.BUILDS: builds_head}})
-        projects_catalog, _ = s.git_blob(BUILDS, builds_head, s.CATALOG_PATH)
-        self.assertEqual(s.sha(projects_catalog), selection["catalogs"]["projects"]["sha256"])
-        expected_platform_commit = "21de2beb1fc2980813f5781ac5d3a0e530300ba3"
-        expected_platform_catalog = {
-            "commit": "b8ef4c255318e08d0d18515541ce93885983cb74",
-            "sha256": "4448f2fdf4c5eb926f526749ee21d47269a721d04dadebdcf261579e65750379",
-        }
-        self.assertEqual(expected_platform_catalog, selection["catalogs"]["platform"])
+        preflight = json.loads(
+            (ROOT / "_bmad-output/implementation-artifacts/evidence/epic7/7.1-main-source-only-preflight-d826a810.json")
+            .read_text(encoding="utf-8"))
+        # The reviewed selection uses historical catalog commits. Governed admission checks the live gitlinks.
+        s.validate_catalog_selection(selection, preflight["candidate"])
+        for role in ("projects", "platform"):
+            with self.subTest(role=role):
+                identity = selection["catalogs"][role]
+                catalog, _ = s.git_blob(BUILDS, identity["commit"], s.CATALOG_PATH)
+                self.assertEqual(identity["sha256"], s.sha(catalog))
         self.assertEqual(4, len({
             selection["catalogs"]["projects"]["commit"],
             selection["catalogs"]["platform"]["commit"],
             selection["buildsExecutionSha"],
             selection["archives"]["authority"]["commit"],
         }))
-        platform_root = ROOT / s.PLATFORM
-        if (platform_root / ".git").exists():
-            platform_head = subprocess.check_output(
-                ["git", "-C", str(platform_root), "rev-parse", "HEAD"], text=True).strip()
-            self.assertEqual(expected_platform_commit, platform_head)
-            self.assertEqual(["160000", "commit", expected_platform_catalog["commit"]],
-                             s.tree_entry(platform_root, platform_head, s.BUILDS))
-            has_platform_catalog = subprocess.run(
-                ["git", "-C", str(BUILDS), "cat-file", "-e",
-                 expected_platform_catalog["commit"] + "^{commit}"],
-                capture_output=True, check=False).returncode == 0
-            if has_platform_catalog:
-                platform_catalog, _ = s.git_blob(BUILDS, expected_platform_catalog["commit"], s.CATALOG_PATH)
-                self.assertEqual(expected_platform_catalog["sha256"], s.sha(platform_catalog))
-        else:
-            self.assertEqual(["160000", "commit", expected_platform_commit],
-                             s.tree_entry(ROOT, "HEAD", s.PLATFORM))
-
         s.validate_archive_selection(selection["archives"])
         self.assertEqual(installer.ARCHIVE_AUTHORITY, selection["archives"]["authority"])
         builds_toolchain = json.loads((BUILDS / "Props/dapr-toolchain-sha256.json").read_text(encoding="utf-8"))
-        preflight = json.loads(
-            (ROOT / "_bmad-output/implementation-artifacts/evidence/epic7/7.1-main-source-only-preflight-d826a810.json")
-            .read_text(encoding="utf-8"))
         runtime_archives = preflight["completedPreflight"]["daprRuntimeArchives"]["verifiedLinuxAmd64Sha256"]
         manifest = {
             "schema": "hexalith.builds.dapr-toolchain-sha256.v1",
@@ -403,6 +383,20 @@ class GovernedPolicyAdmissionTests(unittest.TestCase):
         f.write(s.CATALOG_RECEIPT, f.catalog | {"catalog_commit": f.projects_catalog_commit})
         with self.assertRaisesRegex(s.AdmissionError, "raw catalog blob"):
             s.verify_catalog(f.root, f.output, admission)
+
+    def test_selected_catalogs_must_match_frozen_gitlinks(self):
+        import g6_successor as s
+
+        projects = self.fixture(selection_edit=lambda selection: selection["catalogs"].update(
+            projects=selection["catalogs"]["platform"]))
+        with self.assertRaisesRegex(s.AdmissionError, "Projects Builds catalog differs from the frozen gitlink"):
+            projects.admit()
+
+        platform = self.fixture(selection_edit=lambda selection: selection["catalogs"].update(
+            platform=selection["catalogs"]["projects"]))
+        admission = platform.admit()
+        with self.assertRaisesRegex(s.AdmissionError, "Platform-declared Builds catalog revision differs"):
+            s.verify_catalog(platform.root, platform.output, admission)
 
 
 if __name__ == "__main__":
