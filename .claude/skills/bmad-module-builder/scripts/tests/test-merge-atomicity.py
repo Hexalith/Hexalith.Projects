@@ -25,7 +25,6 @@ import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[5]
 ENTRY_POINT_ROOTS = [
-    PROJECT_ROOT / ".agent" / "skills",
     PROJECT_ROOT / ".agents" / "skills",
     PROJECT_ROOT / ".claude" / "skills",
 ]
