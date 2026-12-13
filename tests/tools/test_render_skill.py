@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import importlib.util
 import io
@@ -177,6 +178,11 @@ class RenderSkillFixtureTests(unittest.TestCase):
             for path in fixture.skill_root.rglob("*.md")
             if path.name != "SKILL.md"
         }
+        sources.update({
+            f"assets/{name}": _sha256(content)
+            for name, content in _tree_bytes(fixture.skill_root / "assets").items()
+            if Path(name).suffix != ".md"
+        })
         self.assertEqual(sources, inputs["source_sha256"])
         self.assertEqual(expected_outputs, set(manifest["outputs"]))
         self.assertEqual(
@@ -224,6 +230,19 @@ class RenderSkillFixtureTests(unittest.TestCase):
             ):
                 self.assertEqual(0, renderer.main())
             self.assertEqual("Verified workflow.\n", output.getvalue())
+
+    def test_renderer_mirror_and_manifest_match_runtime(self) -> None:
+        mirror = PROJECT_ROOT / ".agents" / "skills" / "bmad" / "scripts" / "render_skill.py"
+        runtime = RENDERER_PATH.read_bytes()
+        self.assertEqual(runtime, mirror.read_bytes())
+
+        manifest = PROJECT_ROOT / "_bmad" / "_config" / "files-manifest.csv"
+        with manifest.open(encoding="utf-8", newline="") as source:
+            renderer_hashes = [
+                row["hash"] for row in csv.DictReader(source)
+                if row["path"] == "scripts/render_skill.py"
+            ]
+        self.assertEqual([_sha256(runtime)], renderer_hashes)
 
     def test_identity_helpers_preserve_fixed_vectors(self) -> None:
         renderer = _load_renderer_module()
@@ -542,6 +561,35 @@ Nested snapshot: {{ rendered('nested/target.md') }}
                 },
             )
 
+    def test_binary_assets_are_copied_and_key_the_render_generation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            asset = "assets/templates/attachment.bin"
+            fixture = self.make_fixture(
+                Path(temporary),
+                workflow="Attachment: {{ workflow.attachment }}\n",
+                customization=f'[workflow]\nattachment = "{{skill-root}}/{asset}"\n',
+            )
+            asset_source = fixture.skill_root / asset
+            asset_source.parent.mkdir(parents=True)
+            original_bytes = b"\x00\xff{{ unchanged }}\r\n"
+            asset_source.write_bytes(original_bytes)
+
+            first = self.run_renderer(fixture)
+            first_entry = self.assert_success(first, fixture)
+            self.assertEqual(f"Attachment: {(first_entry.parent / asset).as_posix()}\n", first.stdout)
+            self.assertEqual(original_bytes, (first_entry.parent / asset).read_bytes())
+            expected_outputs = {"workflow.md", "guide.md", asset}
+            self.assert_manifest_integrity(fixture, first_entry, expected_outputs)
+            self.assertEqual(first_entry, self.assert_success(self.run_renderer(fixture), fixture))
+
+            updated_bytes = original_bytes + b"updated"
+            asset_source.write_bytes(updated_bytes)
+            updated_entry = self.assert_success(self.run_renderer(fixture), fixture)
+            self.assertNotEqual(first_entry, updated_entry)
+            self.assert_manifest_integrity(fixture, updated_entry, expected_outputs)
+            self.assertEqual(updated_bytes, (updated_entry.parent / asset).read_bytes())
+            self.assertEqual(original_bytes, (first_entry.parent / asset).read_bytes())
+
     def test_identical_render_reuses_bytes_and_changed_input_is_immutable(self) -> None:
         with tempfile.TemporaryDirectory(prefix="render skill fixtures ") as directory:
             fixture = self.make_fixture(
@@ -616,6 +664,37 @@ Nested snapshot: {{ rendered('nested/target.md') }}
             self.assertFalse(destination.exists())
             self.assertEqual([], list(parent.glob(".staging-*")))
 
+    @unittest.skipUnless(os.name == "posix", "POSIX publication fixture")
+    def test_posix_publication_permission_error_reports_writable_project_guidance(self) -> None:
+        renderer = _load_renderer_module()
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = self.make_fixture(Path(temporary))
+            real_mkdir = os.mkdir
+
+            def deny_render_directory(name, *args, **kwargs):
+                if name == "render" and kwargs.get("dir_fd") is not None:
+                    raise PermissionError("fixture write denied")
+                return real_mkdir(name, *args, **kwargs)
+
+            args = [
+                "render_skill.py", "--project-root", str(fixture.project_root),
+                "--skill", str(fixture.skill_root), "--require-version", "2", "--no-workspace",
+            ]
+            output = io.StringIO()
+            with (
+                mock.patch.object(renderer.os, "mkdir", side_effect=deny_render_directory),
+                mock.patch.object(renderer.sys, "argv", args),
+                mock.patch.object(renderer.sys, "stdout", output),
+            ):
+                self.assertEqual(1, renderer.main())
+
+            diagnostic = output.getvalue()
+            self.assertTrue(diagnostic.startswith("HALT: permission denied writing render snapshot under "))
+            self.assertIn("fixture write denied", diagnostic)
+            self.assertIn("--project-root pointing to a writable project directory", diagnostic)
+            self.assertIn("relax sandbox write restrictions", diagnostic)
+            self.assertFalse((fixture.project_root / "_bmad" / "render").exists())
+
     def test_rename_collision_with_dangling_link_halts_and_cleans_staging(self) -> None:
         renderer = _load_renderer_module()
         with tempfile.TemporaryDirectory(prefix="render skill fixtures ") as directory:
@@ -657,7 +736,7 @@ Nested snapshot: {{ rendered('nested/target.md') }}
                     selected.rename(outside)
                     selected.symlink_to(outside, target_is_directory=True)
                     if new_generation:
-                        _write_text(fixture.project_root / "_bmad/config.user.toml", '[fixture]\nvalue = "changed"\n')
+                        _write_text(fixture.project_root / "_bmad/custom/config.user.toml", '[fixture]\nvalue = "changed"\n')
                     before = _tree_bytes(outside)
                     self.assert_halt(self.run_renderer(fixture), "HALT: render ancestor is not an unlinked directory:")
                     self.assertEqual(before, _tree_bytes(outside))
@@ -887,7 +966,7 @@ Nested snapshot: {{ rendered('nested/target.md') }}
         with tempfile.TemporaryDirectory() as temporary:
             fixture = self.make_fixture(Path(temporary), workflow="Value: {{config.fixture.value}}\n")
             entry = self.assert_success(self.run_renderer(fixture), fixture)
-            _write_text(fixture.project_root / "_bmad/config.user.toml", '[fixture]\nvalue = "changed"\n')
+            _write_text(fixture.project_root / "_bmad/custom/config.user.toml", '[fixture]\nvalue = "changed"\n')
             renderer = _load_renderer_module()
             ancestor = entry.parent.parent
             outside = Path(temporary) / "outside"
