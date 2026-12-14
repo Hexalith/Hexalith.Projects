@@ -96,3 +96,26 @@ Story 6.7 stays done. Epic 6 stays in progress pending qualification and owner s
 - The authenticated diagnostic returned `Complete` and `Fresh` at sequence 4. Two signed inspections matched receipt `v1:1nl_md7aE3dKzjjDD_b2c2j4YAbv_lKRaKIvt9UUeGg`. The sibling stayed at 4 with unchanged lifecycle, rows, checkpoint and ETags. The reads before activation and during rebuild returned `Unavailable` without changes to either store.
 - All 77 comparison cases passed in one diagnostic invocation. The six previously blocked cases used separate native publications. No acceptance packet was assembled.
 - Exact Debug restore failed with three NU1903 errors. The diagnostic used a temporary 10.0.16 transitive pin for Microsoft.Bcl.Cryptography with audit enabled. See [the reproduction notes](../../docs/read-cutover.md#diagnostic-results-and-outstanding-dependencies). Candidate freeze, release adoption and owner sign-off remain open.
+
+## Code Review
+
+### 2026-12-14
+
+EventStore review of `b8574ad6a6fa` through `4d8c6abec192` identified 14 repairs and verification gaps.
+
+- [x] [Review][Patch] Same-head projections share SDK identity [src/Hexalith.EventStore.DomainService/DomainProjectionRebuildTransport.cs:394]
+- [x] [Review][Patch] Interrupted Stage cannot install remaining keys [src/Hexalith.EventStore.Server/Projections/ProjectionSourceGuardQualification.Publication.cs:47]
+- [x] [Review][Patch] Generation writes precede immutable preparation [src/Hexalith.EventStore.DomainService/DomainProjectionDispatcher.cs:750]
+- [x] [Review][Patch] Oversized selection publishes unreadable proof [src/Hexalith.EventStore.DomainService/DomainProjectionOwnerProof.cs:62]
+- [x] [Review][Patch] Expiring first-owner row cannot be qualified [src/Hexalith.EventStore.DomainService/DomainProjectionOwnerProof.cs:65]
+- [x] [Review][Patch] Equivalent catalog refresh aborts publication [src/Hexalith.EventStore.Server/Projections/ProjectionSourceGuardQualification.Publication.cs:115]
+- [x] [Review][Patch] SDK promotes after the source cut changes [src/Hexalith.EventStore.Server/Projections/ProjectionSourceGuardQualification.Publication.cs:63]
+- [x] [Review][Patch] A lost Stage reply followed by append leaves pending candidates [src/Hexalith.EventStore.Server/Projections/ProjectionSourceGuardQualification.Publication.cs:54]
+- [x] [Review][Patch] Qualification can make manifest reclamation ineligible [src/Hexalith.EventStore.Server/Projections/ProjectionSourceGuardQualification.Publication.cs:85]
+- [x] [Review][Patch] Crash can leave the projection fenced [src/Hexalith.EventStore.Server/Projections/ProjectionSourceGuardQualification.Publication.cs:37]
+- [x] [Review][Patch] Missing protected context negative test [src/Hexalith.EventStore.DomainService/DomainProjectionGuardedReplay.cs:91]
+- [x] [Review][Patch] Missing negative case for SDK native reread [src/Hexalith.EventStore.DomainService/DomainProjectionDispatcher.cs:641]
+- [x] [Review][Patch] Missing exact persisted selection key negative case [src/Hexalith.EventStore.DomainService/DomainProjectionOwnerProof.cs:57]
+- [x] [Review][Patch] EventStore component evidence does not exercise Projects native signed flow [tests/Hexalith.EventStore.Server.Tests/Projections/ProjectionDeliveryReconcilerTests.FirstOwner.cs:19]
+
+The reviewed EventStore candidate completed 815 focused Debug tests with zero failures or skips. The isolated Projects preview bound two signed readbacks to its sequence-4 owner receipt, preserved the sibling checkpoint and model digests, and observed no domain-store writes from any read. The preview used the published Folders review head. The qualification freeze requires the landed Projects revision and its exact pins.

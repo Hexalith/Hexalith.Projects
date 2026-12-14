@@ -340,7 +340,12 @@ public sealed partial class SupportedProjectGatewayHttpTests
                 signed.Length.ShouldBeGreaterThanOrEqualTo(2);
                 var active = await delivery.ReadAsync(identity, SetupRoute, token).ConfigureAwait(true);
                 var owner = active.State!.GuardEvidence!.OwnerProof;
-                owner.Selection.BatchId.ShouldBe(head.HeadMessageId);
+                owner.Selection.MessageId.ShouldBe(head.HeadMessageId);
+                string selectionKey = ConversationStartSetupProjectionHandler.SelectionKey(tenant, project);
+                var persisted = await sidecar.GetFromJsonAsync<ConversationStartSetupProjectionSelection>(
+                    "v1.0/state/" + ConversationStartSetupProjectionHandler.StoreName + "/" + Uri.EscapeDataString(selectionKey), token)
+                    .ConfigureAwait(true);
+                persisted.ShouldNotBeNull().ProjectionOwner.ShouldBe(owner.Selection);
                 foreach (ProjectionCurrentProof proof in signed)
                 {
                     proof.Source.ShouldBe(SourceProofCodec.ToNative(head));
