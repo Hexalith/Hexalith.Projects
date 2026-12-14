@@ -409,6 +409,9 @@ def assemble(output, binding, runs, matrix, security):
 
 
 def run_evidence(args, output, scratch, environment):
+    # Each guarded row needs a separate sidecar, writer marker and backup. Keep one
+    # native theory invocation for the complete matrix and its XML receipt.
+    environment = dict(environment, DW48_MATRIX_ROOT=str(ROOT))
     matrix = native_names("CutoverComparison", matrix=True)
     security = native_names("CutoverLegacySecurity")
     lanes = (

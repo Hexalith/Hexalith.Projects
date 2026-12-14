@@ -158,6 +158,11 @@ developer checks, pass a single space to `--placement-host-address` and
 and verify both component names in `/v1.0/metadata` before running the fixture.
 Stop the owned sidecar after the run. The signed DW-48 lane also requires the
 native EventStore writer and projection guard topology described below.
+The comparison runner sets `DW48_MATRIX_ROOT` to this checkout. For each of
+the six setup cases, the parent theory runs the exact same row in a child
+process using the same assembly and a new owned sidecar. Each child records
+its evidence in a separate `dw48-<scenario>` directory. Only a passing child
+can return its observation to the parent. Allow time for six Docker starts.
 
 ```bash
 # CUTOVER_EVIDENCE_ROOT is a persistent directory outside the checkout.
@@ -211,10 +216,9 @@ Gateway response must report `Fresh` at the exact aggregate version. An absent
 owner or readback fails the five successful return scenarios and the historical
 Pending scenario, which needs the selected setup proof before it can return
 `PollTask`. The other Setup refusal cases still run. The
-current source fixture has the observation and refusal path. A live qualifying run
-still needs the EventStore-owned publication entry point wired to its native
-checkpoint and the fixture's production signed inspection transport. See the
-[DW-48 owner publication spec](../_bmad-output/implementation-artifacts/spec-dw-48-qualify-first-setup-owner.md).
+[DW-48 owner publication spec](../_bmad-output/implementation-artifacts/spec-dw-48-qualify-first-setup-owner.md)
+has an [isolated operator check](#isolated-first-owner-check). Each comparison
+requires its own native history, selected receipt and matching signed readbacks.
 
 After the Projects harness and DW-48 owner path have both landed, freeze a clean
 checkout with the exact dependency pins. Run `qualify` with the same five assembly
@@ -273,6 +277,117 @@ v1 open emits the snake_case spellings its schema requires; no other value is ma
 The historical story61 comparator revision is retained as historical evidence.
 
 Snapshot `asOf` and Conversation-start Setup `ObservedAt` are the current computation instant from the injected clock. Component/reference last-verified observations retain the original source evidence times and describe evidence age. This interpretation was explicitly retained by Story 6.7 review decision 2; it does not introduce timestamp tolerance into comparisons.
+
+## Isolated first-owner check
+
+Use an isolated source checkout with the harness and integration changes.
+The Platform mapper must see the selected EventStore commit at the Projects
+gitlink. For local verification, use a disposable index or stage that one
+gitlink only in the isolated checkout. The integration patch deliberately
+leaves the tracked dependency unchanged pending EventStore publication.
+
+Run from the Projects source checkout with .NET 11, Docker, the Dapr 1.19.2
+images and Redis 7.4 available. Give `CUTOVER_EVIDENCE_ROOT` an existing absolute
+path outside the checkout. The runner requires a new output directory. It starts
+its own loopback sidecar, placement and scheduler, and checks a backup against
+a separate restored instance before attesting to maintenance. It removes the
+owned processes and containers when the test ends. Before starting any host,
+the fixture checks independent database challenges over both the HTTP and gRPC
+endpoints against the Redis instance used for backup and restore.
+
+```bash
+run-with-temp bash <<'BASH'
+  set -e
+  unset CI
+  source scripts/prepare-projects-source.sh
+  mkdir "$TMPDIR/source"
+  projects_prepare_source "$PWD" "$TMPDIR/source"
+  dotnet build tests/Hexalith.Projects.Server.Tests -c Debug -m:4 --artifacts-path "$TMPDIR/artifacts"
+  server="$TMPDIR/artifacts/bin/Hexalith.Projects.Server.Tests/debug/Hexalith.Projects.Server.Tests.dll"
+  bash tools/qualification/run_dw48_owner.sh "$CUTOVER_EVIDENCE_ROOT/first-owner" "$server"
+  bash tools/qualification/run_dw48_owner.sh "$CUTOVER_EVIDENCE_ROOT/setup-cells" "$server" six
+BASH
+```
+
+`NativeFirstSetupOwner` enrolls only `conversation-start-setup` alongside the
+ordinary `project-reads` route and the response-only legacy callback. It creates
+a Project, sets its Folder and updates Setup through authenticated native commands.
+After both ordinary checkpoints reach the native head, the attributable global
+administrator posts to
+`/api/v1/admin/projections/{tenant}/source-guard/projects/{project}/conversation-start-setup/publish-first-owner`
+with the same expected head, incarnation, complete writer inventory and maintenance
+attestations as `qualify`. The operator keeps writers stopped throughout the sequence.
+The source reader uses the existing Projects workload for its own domain.
+
+Publication verifies the complete native prefix, stages the conditional setup
+batch under a scoped rebuild fence, commits and verifies the selected terminal
+receipt. It verifies and reclaims the private manifest while retaining the
+immutable retry reference. It preserves the delivery checkpoint. `owner_published` leaves both
+`qualified` and `activated` false. Request `qualify` and then `activate` on
+the same scope before checking signed freshness. If a response is lost, inspect
+the existing receipt first. A retry can only resume the same bound operation.
+A changed head, unverified history, conflicting lifecycle or missing receipt
+cannot establish current setup. Do not retry through an all-projection rebuild.
+
+The optional third argument `six` runs each affected `CutoverComparison` row
+in its own process with fresh infrastructure. Pass one of `complete`, `partial`,
+`descriptive-audit`, `no-domain-writes`, `cursor-scope-continuation-expiry`
+or `historical-pending-folderless` to select a single case. The runner enables
+xUnit theory pre-enumeration and filters by the scenario’s `DW48` trait.
+It supplies a random channel credential, local endpoints, backup and snapshot
+helpers, and an isolated observation directory. The retained journal receives
+the admitted native prefix with original metadata and payload bytes. Ordinary
+delivery supplies both projected rows. The partial case links and excludes a
+Memory. The pending case stops after creation at sequence 2 and requires
+`PollTask` after two signed readbacks. No pending result admits setup.
+
+Use these observations to diagnose the six cases. The full qualification runner
+requires the complete native matrix in one execution. Do not combine
+individual diagnostic receipts into a qualification packet.
+
+### Diagnostic results and outstanding dependencies
+
+On 2026-12-14 the isolated Debug run reached sequence 4 on both routes.
+The signed query returned `Unavailable` before publication and again before
+activation. After activation it returned `Complete` and `Fresh` with two matching
+signed proofs. It returned `Unavailable` during rebuild. Each query preserved
+the digests of both domain stores. Publication preserved the sibling checkpoint,
+lifecycle revision, rows and ETags. The runner records these checks in
+`owner.json`, with the native result and XML digest alongside it.
+
+The full diagnostic comparison lane passed all 77 native cases with no skips
+or errors. Each affected row checked its own selected receipt. The cursor
+control produced four matching signed inspections. Each other guarded row
+produced two. This run covers the comparison lane only.
+
+The unmodified Platform-selected Debug restore with EventStore
+`4d8c6abec1927977c1e99523d84cd9eb820dc2aa` still failed with `NU1903` for
+`Microsoft.Bcl.Cryptography` 10.0.2
+([GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg)).
+The diagnostic kept audit enabled. To reproduce **only that diagnostic**,
+insert the following after `projects_prepare_source` inside the wrapper above.
+This applies a temporary transitive pin to the three affected sibling projects.
+
+```bash
+  export CustomAfterMicrosoftCommonTargets="$TMPDIR/diagnostic-security.targets"
+  cat > "$CustomAfterMicrosoftCommonTargets" <<'XML'
+<Project Condition="'$(MSBuildProjectName)' == 'Hexalith.Conversations.Server'
+    Or '$(MSBuildProjectName)' == 'Hexalith.Conversations.EventStoreExtensions'
+    Or '$(MSBuildProjectName)' == 'Hexalith.Folders.EventStoreExtensions'">
+  <PropertyGroup>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Remove="Microsoft.Bcl.Cryptography" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+  </ItemGroup>
+</Project>
+XML
+```
+
+The sibling dependency fixes and a compatible released EventStore pin remain
+required for exact-source acceptance. Keep DW-48 open. The diagnostic runs supply
+no release acceptance and change no cutover mode.
 
 ## Recorded repairs and release obligations
 
