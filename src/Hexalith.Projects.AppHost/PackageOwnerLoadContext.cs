@@ -79,6 +79,10 @@ internal sealed class PackageOwnerLoadContext : AssemblyLoadContext
         return framework;
     }
 
+    /// <inheritdoc/>
+    protected override nint LoadUnmanagedDll(string unmanagedDllName) =>
+        throw new InvalidOperationException("Selected owner native dependencies are not permitted: " + unmanagedDllName);
+
     private string SelectedPath(string path)
     {
         string full = Path.GetFullPath(path);
