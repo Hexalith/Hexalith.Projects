@@ -1,0 +1,154 @@
+{
+  "acceptanceCandidate": false,
+  "blockedConversationStartScenarios": [
+    "complete",
+    "cursor-scope-continuation-expiry",
+    "descriptive-audit",
+    "historical-pending-folderless",
+    "no-domain-writes",
+    "partial"
+  ],
+  "nativeReceipts": {
+    "Client-selector.xml": {
+      "sha256": "523db05b850a96d8cb070c5c219c9481018d88871420bd7c7870a012cb814737",
+      "nativeCounts": {
+        "total": 59,
+        "passed": 59,
+        "failed": 0,
+        "skipped": 0,
+        "not-run": 0,
+        "errors": 0
+      },
+      "distinctNames": 59
+    },
+    "Client-contract.xml": {
+      "sha256": "f1b1e2f08f13296fbd939be934e4f8c144c1ad2b7b92f85b403bf47f40ca07e7",
+      "nativeCounts": {
+        "total": 3,
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0,
+        "not-run": 0,
+        "errors": 0
+      },
+      "distinctNames": 3
+    },
+    "Host-contract.xml": {
+      "sha256": "bbce157de04b24428c7b4d5921af99bfde37b2f5f4c44e5c167329986d54123c",
+      "nativeCounts": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "not-run": 0,
+        "errors": 0
+      },
+      "distinctNames": 1
+    },
+    "Identity-history.xml": {
+      "sha256": "b1f763f9267c61a24c7f813473bd34be2d13a6f596cc3ec0c6e9f273dcf7b9d2",
+      "nativeCounts": {
+        "total": 2,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "not-run": 0,
+        "errors": 0
+      },
+      "distinctNames": 2
+    },
+    "Identity-ULID.xml": {
+      "sha256": "99f97f26d57c2faed9bf02fef95da1a7b56014702ab8dcc9ec421c2cbfbd8fb4",
+      "nativeCounts": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "not-run": 0,
+        "errors": 0
+      },
+      "distinctNames": 1
+    },
+    "Signed-setup-transport-focused.xml": {
+      "sha256": "103efb1396417a7b9e2fe38d8d30020f2ede8fab0ea1d973ee74efa59ccf2de5",
+      "nativeCounts": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "not-run": 0,
+        "errors": 0
+      },
+      "distinctNames": 1
+    },
+    "run-957db387e60f/CutoverComparison.diagnostic.xml": {
+      "sha256": "f5238a49a3e04cbdc7e1a9737a0ff457cc98762943b3cd005b6657685b785516",
+      "nativeCounts": {
+        "total": 77,
+        "passed": 71,
+        "failed": 6,
+        "skipped": 0,
+        "not-run": 0,
+        "errors": 0
+      },
+      "distinctNames": 77
+    },
+    "run-957db387e60f/NativeConversationMembershipUsesTheRealGatewayOwnerAndPersistedNativeSource.diagnostic.xml": {
+      "sha256": "994c3ee06dfd903095d95cf33871b0c29d17dc07012414603af59c969148b181",
+      "nativeCounts": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "not-run": 0,
+        "errors": 0
+      },
+      "distinctNames": 1
+    },
+    "run-83bbd096e759/CutoverLegacySecurity.diagnostic.xml": {
+      "sha256": "a1a18bd1e48eef892f44686afa33f441e2a03f8d437c4d3f575c9b361e4634c9",
+      "nativeCounts": {
+        "total": 7,
+        "passed": 7,
+        "failed": 0,
+        "skipped": 0,
+        "not-run": 0,
+        "errors": 0
+      },
+      "distinctNames": 7
+    },
+    "run-83bbd096e759/CutoverRetainedRollbackDrill.diagnostic.xml": {
+      "sha256": "a7d856ec5bf8a34d7a66f93ddcb86ddff31f9735a28aa42903e835c31eeceaf3",
+      "nativeCounts": {
+        "total": 7,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 7,
+        "not-run": 0,
+        "errors": 0
+      },
+      "distinctNames": 7
+    }
+  },
+  "buildMode": "Debug source fixture with diagnostic Microsoft.Bcl.Cryptography 10.0.16 override and NuGet audit enabled",
+  "comparisonAndMembershipBuild": "run-957db387e60f",
+  "legacySecurityAndDrillPreflightBuild": "run-83bbd096e759",
+  "webControls": [
+    {
+      "path": "Web-final-controls/web-incomplete-supported.json",
+      "sha256": "7ab2805fb7329fd3c090e99f129f38592cacc7699d70a104f42161a25c817684"
+    },
+    {
+      "path": "Web-final-controls/web-incomplete.json",
+      "sha256": "a1ff5ea44e78c9ab3139073eb839a8b3be254041d379deadc993b7af54e36f08"
+    },
+    {
+      "path": "Web-final-controls/web-mismatched.json",
+      "sha256": "31838750cb58db084b47511a79a069a37ef60cfc8f4592484e58326633a0ad84"
+    },
+    {
+      "path": "Web-final-controls/web-stale.json",
+      "sha256": "aac3631cfd47afb3d03bdd92215fb6d02325e409dc3d20d87b4c67920278a9c2"
+    }
+  ]
+}

@@ -23,6 +23,7 @@ using Hexalith.EventStore.Contracts.Queries;
 using Hexalith.Folders.Authorization;
 using Hexalith.Folders.Contracts;
 using Hexalith.Folders.Projections.TenantAccess;
+using Hexalith.Projects.Client;
 using Hexalith.Projects.Contracts.Queries;
 using Hexalith.Projects.Infrastructure;
 using Hexalith.Projects.Projections.TenantAccess;
@@ -52,6 +53,66 @@ public sealed partial class SupportedProjectGatewayHttpTests
     [Fact]
     public async Task NativeConversationMembershipUsesTheRealGatewayOwnerAndPersistedNativeSource()
     {
+        using ProjectReadDenialObserver denialObserver = new();
+        await WithCutoverFixtureAsync(async (gateway, projects, folders, conversations, routes, heads, tenant, _, now, history, _) =>
+        {
+            var store = projects.Services.GetRequiredService<IReadModelStore>();
+            await new ConversationStartSetupProjectionHandler(store).ProjectAsync(history, "native-setup", TestContext.Current.CancellationToken).ConfigureAwait(true);
+            await SeedCutoverFoldersAsync(folders, heads, tenant, now, ["project-a"]).ConfigureAwait(true);
+            using var client = new HttpClient { BaseAddress = new Uri(gateway.Urls.Single()) };
+            client.DefaultRequestHeaders.Authorization = new("Bearer", HumanToken(tenant, inspection: false));
+            foreach (var operation in new[] { (ProjectsServerModule.GetProjectContextQueryType, "context"),
+                (ProjectsServerModule.GetConversationStartSetupQueryType, "start"), (ProjectsServerModule.ExplainContextSelectionQueryType, "explain") })
+            {
+                var request = new SubmitQueryRequest(tenant, "projects", "project-a", operation.Item1,
+                    Payload: JsonSerializer.SerializeToElement(new { projectId = "project-a", conversationId = "bound-conversation" }));
+                using HttpResponseMessage response = await client.PostAsJsonAsync("/api/v1/queries", request, TestContext.Current.CancellationToken).ConfigureAwait(true);
+                string raw = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+                response.StatusCode.ShouldBe(HttpStatusCode.OK, routes.CutoverGatewayFailure);
+                var result = JsonSerializer.Deserialize<SubmitQueryResponse>(raw, JsonSerializerOptions.Web)!;
+                JsonElement context = operation.Item2 == "explain" ? result.Payload.GetProperty("context") : result.Payload;
+                context.GetProperty("snapshot").GetProperty("responseState").GetString().ShouldBe(operation.Item2 == "start" ? "Unavailable" : "Complete");
+                raw.ShouldNotContain("private-native-");
+            }
+            SubmitQueryRequest Setup(string projectId) => new(tenant, "projects", projectId, ProjectsServerModule.GetConversationStartSetupQueryType,
+                Payload: JsonSerializer.SerializeToElement(new GetConversationStartSetupQuery(projectId) { ConversationId = "bound-conversation" }, JsonSerializerOptions.Web));
+            int dispatchesBeforeDenials = routes.ProjectQueries.Count;
+            for (int round = 0; round < 3; round++)
+            {
+                client.DefaultRequestHeaders.Authorization = new("Bearer", HumanToken(tenant, inspection: false));
+                var absent = await ObserveDenialAsync(client, Setup("missing-project"), denialObserver).ConfigureAwait(true);
+                client.DefaultRequestHeaders.Authorization = new("Bearer", HumanToken(tenant, inspection: false, actorId: "denied-actor"));
+                var denied = await ObserveDenialAsync(client, Setup("project-a"), denialObserver).ConfigureAwait(true);
+                AssertSameDenialObservations(absent, denied);
+            }
+
+            routes.ProjectQueries.Skip(dispatchesBeforeDenials)
+                .Where(query => query.QueryType == ProjectsServerModule.GetConversationStartSetupQueryType)
+                .Select(query => (query.AggregateId, query.OriginalActorId ?? string.Empty))
+                .ShouldBe(Enumerable.Repeat(new[] { ("missing-project", "actor-1"), ("project-a", "denied-actor") }, 3).SelectMany(pair => pair));
+
+            routes.OwnerQueries.ShouldBeGreaterThanOrEqualTo(3);
+            routes.HumanBearerForwarded.ShouldBeFalse();
+        }, denialObserver).ConfigureAwait(true);
+    }
+
+    /// <summary>Enumerates the independently seeded comparison cells.</summary>
+    public static IEnumerable<TheoryDataRow<string, string>> CutoverComparisonCases()
+        => from operation in ProjectReadCutoverGate.Operations
+           from scenario in ProjectReadCutoverGate.Scenarios
+           select new TheoryDataRow<string, string>(operation, scenario);
+
+    /// <summary>Runs a single authenticated read comparison with isolated persisted state.</summary>
+    [Theory]
+    [MemberData(nameof(CutoverComparisonCases))]
+    public Task CutoverComparison(string operation, string scenario)
+        => WithCutoverFixtureAsync((gateway, projects, folders, conversations, routes, heads, tenant, replayTenant, now, history, http) =>
+            ObserveCutoverCellAsync(gateway, projects, folders, conversations, routes, heads, tenant, replayTenant, now, history, http, operation, scenario));
+
+    private static async Task WithCutoverFixtureAsync(
+        Func<WebApplication, WebApplication, WebApplication, WebApplication, GatewayFixtureLocalRoutes, GatewayFixtureOwnerHeads,
+            string, string, DateTimeOffset, ProjectionRequest, string, Task> observe, ProjectReadDenialObserver? denialObserver = null)
+    {
         string http = Environment.GetEnvironmentVariable("STORY61_DAPR_HTTP_ENDPOINT")!;
         string grpc = Environment.GetEnvironmentVariable("STORY61_DAPR_GRPC_ENDPOINT")!;
         Assert.SkipUnless(http is not null && grpc is not null, "Requires owned isolated Dapr.");
@@ -59,71 +120,30 @@ public sealed partial class SupportedProjectGatewayHttpTests
         string replayTenant = tenant + "-cursor-authority";
         DateTimeOffset now = DateTimeOffset.UtcNow;
         using RSA key = RSA.Create(2048);
-        using ProjectReadDenialObserver denialObserver = new();
         var routes = new GatewayFixtureLocalRoutes(); var heads = new GatewayFixtureOwnerHeads();
-        WebApplication folders = await StartFoldersAsync(http!, grpc!, routes, heads, now, "*", denialObserver);
+        WebApplication folders = await StartFoldersAsync(http!, grpc!, routes, heads, now, "*", denialObserver).ConfigureAwait(true);
         await using var foldersLifetime = folders.ConfigureAwait(true); routes.Add("folders", folders);
-        WebApplication conversations = await StartConversationsAsync(http!, grpc!, routes, denialObserver);
+        WebApplication conversations = await StartConversationsAsync(http!, grpc!, routes, denialObserver).ConfigureAwait(true);
         await using var conversationsLifetime = conversations.ConfigureAwait(true); routes.Add("conversations", conversations);
-        WebApplication projects = await StartProjectsAsync(http!, grpc!, routes, key, now, [tenant, replayTenant], catalogTenant: "*", denialObserver);
+        WebApplication projects = await StartProjectsAsync(http!, grpc!, routes, key, now, [tenant, replayTenant], catalogTenant: "*", denialObserver).ConfigureAwait(true);
         await using var projectsLifetime = projects.ConfigureAwait(true); routes.Add("projects", projects);
-        Exception? gatewayFailure = null;
-        WebApplication gateway = await StartGatewayAsync(http!, grpc!, routes, key, "*", denialObserver, exception => gatewayFailure = exception);
+        WebApplication gateway = await StartGatewayAsync(http!, grpc!, routes, key, "*", denialObserver,
+            error => routes.CutoverGatewayFailure = error.GetType().Name).ConfigureAwait(true);
         await using var gatewayLifetime = gateway.ConfigureAwait(true); routes.Add("eventstore", gateway);
         var projectTenant = new ProjectTenantAccessProjection { TenantId = tenant, Enabled = true, Watermark = 1,
             ProjectionWatermark = tenant + ":1", LastEventTimestamp = now };
         projectTenant.Principals["actor-1"] = new("actor-1", "TenantOwner");
-        await projects.Services.GetRequiredService<IProjectTenantAccessProjectionStore>().SaveAsync(projectTenant, TestContext.Current.CancellationToken);
+        await projects.Services.GetRequiredService<IProjectTenantAccessProjectionStore>().SaveAsync(projectTenant, TestContext.Current.CancellationToken).ConfigureAwait(true);
         var nativeTenant = new TenantLocalState { TenantId = tenant, Status = TenantStatus.Active };
         nativeTenant.Members["actor-1"] = TenantRole.TenantReader;
-        await conversations.Services.GetRequiredService<ITenantProjectionStore>().SaveAsync(nativeTenant, TestContext.Current.CancellationToken);
-        await SeedCutoverConversationAsync(conversations, tenant, "bound-conversation", "project-a", now);
-        var store = projects.Services.GetRequiredService<IReadModelStore>();
+        await conversations.Services.GetRequiredService<ITenantProjectionStore>().SaveAsync(nativeTenant, TestContext.Current.CancellationToken).ConfigureAwait(true);
+        await SeedCutoverConversationAsync(conversations, tenant, "bound-conversation", "project-a", now).ConfigureAwait(true);
         ProjectionRequest history = SupportedProjectReadFixture.Request("project-a", 100);
         history = history with { TenantId = tenant, Events = history.Events.Select(item => item with
             { Payload = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(item.Payload).Replace("tenant-a", tenant, StringComparison.Ordinal)) }).ToArray() };
-        await new ConversationStartSetupProjectionHandler(store).ProjectAsync(history, "native-setup", TestContext.Current.CancellationToken);
-        await SeedCutoverFoldersAsync(folders, heads, tenant, now, ["project-a"]);
-        using var client = new HttpClient { BaseAddress = new Uri(gateway.Urls.Single()) };
-        client.DefaultRequestHeaders.Authorization = new("Bearer", HumanToken(tenant, inspection: false));
-        foreach (var operation in new[] { (ProjectsServerModule.GetProjectContextQueryType, "context"),
-            (ProjectsServerModule.GetConversationStartSetupQueryType, "start"), (ProjectsServerModule.ExplainContextSelectionQueryType, "explain") })
-        {
-            var request = new SubmitQueryRequest(tenant, "projects", "project-a", operation.Item1,
-                Payload: JsonSerializer.SerializeToElement(new { projectId = "project-a", conversationId = "bound-conversation" }));
-            using HttpResponseMessage response = await client.PostAsJsonAsync("/api/v1/queries", request, TestContext.Current.CancellationToken);
-            string raw = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-            response.StatusCode.ShouldBe(HttpStatusCode.OK, raw + "\n" + gatewayFailure?.GetType().FullName
-                + "\n" + gatewayFailure?.StackTrace + "\n" + gatewayFailure?.InnerException?.GetType().FullName
-                + "\n" + string.Join(";", routes.TransportResponses));
-            var result = JsonSerializer.Deserialize<SubmitQueryResponse>(raw, JsonSerializerOptions.Web)!;
-            JsonElement context = operation.Item2 == "explain" ? result.Payload.GetProperty("context") : result.Payload;
-            context.GetProperty("snapshot").GetProperty("responseState").GetString().ShouldBe("Complete");
-            raw.ShouldNotContain("private-native-");
-        }
-        SubmitQueryRequest Setup(string projectId) => new(tenant, "projects", projectId, ProjectsServerModule.GetConversationStartSetupQueryType,
-            Payload: JsonSerializer.SerializeToElement(new GetConversationStartSetupQuery(projectId) { ConversationId = "bound-conversation" }, JsonSerializerOptions.Web));
-        int dispatchesBeforeDenials = routes.ProjectQueries.Count;
-        for (int round = 0; round < 3; round++)
-        {
-            client.DefaultRequestHeaders.Authorization = new("Bearer", HumanToken(tenant, inspection: false));
-            var absent = await ObserveDenialAsync(client, Setup("missing-project"), denialObserver).ConfigureAwait(true);
-            client.DefaultRequestHeaders.Authorization = new("Bearer", HumanToken(tenant, inspection: false, actorId: "denied-actor"));
-            var denied = await ObserveDenialAsync(client, Setup("project-a"), denialObserver).ConfigureAwait(true);
-            AssertSameDenialObservations(absent, denied);
-        }
-
-        routes.ProjectQueries.Skip(dispatchesBeforeDenials)
-            .Where(query => query.QueryType == ProjectsServerModule.GetConversationStartSetupQueryType)
-            .Select(query => (query.AggregateId, query.OriginalActorId ?? string.Empty))
-            .ShouldBe(Enumerable.Repeat(new[] { ("missing-project", "actor-1"), ("project-a", "denied-actor") }, 3).SelectMany(pair => pair));
-
-        routes.OwnerQueries.ShouldBeGreaterThanOrEqualTo(3);
-        routes.HumanBearerForwarded.ShouldBeFalse();
-        await ObserveCutoverMatrixAsync(gateway, projects, folders, conversations, routes, heads, tenant, replayTenant, now, history, http!);
-        await gateway.StopAsync(TestContext.Current.CancellationToken); await projects.StopAsync(TestContext.Current.CancellationToken);
-        await conversations.StopAsync(TestContext.Current.CancellationToken); await folders.StopAsync(TestContext.Current.CancellationToken);
+        await observe(gateway, projects, folders, conversations, routes, heads, tenant, replayTenant, now, history, http!).ConfigureAwait(false);
     }
+
     private static async Task SeedCutoverConversationAsync(WebApplication conversations, string tenant, string conversationId, string projectId, DateTimeOffset now)
     {
         var fresh = new ProjectionFreshnessV1(SchemaVersion.Current, "native-generation", 17, now, now, TimeSpan.Zero,
