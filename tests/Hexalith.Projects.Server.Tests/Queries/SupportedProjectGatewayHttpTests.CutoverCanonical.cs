@@ -22,7 +22,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
     private static bool MatrixCanonical(string operation, JsonElement legacy, JsonElement supported,
         HttpStatusCode legacyStatus, HttpStatusCode supportedStatus, string correlation,
         IReadOnlyDictionary<string, ProjectionRequest> histories, DateTimeOffset now,
-        bool currentEmptySetup, out JsonElement legacyCanonical, out JsonElement supportedCanonical)
+        bool currentEmptySetup, out JsonElement legacyCanonical, out JsonElement supportedCanonical, bool signedSetupCurrent = false)
     {
         legacyCanonical = legacy; supportedCanonical = supported;
         try
@@ -77,8 +77,11 @@ public sealed partial class SupportedProjectGatewayHttpTests
                 case "conversation-start":
                     ConversationStartSetup start = Read<ConversationStartSetup>(legacy);
                     ConversationStartSetupResponse response = Read<ConversationStartSetupResponse>(supported);
-                    if (start.ObservedAt != now || response.Setup?.ObservedAt != now) return false;
-                    legacyCanonical = Canonical(start); supportedCanonical = Canonical(response.Setup);
+                    if (!signedSetupCurrent || start.ObservedAt != now || start.Freshness != ProjectContextFreshness.Stale
+                        || response.Setup is not { Freshness: ProjectContextFreshness.Fresh } fresh || fresh.ObservedAt != now) return false;
+                    // Each transport’s distinct freshness is verified independently before comparing values.
+                    legacyCanonical = Canonical(start with { Freshness = ProjectContextFreshness.Fresh });
+                    supportedCanonical = Canonical(fresh);
                     break;
                 case "context":
                     return ContextCanonical(Read<ProjectContext>(legacy), Read<ProjectContextReadResponse>(supported), now,
