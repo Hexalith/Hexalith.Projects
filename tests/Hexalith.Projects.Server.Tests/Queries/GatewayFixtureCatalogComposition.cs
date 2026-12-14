@@ -32,10 +32,10 @@ internal static class GatewayFixtureCatalogComposition
 #endif
     /// <summary>Registers the shared fixture catalog against the SDK Projects receiver.</summary>
     internal static void AddProjectsReceiver(WebApplicationBuilder builder, string tenant, bool includeAdvisoryQueries = false,
-        Func<HttpMessageHandler>? createLoopback = null)
+        Func<HttpMessageHandler>? createLoopback = null, bool nativeOwner = false)
     {
         builder.Services.AddSingleton<IRouteCatalogAuthority>(services =>
-            new GatewayFixtureRouteCatalog(tenant, includeAdvisoryQueries, () => RouteCatalogDomainObservation.Capabilities(services)));
+            new GatewayFixtureRouteCatalog(tenant, includeAdvisoryQueries, () => RouteCatalogDomainObservation.Capabilities(services), nativeOwner));
         builder.Services.Configure<RouteCatalogHostOptions>(options =>
         {
             options.Identity = new RouteCatalogHostIdentity("isolated-component-projects", "projects",

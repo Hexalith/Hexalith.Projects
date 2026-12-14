@@ -13,9 +13,12 @@ internal sealed class GatewayFixtureLoopbackHandler(GatewayFixtureLocalRoutes ro
             string[] segments = request.RequestUri!.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
             bool invocation = segments.Length >= 5 && segments[1] == "invoke";
             string target = invocation ? segments[2] : request.RequestUri.Host;
+            if (routes.NativeOwner && !invocation && request.RequestUri.AbsolutePath == "/api/v1/streams/read/workload"
+                && request.Headers.TryGetValues("dapr-app-id", out var appIds) && appIds.SequenceEqual(["eventstore"]))
+                target = "eventstore";
             if (!routes.Hosts.ContainsKey(target)) throw new InvalidOperationException("Only enrolled service transport is allowed in this fixture.");
             string method = invocation ? string.Join('/', segments.Skip(4)) : request.RequestUri.PathAndQuery.TrimStart('/');
-            routes.HumanBearerForwarded |= request.Headers.Authorization is not null;
+            if (request.Headers.Authorization is not null) routes.RecordBearer();
             if (!invocation && target is "folders" or "conversations" && routes.OwnerStatusOverride is { } ownerStatus)
                 return new HttpResponseMessage(ownerStatus);
             bool inspectSetup = false;
@@ -23,8 +26,8 @@ internal sealed class GatewayFixtureLoopbackHandler(GatewayFixtureLocalRoutes ro
             {
                 routes.OwnerQueries++;
                 if (routes.OwnerStatusOverride is { } status) return new HttpResponseMessage(status);
-                await request.Content!.LoadIntoBufferAsync(cancellationToken).ConfigureAwait(false);
-                inspectSetup = (await request.Content.ReadFromJsonAsync<BoundOwnerQueryRequest>(cancellationToken).ConfigureAwait(false))
+                inspectSetup = System.Text.Json.JsonSerializer.Deserialize<BoundOwnerQueryRequest>(
+                    await request.Content!.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false), System.Text.Json.JsonSerializerOptions.Web)
                     ?.Query.QueryType == InspectProjectionCurrentQuery.QueryType;
             }
             if (target == "projects" && method == "query" && routes.TamperNextProjectQuery)
@@ -37,12 +40,13 @@ internal sealed class GatewayFixtureLoopbackHandler(GatewayFixtureLocalRoutes ro
                 routes.ProjectQueries.Enqueue(System.Text.Json.JsonSerializer.Deserialize<QueryEnvelope>(
                     await request.Content!.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false), System.Text.Json.JsonSerializerOptions.Web)!);
             request.RequestUri = new Uri(routes.Hosts[target], method);
-            request.Headers.TryAddWithoutValidation(DaprAppChannelToken.HeaderName, "story61-owned-local-channel");
+            request.Headers.TryAddWithoutValidation(DaprAppChannelToken.HeaderName, SupportedProjectGatewayHttpTests.Channel);
             HttpResponseMessage response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (inspectSetup) routes.SignedSetupInspections.Enqueue(response.StatusCode);
             if (inspectSetup && response.IsSuccessStatusCode)
             {
-                await response.Content.LoadIntoBufferAsync(cancellationToken).ConfigureAwait(false);
-                var envelope = await response.Content.ReadFromJsonAsync<SubmitQueryResponse>(cancellationToken).ConfigureAwait(false);
+                var envelope = System.Text.Json.JsonSerializer.Deserialize<SubmitQueryResponse>(
+                    await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false), System.Text.Json.JsonSerializerOptions.Web);
                 if (envelope is { Success: true, Payload.ValueKind: System.Text.Json.JsonValueKind.Object }
                     && System.Text.Json.JsonSerializer.Deserialize<ProjectionCurrentProof>(envelope.Payload, System.Text.Json.JsonSerializerOptions.Web) is { } proof)
                     routes.SignedSetupProofs.Enqueue(proof);
