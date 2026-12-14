@@ -280,11 +280,12 @@ Snapshot `asOf` and Conversation-start Setup `ObservedAt` are the current comput
 
 ## Isolated first-owner check
 
-Use an isolated source checkout with the harness and integration changes.
-The Platform mapper must see the selected EventStore commit at the Projects
-gitlink. For local verification, use a disposable index or stage that one
-gitlink only in the isolated checkout. The integration patch deliberately
-leaves the tracked dependency unchanged pending EventStore publication.
+Use an isolated source checkout with the harness, integration changes and
+committed dependency pins. The Platform mapper checks the EventStore checkout
+against the Projects gitlink. The first-owner implementation is available at
+the reviewed EventStore PR head. Use the exact committed provider revisions
+and keep NuGet auditing enabled.
+[EventStore PR 451](https://github.com/Hexalith/Hexalith.EventStore/pull/451)
 
 Run from the Projects source checkout with .NET 11, Docker, the Dapr 1.19.2
 images and Redis 7.4 available. Give `CUTOVER_EVIDENCE_ROOT` an existing absolute
