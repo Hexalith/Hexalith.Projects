@@ -275,10 +275,11 @@ public sealed class ProjectsRuntimeCatalogTests
             {
                 app.UseEventStoreDomainService();
                 app.MapProjectsHumanEndpoints();
-                // The SDK maps generic projection protocols even for hosts that do not grant them.
-                // Pin the denied inventory separately so adding or dropping a grant cannot change both sides.
+                // The SDK maps callbacks outside the host's grants.
+                // Pin the denied inventory independently of the manifest.
                 string[] ungrantedSdkCallbacks =
                 [
+                    "/process/authorize",
                     "/project/rebuild/abort/v1",
                     "/project/rebuild/commit/v1",
                     "/project/rebuild/reclaim-guarded/v1",
