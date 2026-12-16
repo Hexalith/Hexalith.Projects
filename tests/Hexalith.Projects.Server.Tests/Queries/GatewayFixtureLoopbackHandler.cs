@@ -2,10 +2,11 @@
 namespace Hexalith.Projects.Server.Tests.Queries;
 
 using System.Net.Http.Json;
+using Hexalith.EventStore.Contracts.Projections;
 using Hexalith.EventStore.Contracts.Queries;
 using Hexalith.EventStore.ServiceDefaults.Authentication;
 
-internal sealed class GatewayFixtureLoopbackHandler(GatewayFixtureLocalRoutes routes) : DelegatingHandler(new HttpClientHandler())
+internal sealed class GatewayFixtureLoopbackHandler(GatewayFixtureLocalRoutes routes) : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false })
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -17,10 +18,14 @@ internal sealed class GatewayFixtureLoopbackHandler(GatewayFixtureLocalRoutes ro
             routes.HumanBearerForwarded |= request.Headers.Authorization is not null;
             if (!invocation && target is "folders" or "conversations" && routes.OwnerStatusOverride is { } ownerStatus)
                 return new HttpResponseMessage(ownerStatus);
+            bool inspectSetup = false;
             if (method == "api/v1/queries/owner-authority/workload")
             {
                 routes.OwnerQueries++;
                 if (routes.OwnerStatusOverride is { } status) return new HttpResponseMessage(status);
+                await request.Content!.LoadIntoBufferAsync(cancellationToken).ConfigureAwait(false);
+                inspectSetup = (await request.Content.ReadFromJsonAsync<BoundOwnerQueryRequest>(cancellationToken).ConfigureAwait(false))
+                    ?.Query.QueryType == InspectProjectionCurrentQuery.QueryType;
             }
             if (target == "projects" && method == "query" && routes.TamperNextProjectQuery)
             {
@@ -34,6 +39,14 @@ internal sealed class GatewayFixtureLoopbackHandler(GatewayFixtureLocalRoutes ro
             request.RequestUri = new Uri(routes.Hosts[target], method);
             request.Headers.TryAddWithoutValidation(DaprAppChannelToken.HeaderName, "story61-owned-local-channel");
             HttpResponseMessage response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (inspectSetup && response.IsSuccessStatusCode)
+            {
+                await response.Content.LoadIntoBufferAsync(cancellationToken).ConfigureAwait(false);
+                var envelope = await response.Content.ReadFromJsonAsync<SubmitQueryResponse>(cancellationToken).ConfigureAwait(false);
+                if (envelope is { Success: true, Payload.ValueKind: System.Text.Json.JsonValueKind.Object }
+                    && System.Text.Json.JsonSerializer.Deserialize<ProjectionCurrentProof>(envelope.Payload, System.Text.Json.JsonSerializerOptions.Web) is { } proof)
+                    routes.SignedSetupProofs.Enqueue(proof);
+            }
             routes.TransportResponses.Enqueue(target + ":" + method + ":" + (int)response.StatusCode
                 + (target == "folders" && method.StartsWith("api/v1/", StringComparison.Ordinal)
                     ? ":" + await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false) : ""));

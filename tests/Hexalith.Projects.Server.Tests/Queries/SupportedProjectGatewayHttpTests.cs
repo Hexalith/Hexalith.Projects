@@ -581,7 +581,10 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
                 .AddProcessor(new SimpleActivityExportProcessor(denialObserver.TraceExporter)));
         }
         builder.Configuration["Authentication:BoundStreamRead:PublicKeys:projects"] = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
-         builder.Configuration["Authentication:BoundOwnerQuery:AllowedQueries:projects"] = FolderOwnerReadQuery.QueryType + "," + GetConversationAdvisoryMetadataQuery.QueryType + "," + GetConversationQuery.QueryType;
+        builder.Configuration["Authentication:BoundOwnerQuery:AllowedQueries:projects"] = string.Join(',',
+            FolderOwnerReadQuery.QueryType, GetConversationAdvisoryMetadataQuery.QueryType, GetConversationQuery.QueryType,
+            Hexalith.EventStore.Contracts.Projections.InspectProjectionCurrentQuery.QueryType);
+        builder.Configuration["Authentication:BoundOwnerQuery:AllowedProjectionDomains:projects"] = ProjectsServerModule.DomainName;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:0"] = ListProjectsQuery.QueryType;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:1"] = GetProjectQuery.QueryType;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:2"] = ResolveProjectFromConversationQuery.QueryType;

@@ -138,7 +138,115 @@ test and an actual hash-verified native xUnit XML receipt with no failures or sk
 Native receipt paths are relative to the evidence file. Synthetic unit controls
 are labeled as controls and never copied into the acceptance matrix as proof.
 
-For a new v4 qualification, build the source-mode fixture at the intended Projects commit and its pinned dependencies. Verify the packet SHA-256, source revision and contract hash against that candidate. Confirm all 77 distinct cells meet the checks above, then observe the production selector choose `Supported`. Configure the fixture’s routing-proof input, explicitly select `LegacyRollback`, and capture one actual authenticated retained HTTP read for each of the seven operations. Check that the separate rollback result names the new packet’s SHA-256 and records seven executed, passing reads. A matrix-only run can finish without executing this step. Keep the affected reads `Unavailable` if the required evidence is missing. [Matrix fixture](../tests/Hexalith.Projects.Server.Tests/Queries/SupportedProjectGatewayHttpTests.CutoverMatrix.cs) · [Rollback fixture](../tests/Hexalith.Projects.Server.Tests/Queries/SupportedProjectGatewayHttpTests.RollbackProof.cs)
+### Successor qualification recipe
+
+Run from an isolated checkout of freshly fetched `origin/main`. Build in source
+mode with Debug and use an owned disposable Dapr instance with `statestore` and
+`projects-conversation-start-setup`. Export the loopback HTTP and gRPC addresses
+as `STORY61_DAPR_HTTP_ENDPOINT` and `STORY61_DAPR_GRPC_ENDPOINT`. Keep the evidence
+outside the checkout. The runner requires a new output directory for each run.
+
+For a developer run, use Dapr runtime 1.19.2 with two `state.in-memory` state
+components. Give them the metadata names `statestore` and
+`projects-conversation-start-setup`, API version `dapr.io/v1alpha1` and component
+version `v1`. Put their YAML files in a private resources directory. Start your
+own `daprd` with `--app-id epic6-read-cutover`, `--resources-path` pointing to
+that directory, `--dapr-listen-addresses 127.0.0.1`, and three free ports for
+`--dapr-http-port`, `--dapr-grpc-port` and `--dapr-internal-grpc-port`. For the
+developer checks, pass a single space to `--placement-host-address` and
+`--scheduler-host-address` to disable those services. Wait for `/v1.0/healthz/outbound`
+and verify both component names in `/v1.0/metadata` before running the fixture.
+Stop the owned sidecar after the run. The signed DW-48 lane also requires the
+native EventStore writer and projection guard topology described below.
+
+```bash
+# CUTOVER_EVIDENCE_ROOT is a persistent directory outside the checkout.
+run-with-temp bash -c '
+  set -e
+  source scripts/prepare-projects-source.sh
+  projects_prepare_source "$PWD" "$TMPDIR/source"
+  artifacts="$TMPDIR/artifacts"
+  dotnet build src/Hexalith.Projects.UI --configuration Debug --artifacts-path "$artifacts"
+  for project in Hexalith.Projects.Server.Tests Hexalith.Projects.Client.Tests \
+    Hexalith.Projects.Tests Hexalith.Projects.Contracts.Tests; do
+    dotnet build "tests/$project" --configuration Debug --artifacts-path "$artifacts"
+  done
+  ln -s "$PWD/Hexalith.Projects.slnx" "$artifacts/Hexalith.Projects.slnx"
+  ln -s "$PWD/src" "$artifacts/src"
+  assemblies="$artifacts/bin"
+  dotnet "$assemblies/Hexalith.Projects.Client.Tests/debug/Hexalith.Projects.Client.Tests.dll" \
+    -class Hexalith.Projects.Client.Tests.ReadCutoverRoutingTests
+  python3 tools/qualification/run_read_cutover.py verify \
+    --output "$CUTOVER_EVIDENCE_ROOT/developer-verification" --assets-root "$artifacts/obj" \
+    --web "$assemblies/Hexalith.Projects.UI/debug/Hexalith.Projects.UI.dll" \
+    --server "$assemblies/Hexalith.Projects.Server.Tests/debug/Hexalith.Projects.Server.Tests.dll" \
+    --client "$assemblies/Hexalith.Projects.Client.Tests/debug/Hexalith.Projects.Client.Tests.dll" \
+    --projects "$assemblies/Hexalith.Projects.Tests/debug/Hexalith.Projects.Tests.dll" \
+    --contracts "$assemblies/Hexalith.Projects.Contracts.Tests/debug/Hexalith.Projects.Contracts.Tests.dll"
+'
+```
+
+`verify` runs the 77 individually named `CutoverComparison` rows, the seven
+`CutoverLegacySecurity` rows, and separate typed-host, generated Client contract,
+historical identity and current ULID invocations. The evidence records the runner XML
+digest, native test names and individual outcomes for each lane. Passing lanes
+also retain the native xUnit report with usernames, machine names, local paths and
+captured test output removed. The packet binds the retained report digest. Each case
+uses separately seeded state and checks exact responses and cursors in memory.
+Observations contain status, positions, correlation, content digests and ETags,
+audit measurements and assertion results. The actual Web host selects
+`Unavailable` for the stale, incomplete and mismatched controls. `controls` runs
+only those starts using `--web` and `--output`. Developer verification creates no
+packet.
+
+Conversation-start success depends on the EventStore owner's DW-48 operator
+path. Create the Project through the native writer in the owned environment,
+observe its ordinary non-zero setup checkpoint at the exact committed head, and
+publish the **setup route only** under the guarded catalog and writer protocol.
+Qualify and activate that generation, then read the terminal selected receipt
+through the signed EventStore query. The fixture checks the selected receipt and
+native head against the exact persisted scope and aggregate version. The retained
+GET must report `Stale` at the original legacy global position while the signed
+Gateway response must report `Fresh` at the exact aggregate version. An absent
+owner or readback fails the five successful return scenarios and the historical
+Pending scenario, which needs the selected setup proof before it can return
+`PollTask`. The other Setup refusal cases still run. The
+current source fixture has the observation and refusal path. A live qualifying run
+still needs the EventStore-owned publication entry point wired to its native
+checkpoint and the fixture's production signed inspection transport. See the
+[DW-48 owner publication spec](../_bmad-output/implementation-artifacts/spec-dw-48-qualify-first-setup-owner.md).
+
+After the Projects harness and DW-48 owner path have both landed, freeze a clean
+checkout with the exact dependency pins. Run `qualify` with the same five assembly
+arguments and a new output directory. It binds the matrix and security cases to
+individual native names, the typed and identity slices to separate XML receipts,
+and the candidate to its Git revision, contract spine, five Web assembly hashes,
+and the evaluated source-mode ProjectReference graph and assets SHA-256 inventory
+from `--assets-root`. Test selectors and Web startup coordinates are retained with
+each invocation.
+A complete packet is retained only after separate actual Web starts have selected
+`Supported` and explicit `LegacyRollback` with its exact digest and the refusal
+controls have selected `Unavailable`.
+
+Run the retained drill as a separate invocation, keeping the owned stores and the
+same source-mode Server test assembly available. `QUALIFIED_RUN` points to the
+successful `qualify` output and `SERVER_TEST_DLL` to the built assembly. When the
+assembly is under `$TMPDIR`, run the second Python process before the outer build
+wrapper exits.
+
+```bash
+run-with-temp python3 tools/qualification/run_read_cutover.py rollback \
+  --server "$SERVER_TEST_DLL" \
+  --output "$CUTOVER_EVIDENCE_ROOT/rollback-drill" \
+  --packet "$QUALIFIED_RUN/read-cutover-v4.json" \
+  --web-observation "$QUALIFIED_RUN/web-LegacyRollback.json"
+```
+
+The drill checks the packet hash and actual Web selection before starting the
+fixture, then executes seven authenticated retained GET slices with separate native
+XML and persisted before/after checks. The summary binds every slice to the same
+packet digest. Keep the affected primary reads `Unavailable` while a required lane
+is missing or fails.
 
 Explicit LegacyRollback requires separate current security receipts for all seven
 legacy slices: current authority, Safe Metadata, indistinguishable denial and
@@ -189,13 +297,11 @@ protocol and maintenance fencing. The signed Projects owner query also needs exp
 workload admission for this query and domain. No release, production enrollment, deployment,
 reader permission change or cutover-mode change has been performed.
 
-The opt-in authenticated matrix still lacks that enrolled publication and readback. Its
-historical Conversation-start parity comparison requires retained `Fresh` and remains unchanged.
-A new qualified setup cell needs to assert the two source verdicts explicitly, retained `Stale`
-with its original global-position watermark and supported `Fresh` with its exact aggregate
-version and selected owner receipt. Keep the existing timestamp, authorization, nondisclosure
-and persisted no-write checks. A local in-memory receipt fixture does not qualify that cell
-or close DW-48.
+The successor fixture treats absent selected owner proof as a DW-48 dependency.
+Its success comparison checks retained `Stale` and signed `Fresh` independently,
+then compares the remaining exact payload fields. Persisted journal and SDK
+positions, timestamps, authority, nondisclosure, audit and no-write checks remain
+part of the native receipts. Historical v3 receipts preserve their original expectations.
 
 DW-59: the retained handler statuses are 200, 400,
 safe 404 and retryable 503; Gateway authentication is separate. V1 client method

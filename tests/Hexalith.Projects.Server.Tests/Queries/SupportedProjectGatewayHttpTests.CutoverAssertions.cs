@@ -39,6 +39,21 @@ public sealed partial class SupportedProjectGatewayHttpTests
             if (operation == "open") return MetadataSnapshot(Read<GetProjectResponse>(payload).Snapshot, projectId, scenario, histories, now);
             if (operation == "explain") payload = payload.GetProperty("context");
             JsonElement snapshot = payload.GetProperty("snapshot");
+            if (operation == "conversation-start" && scenario is "unavailable" or "stale-authority" or "conversation-binding")
+            {
+                ConversationStartSetupResponse refused = Read<ConversationStartSetupResponse>(payload);
+                return refused.Setup is null && refused.Snapshot.ResponseState == ConversationStartResponseState.Unavailable
+                    && refused.Snapshot.AsOf == now && refused.Snapshot.ProjectVersion == 0
+                    && refused.Snapshot.RecoveryActions.SequenceEqual(["RefreshContext"])
+                    && refused.Snapshot.Components.SequenceEqual(new ConversationStartComponent[]
+                    {
+                        new("Project", false, EvidenceFreshnessState.Unavailable, "unavailable"),
+                        new("Folder", false, EvidenceFreshnessState.Unavailable, "missing"),
+                        new("Setup", false, EvidenceFreshnessState.Unavailable, "unavailable"),
+                        new("FirstResponseAuthorization", false, EvidenceFreshnessState.Stale, "stale"),
+                    });
+            }
+
             string state = snapshot.GetProperty("responseState").GetString()!;
             var components = snapshot.GetProperty("components").EnumerateArray().ToArray();
             string[] expected = operation == "conversation-start" && scenario != "partial" ? ["Project", "Folder", "Setup", "FirstResponseAuthorization"]
