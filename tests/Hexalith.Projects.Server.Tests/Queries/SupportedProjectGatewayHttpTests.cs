@@ -68,7 +68,8 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
 {
     private const string Issuer = "https://story61.example/bound-signing";
     private const string Audience = "configured-read-audience";
-    private const string Channel = "story61-owned-local-channel";
+    /// <summary>The fresh host channel for native runs and the existing local channel for read tests.</summary>
+    internal static readonly string Channel = Environment.GetEnvironmentVariable("DW48_CHANNEL") ?? "story61-owned-local-channel";
     private static readonly string SigningKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
     /// <summary>Uses the SDK's actual named query client while preserving fixture discovery and workload signing.</summary>
@@ -457,8 +458,10 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
             ["Authentication:JwtBearer:AllowedAlgorithms:0"] = "HS256", ["Authentication:JwtBearer:RequireHttpsMetadata"] = "false",
             ["Authentication:WorkloadIssuer:Workload"] = workload,
         });
-        builder.Logging.ClearProviders().AddConsole().SetMinimumLevel(LogLevel.Error);
+        builder.Logging.ClearProviders();
+        if (!routes.NativeOwner) builder.Logging.AddConsole().SetMinimumLevel(LogLevel.Error);
         builder.ConfigureOpenTelemetry();
+        if (routes.NativeOwner) builder.Logging.ClearProviders();
         if (observer is not null)
         {
             builder.Logging.AddProvider(new ProjectReadDenialLogProvider(observer));
@@ -483,8 +486,16 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         builder.Configuration["Authentication:WorkloadJwtBearer:AllowedAlgorithms:0"] = "HS256";
         builder.Configuration["Authentication:WorkloadJwtBearer:RequireHttpsMetadata"] = "false";
         builder.AddProjectsDomainService();
-        ProjectHostAuthorizationFixture.Add(builder.Services, authorizedTenants, ProjectAuthorizationGate.ReadProjectAction,
-            ProjectAuthorizationGate.ListProjectsAction);
+        if (routes.NativeOwner)
+        {
+            EnrollSetupOwner(builder, authorizedTenants);
+            builder.Services.AddHttpClient("Hexalith.EventStore.AuthoritativeSource")
+                .ConfigurePrimaryHttpMessageHandler(() => new GatewayFixtureLoopbackHandler(routes));
+            builder.Logging.ClearProviders();
+        }
+        else
+            ProjectHostAuthorizationFixture.Add(builder.Services, authorizedTenants, ProjectAuthorizationGate.ReadProjectAction,
+                ProjectAuthorizationGate.ListProjectsAction);
         builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
         {
             var configuration = new Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration { Issuer = Issuer };
@@ -492,11 +503,14 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
             options.ConfigurationManager = new Microsoft.IdentityModel.Protocols.StaticConfigurationManager<Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration>(configuration);
         });
         GatewayFixtureCatalogComposition.AddProjectsReceiver(builder, catalogTenant, includeAdvisoryQueries: true,
-            () => new GatewayFixtureLoopbackHandler(routes));
+            () => new GatewayFixtureLoopbackHandler(routes), nativeOwner: routes.NativeOwner);
         GatewayFixtureOwnerHttpClients.Configure(builder.Services, () => new GatewayFixtureLoopbackHandler(routes));
         builder.Services.AddSingleton<ProjectMcpCliReadStore>(sp => new(sp.GetRequiredService<DaprReadModelStore>()));
-        builder.Services.RemoveAll<IReadModelStore>();
-        builder.Services.AddSingleton<IReadModelStore>(sp => sp.GetRequiredService<ProjectMcpCliReadStore>());
+        if (!routes.NativeOwner)
+        {
+            builder.Services.RemoveAll<IReadModelStore>();
+            builder.Services.AddSingleton<IReadModelStore>(sp => sp.GetRequiredService<ProjectMcpCliReadStore>());
+        }
         builder.Services.AddSingleton<Hexalith.Projects.Projections.TenantAccess.IUtcClock>(new ProjectReadTestClock(now.AddSeconds(1)));
         builder.Services.AddSingleton<TimeProvider>(new ProjectReadTestClock(now.AddSeconds(1)));
         // Domain/cursor observations use a controlled clock. Signed transport proofs share the
@@ -581,7 +595,11 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
                 .AddProcessor(new SimpleActivityExportProcessor(denialObserver.TraceExporter)));
         }
         builder.Configuration["Authentication:BoundStreamRead:PublicKeys:projects"] = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
-         builder.Configuration["Authentication:BoundOwnerQuery:AllowedQueries:projects"] = FolderOwnerReadQuery.QueryType + "," + GetConversationAdvisoryMetadataQuery.QueryType + "," + GetConversationQuery.QueryType;
+        builder.Configuration["Authentication:BoundOwnerQuery:AllowedQueries:projects"] = string.Join(',',
+            "folders:" + FolderOwnerReadQuery.QueryType, "conversations:" + GetConversationAdvisoryMetadataQuery.QueryType,
+            "conversations:" + GetConversationQuery.QueryType,
+            "projects:" + Hexalith.EventStore.Contracts.Projections.InspectProjectionCurrentQuery.QueryType);
+        builder.Configuration["Authentication:BoundOwnerQuery:AllowedProjectionDomains:projects"] = ProjectsServerModule.DomainName;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:0"] = ListProjectsQuery.QueryType;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:1"] = GetProjectQuery.QueryType;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:2"] = ResolveProjectFromConversationQuery.QueryType;
@@ -592,6 +610,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:7"] = GetProjectAuditQuery.QueryType;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:8"] = GetProjectTaskStatusQuery.QueryType;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:9"] = ListProjectsV2Query.QueryType;
+        if (routes.NativeOwner) return await StartNativeGatewayAsync(builder, routes).ConfigureAwait(false);
         builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
         {
             options.MapInboundClaims = false;
@@ -643,13 +662,14 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         return app;
     }
 
-    private static string HumanToken(string tenant, bool inspection, bool projectUser = false, bool includeSurface = true, string? projectRole = null, string actorId = "actor-1", string? workload = null, string delegation = "delegation-1")
+    private static string HumanToken(string tenant, bool inspection, bool projectUser = false, bool includeSurface = true, string? projectRole = null, string actorId = "actor-1", string? workload = null, string delegation = "delegation-1", bool nativeOperator = false)
     {
         List<Claim> claims = [new("sub", actorId), new("tenant_id", tenant), new("eventstore:tenant", tenant), new("azp", workload ?? (projectUser ? "chatbot" : "operator-web")),
             new("client_id", "issuing-client"), new("act", JsonSerializer.Serialize(new { sub = delegation })), new("scope", "projects.read projects.list"),
             new("projects:role", projectRole ?? (projectUser ? "ProjectUser" : "TenantOperator")), new("eventstore:permission", "query:read"),
             new("eventstore:permission", "read_metadata"), new("eventstore:permission", Hexalith.Projects.Server.ProjectAuthorizationGate.ReadProjectAction),
             new("eventstore:permission", Hexalith.Projects.Server.ProjectAuthorizationGate.ListProjectsAction)];
+        if (nativeOperator) claims.Add(new("global_admin", "true", ClaimValueTypes.Boolean));
         if (includeSurface) claims.Add(new(RouteCatalogSurfacePolicy.ClaimType, projectUser ? "agent" : "ui"));
         if (inspection) claims.Add(new("eventstore:permission", ProjectReadQueryExecutor.InspectionPermission));
         var handler = new JwtSecurityTokenHandler(); handler.OutboundClaimTypeMap.Clear();

@@ -24,10 +24,11 @@ using Hexalith.Projects.Server;
 /// <param name="tenant">The only tenant served by this fixture's committed routes.</param>
 /// <param name="includeAdvisoryQueries">Whether to include the advisory slice and its Conversation owner hop.</param>
 /// <param name="capabilities">The installed named projection capabilities for the Projects receiver.</param>
+/// <param name="nativeOwner">Whether this isolated host exposes the authenticated setup publication path.</param>
 internal sealed class GatewayFixtureRouteCatalog(string tenant, bool includeAdvisoryQueries = false,
-    Func<IReadOnlyList<RouteCatalogProjectionCapability>>? capabilities = null) : IRouteCatalogAuthority
+    Func<IReadOnlyList<RouteCatalogProjectionCapability>>? capabilities = null, bool nativeOwner = false) : IRouteCatalogAuthority
 {
-    private readonly Lazy<CommittedRouteCatalogSnapshot> _snapshot = new(() => CreateSnapshot(tenant, includeAdvisoryQueries, capabilities?.Invoke()));
+    private readonly Lazy<CommittedRouteCatalogSnapshot> _snapshot = new(() => CreateSnapshot(tenant, includeAdvisoryQueries, capabilities?.Invoke(), nativeOwner));
 
     private int _acquisitionCount;
 
@@ -74,7 +75,7 @@ internal sealed class GatewayFixtureRouteCatalog(string tenant, bool includeAdvi
         => Task.FromException(Immutable());
 
     private static CommittedRouteCatalogSnapshot CreateSnapshot(string tenant, bool includeAdvisoryQueries,
-        IReadOnlyList<RouteCatalogProjectionCapability>? capabilities)
+        IReadOnlyList<RouteCatalogProjectionCapability>? capabilities, bool nativeOwner)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tenant);
         List<(string RouteId, string Domain, string QueryType, Type Handler, Type Request, Type Result, bool Internal)> queries =
@@ -145,6 +146,17 @@ internal sealed class GatewayFixtureRouteCatalog(string tenant, bool includeAdvi
             new("projects", "replay-state", EventStoreWorkloadOperations.DomainServiceReplayState, "projects"),
             new("eventstore", "api/v1/queries/owner-authority/workload", EventStoreWorkloadOperations.GatewayOwnerAuthorityQuery, "projects"),
         ];
+        if (nativeOwner)
+        {
+            auxiliary = [.. auxiliary,
+                new("eventstore", "api/v1/streams/read/workload", EventStoreWorkloadOperations.GatewayStreamRead, "projects"),
+                new("projects", "project/source-guard/owner-proof/v1", EventStoreOperationIdentifiers.DomainServiceProject, "projects"),
+                new("projects", "project/rebuild/stage/v1", EventStoreOperationIdentifiers.DomainServiceProject, "projects"),
+                new("projects", "project/rebuild/abort/v1", EventStoreOperationIdentifiers.DomainServiceProject, "projects"),
+                new("projects", "project/rebuild/commit/v1", EventStoreOperationIdentifiers.DomainServiceProject, "projects"),
+                new("projects", "project/rebuild/reclaim-guarded/v1", EventStoreOperationIdentifiers.DomainServiceProject, "projects"),
+                new("projects", "project/rebuild/verify/v1", EventStoreOperationIdentifiers.DomainServiceProject, "projects")];
+        }
         return new CommittedRouteCatalogSnapshot(
             RouteCatalogCodec.Encode(envelope), RouteCatalogCodec.ComputeRootDigest(envelope), 1, auxiliary, capabilities);
     }

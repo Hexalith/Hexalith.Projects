@@ -2,7 +2,14 @@
 title: 'Qualify first Conversation-start owner publication at the ordinary Project checkpoint'
 type: 'feature'
 created: '2026-12-04'
-status: 'ready-for-dev'
+baseline_revision: '1d25dfb8bd60040d5365f0da34b14c513e4d835a'
+eventstore_baseline: '607514d627770ec50e967fbf65cfb0320ebae9b1'
+status: 'built'
+review: quick
+review_source: pinned
+lenses_ran: [quick]
+eventstore_parent: 'b8574ad6a6fa026b345657248b51433b14be86c1'
+eventstore_revision: '4d8c6abec1927977c1e99523d84cd9eb820dc2aa'
 route: 'dispatch'
 review_loop_iteration: 0
 context:
@@ -46,10 +53,10 @@ context:
 
 **Execution:**
 
-- [ ] `references/Hexalith.EventStore/src/Hexalith.EventStore/Controllers/AdminProjectionRebuildController.SourceGuard.cs` and `src/Hexalith.EventStore.Server/Projections/` in EventStore — add exact-route baseline publication under the existing operator checks. Validate the checkpoint against the complete admitted native prefix. Reuse conditional Stage/Commit/Verify and reject a candidate without the selected owner before promotion. Preserve prior actor and delivery state on refusal.
-- [ ] `references/Hexalith.EventStore/tests/Hexalith.EventStore.Server.Tests/Projections/` — verify admission, refusal, interruption/retry, and the untouched sibling through production transport seams.
-- [ ] `tests/Hexalith.Projects.Server.Tests/Queries/` and an owned Dapr fixture — enroll only setup, create a Project, wait for ordinary delivery, invoke operator publication and activation, then use the real signed setup query. Capture metadata-only evidence and no-domain-write observations. Keep 77-cell and release acceptance separate.
-- [ ] `docs/read-cutover.md` — record the reproducible isolated run, any remaining exact blocker, and the release/pin dependency without closing DW-48 prematurely.
+- [x] `references/Hexalith.EventStore/src/Hexalith.EventStore/Controllers/AdminProjectionRebuildController.SourceGuard.cs` and `src/Hexalith.EventStore.Server/Projections/` in EventStore — add exact-route baseline publication under the existing operator checks. Validate the checkpoint against the complete admitted native prefix. Reuse conditional Stage/Commit/Verify and reject a candidate without the selected owner before promotion. Preserve prior actor and delivery state on refusal.
+- [x] `references/Hexalith.EventStore/tests/Hexalith.EventStore.Server.Tests/Projections/` — verify admission, refusal, interruption/retry, and the untouched sibling through production transport seams.
+- [x] `tests/Hexalith.Projects.Server.Tests/Queries/` and an owned Dapr fixture — enroll only setup, create a Project, wait for ordinary delivery, invoke operator publication and activation, then use the real signed setup query. Capture metadata-only evidence and no-domain-write observations. Keep 77-cell and release acceptance separate.
+- [x] `docs/read-cutover.md` — record the reproducible isolated run, any remaining exact blocker, and the release/pin dependency without closing DW-48 prematurely.
 
 **Acceptance Criteria:**
 
@@ -58,10 +65,34 @@ context:
 
 ## Implementation Notes
 
+The Projects integration builds on the successor harness at `a2c41331265ef0875c66bae6b4966cbbb6ca733e`.
+The isolated EventStore checkout advanced from the initial baseline to
+`b8574ad6a6fa026b345657248b51433b14be86c1` before the first local commit.
+See [the isolated operator recipe](../../docs/read-cutover.md#isolated-first-owner-check).
+Story 6.7 stays done. Epic 6 stays in progress pending qualification and owner sign-off.
+
 ## Spec Change Log
 
+- The isolated fixture runs a separate authenticated owner for each of the six affected comparisons. The full harness retains its native theory and receipt checks.
+
 ## Review Triage Log
+
+| Finding | Verdict | Resolution |
+|---|---|---|
+| Lost lifecycle acquisition or promotion reply | High | The gateway can acquire a fence before its cancellable postcheck. Cleanup now attempts release with the original operation ID and an independent token. Lost and canceled reply tests cover both acquisitions. |
+| Retry under another catalog | High | The prior preparation key varied with catalog while the batch scope stayed fixed. First-owner lookup now follows batch identity. The digest rejects catalog changes at either preparation key. |
+| Private replay manifest retained | High | Publication now reclaims the verified manifest through the guarded endpoint. A cleanup-only retry validates the same digest and selection. Tests cover lost and refused cleanup and delayed Stage. |
+| Shared writer marker and output across six cases | Medium | A second native host cannot activate a populated store. The matrix runner gives each affected theory row an isolated child, sidecar and evidence directory. |
+| Endpoint and backup mismatch | High | The previous endpoint check accepted any nonempty URL. Before native writes the fixture verifies both loopback protocols against separate challenges in both owned Redis databases. |
+| Unpublished gitlink | Medium | The local source mapper needs the selected pin in the isolated index. The integration commit and harness PR omit the local pin. Adoption awaits an available EventStore revision. |
 
 ## Verification
 
 - Run focused EventStore operator, source guard and receipt tests in Debug. Use the Platform-selected Debug Projects source build and the owned isolated Dapr authentication fixture. Capture actual execution receipts and run `git diff --check` in both owning repositories.
+
+### Isolated results on 2026-12-14
+
+- EventStore Debug passed 404 Server, 250 Client and 148 DomainService tests, including all 24 first-owner cases. Both repositories passed `git diff --check`.
+- The authenticated diagnostic returned `Complete` and `Fresh` at sequence 4. Two signed inspections matched receipt `v1:1nl_md7aE3dKzjjDD_b2c2j4YAbv_lKRaKIvt9UUeGg`. The sibling stayed at 4 with unchanged lifecycle, rows, checkpoint and ETags. The reads before activation and during rebuild returned `Unavailable` without changes to either store.
+- All 77 comparison cases passed in one diagnostic invocation. The six previously blocked cases used separate native publications. No acceptance packet was assembled.
+- Exact Debug restore failed with three NU1903 errors. The diagnostic used a temporary 10.0.16 transitive pin for Microsoft.Bcl.Cryptography with audit enabled. See [the reproduction notes](../../docs/read-cutover.md#diagnostic-results-and-outstanding-dependencies). Candidate freeze, release adoption and owner sign-off remain open.
