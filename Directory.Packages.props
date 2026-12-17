@@ -3,11 +3,10 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <!-- Story 1.17: consume the released PD10 v2 Client/Contracts pair together. -->
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
-    <!-- Projects fixture package pin for the Story 7.1 P1R CLI pair.
-         Hosted G-6 uses separately governed Builds source. -->
-    <HexalithBuildsModuleCliVersion>6.12.1</HexalithBuildsModuleCliVersion>
+    <!-- Local fixture tooling uses released Builds packages. Hosted G-6 has its own execution pin. -->
+    <HexalithBuildsModuleCliVersion>6.21.0</HexalithBuildsModuleCliVersion>
     <!-- Package mode uses the same released SDK as the PackageMode EventStore checkout. -->
-    <HexalithEventStoreVersion Condition="'$(UseHexalithProjectReferences)' != 'true' and '$(HexalithEventStoreVersion)' == ''">7.0.0</HexalithEventStoreVersion>
+    <HexalithEventStoreVersion Condition="'$(UseHexalithProjectReferences)' != 'true' and '$(HexalithEventStoreVersion)' == ''">7.1.0</HexalithEventStoreVersion>
     <!-- Define paths of the Hexalith packages props. -->
     <Hexalith1BuildPackageProps>$(MSBuildThisFileDirectory)references/Hexalith.Builds/Props/Directory.Packages.props</Hexalith1BuildPackageProps>
     <Hexalith2BuildPackageProps>$(MSBuildThisFileDirectory)../Hexalith.Builds/Props/Directory.Packages.props</Hexalith2BuildPackageProps>
