@@ -185,6 +185,17 @@ EPIC6_RETRO_ACTION_IDS = (
     "epic-6-retro-handle-web-auth-unavailability",
 )
 
+# Story 6.7 / NFR-10 PASS, non-container Debug Web only. The signed Projects
+# commit 04ddbbc33ad592b7c71ab4ad209989cb6ad58da8 fixes all 14 root gitlinks.
+# Pin the reviewed records, independent of the current checkout or archive location.
+EPIC6_SOURCE_EVIDENCE = {
+    "source-qualification-sign-off-story-projects--e6-s7.md":
+        "4e753192fefce8a4ac2b701aa5175e3abf1dfcda79dde076199b4115959e1083",
+    "gate-decision-story-projects--e6-s7.json":
+        "481af82413f7cea8c64129ddf42923f35cb65fdd79f2322ac3b9f994573f386d",
+    "traceability-matrix-story-projects--e6-s7.md":
+        "1b1fb305674739e224a088229e85f397f35a856c27f40e47d7b7f3f82cc3384a",
+}
 EPIC6_DEVELOPMENT_STATUSES = {
     "epic-6": "in-progress",
     "6-2-retrieve-conversation-start-setup-with-admission-truth": "done",
@@ -364,6 +375,7 @@ def _validate_scheduling(
     deferred_work: str | None = None,
     *,
     workspace_root: Path = PROJECT_ROOT,
+    v7: bool = False,
 ) -> list[tuple[str, str]]:
     if sprint.get("production_authority_epics") != list(EXPECTED_PRODUCTION_EPICS):
         raise GuardViolation("production_authority_epics must remain exactly [6, 7, 8]")
@@ -389,6 +401,16 @@ def _validate_scheduling(
         if tracking_key_epic(key) in EXPECTED_PRODUCTION_EPICS
     }
     expected = {**EPIC6_DEVELOPMENT_STATUSES, **TRANSITIVE_EPIC_STATUSES}
+    if v7 and production.get("epic-6") == "done":
+        if any(status != "done" for key, status in production.items() if key.startswith("6-")):
+            raise GuardViolation("Epic 6 source closure requires all Epic 6 stories done")
+        for name, digest in EPIC6_SOURCE_EVIDENCE.items():
+            _read_digest_bound_artifact(
+                {"path": f"_bmad-output/test-artifacts/trace/{name}", "sha256": digest},
+                workspace_root.resolve(),
+                f"Epic 6 source closure requires approved Story 6.7 / NFR-10 evidence: {name}",
+            )
+        expected["epic-6"] = "done"
     if production.get(EPIC6_RETRO_KEY) == "done":
         expected[EPIC6_RETRO_KEY] = "done"
     for key, story in ((STORY_6_1_KEY, "6.1"), (STORY_6_5_KEY, "6.5")):
@@ -1388,7 +1410,9 @@ def _validated_index_entries(
     p0_text = _read_text(p0_artifact_path, "P0 artifact")
     p0_frontmatter = _p0_fields(p0_text, str(p0_artifact_path))
 
-    entries = _validate_scheduling(sprint, deferred, workspace_root=workspace_root)
+    entries = _validate_scheduling(
+        sprint, deferred, workspace_root=workspace_root, v7=sprint_status_path is None
+    )
     _validate_gate_coordinates(sprint)
     record_path = workspace_root / ACCEPTANCE_RECORD_RELATIVE_PATH
     record = _load_acceptance_record(record_path)

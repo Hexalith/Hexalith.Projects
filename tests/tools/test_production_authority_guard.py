@@ -1895,7 +1895,12 @@ class V7ProductionAuthorityTests(unittest.TestCase):
         # Feed the candidate tree into the live evidence checks without duplicating
         # the accepted P1R, P0 and 7.1 evidence trees in each unit-test fixture.
         with mock.patch.object(GUARD, "_load_v7_index", return_value=observed):
+            observed["development_status"]["epic-6"] = "in-progress"
             self.assertIn((GUARD.STORY_6_5_KEY, expected), GUARD._validated_index_entries())
+
+            observed["development_status"]["epic-6"] = "done"
+            with self.assertRaisesRegex(GUARD.GuardViolation, "all Epic 6 stories done"):
+                GUARD.validate_index()
 
     def test_v7_plan_cannot_open_an_immutable_historical_story(self) -> None:
         key = "1-1-module-scaffold-build-ci-wiring"

@@ -5,7 +5,7 @@ parent: "initiative-projects"
 covers: ["R1", "R2", "R5", "R12", "R13", "R14", "R15", "R16", "R17", "R18", "R19", "R20", "R21", "R22", "R27", "R31", "R35", "R36"]
 sources: ["_bmad-output/planning-artifacts/epics.md", "_bmad-output/planning-artifacts/prds/prd-Hexalith.Projects-2026-05-24/prd.md"]
 companions: ["_bmad-output/planning-artifacts/architecture/architecture-projects-2026-07-15/ARCHITECTURE-SPINE.md", "_bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml"]
-status: "in-progress"
+status: "done"
 ---
 
 # Chatbot and Operators Retrieve Authorized Project Truth
@@ -58,6 +58,8 @@ No consequential writes or terminal release acceptance. The revised 6.4 advisory
 - Supplements — [6-1-p1r-revalidation-owner-acceptance](../../../specs/spec-6-1-p1r-revalidation-owner-acceptance/SPEC.md), [6-4-owner-metadata-reference-trust](../../../specs/spec-6-4-owner-metadata-reference-trust/SPEC.md)
 
 ## Notes
+
+- Decision: 2026-12-17 — The user approved Epic 6 as done for the non-container Debug Web source build (`EnableContainer=false`) at Projects `04ddbbc33ad592b7c71ab4ad209989cb6ad58da8` and its 14 pinned root gitlinks only. The [signed Story 6.7 / NFR-10 PASS](../../../test-artifacts/trace/source-qualification-sign-off-story-projects--e6-s7.md) resolves the December 14 blocker. Readiness remains `NOT_READY`. Before deployment cutover, fix Git provenance on the default/container artifact, rerun qualification and repeat the rollback drill against the new packet.
 
 - Retrospective — [historical retrospective index](epic-chatbot-and-operators-retrieve-authorized-project-truth-retrospective.md). The recorded verdict is rejected. This archive reference does not reopen individual done stories.
 
