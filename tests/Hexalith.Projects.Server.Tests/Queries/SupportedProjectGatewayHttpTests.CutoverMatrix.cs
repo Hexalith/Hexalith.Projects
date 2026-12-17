@@ -73,7 +73,9 @@ public sealed partial class SupportedProjectGatewayHttpTests
                 SupportedProjectReadFixture.Event(update, 3, 3)] };
             await SeedCutoverConversationAsync(conversations, tenant, "wrong-project-conversation", "project-b", now).ConfigureAwait(false);
         }
-        foreach (string id in new[] { "project-a", "project-b", "project-c" })
+        if (routes.NativeOwner)
+            histories.Add(firstHistory.AggregateId, firstHistory);
+        else foreach (string id in new[] { "project-a", "project-b", "project-c" })
         {
             ProjectionRequest history = id == "project-a" ? firstHistory : SupportedProjectReadFixture.Request(id, id == "project-b" ? 200 : 250);
             history = history with { TenantId = tenant, Events = history.Events.Select(item => item with
@@ -81,7 +83,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
             await SeedAsync(history).ConfigureAwait(false);
 
         }
-        await SeedCutoverFoldersAsync(folders, heads, tenant, now, ["project-a", "project-b", "project-c"]).ConfigureAwait(false);
+        if (!routes.NativeOwner) await SeedCutoverFoldersAsync(folders, heads, tenant, now, ["project-a", "project-b", "project-c"]).ConfigureAwait(false);
         if (operation == "list" && scenario == "cursor-scope-continuation-expiry")
         {
             // Each replay identity has ordinary Project read authority. The replay Tenant is separate
@@ -102,7 +104,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
                     TestContext.Current.CancellationToken).ConfigureAwait(false);
             }
         }
-        if (scenario == "partial")
+        if (!routes.NativeOwner && scenario == "partial")
         {
             var linked = new MemoryLinked(tenant, "project-a", "opaque-memory", new("Reference label"),
                 "actor-1", "source-correlation", "source-task", "source-memory", "source-memory", SupportedProjectReadFixture.EventTime);
@@ -113,7 +115,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
                 SupportedProjectReadFixture.Event(excludedSetup, 4, 103)] }).ConfigureAwait(false);
             await SetAdvisoryPendingAsync(true).ConfigureAwait(false);
         }
-        if (scenario == "historical-pending-folderless")
+        if (!routes.NativeOwner && scenario == "historical-pending-folderless")
         {
             var pending = SupportedProjectReadFixture.Request("historical-project", 300) with { TenantId = tenant };
             var created = JsonSerializer.Deserialize<ProjectCreated>(pending.Events[0].Payload, JsonSerializerOptions.Web)! with { TenantId = tenant };
@@ -128,8 +130,8 @@ public sealed partial class SupportedProjectGatewayHttpTests
         projectClock.Now = now.AddSeconds(1); tenantClock.Now = now.AddSeconds(1);
         string actor = scenario == "absent-denied" ? "denied-actor" : "actor-1";
         string requestTenant = scenario == "foreign-tenant" ? tenant + "-foreign" : tenant;
-        string project = scenario == "historical-pending-folderless" ? "historical-project" : "project-a";
-        string conversation = scenario == "conversation-binding" ? "unbound-conversation" : scenario == "historical-pending-folderless" ? "historical-conversation" : "bound-conversation";
+        string project = routes.NativeOwner ? firstHistory.AggregateId : scenario == "historical-pending-folderless" ? "historical-project" : "project-a";
+        string conversation = routes.NativeOwner ? "bound-conversation" : scenario == "conversation-binding" ? "unbound-conversation" : scenario == "historical-pending-folderless" ? "historical-conversation" : "bound-conversation";
         bool inspecting = operation is "list" or "open";
         bool unsupported = operation == "resolve-attachments" && scenario is "partial" or "unavailable";
         (string Type, string Target, object Payload, string Route) path = operation switch
@@ -177,6 +179,8 @@ public sealed partial class SupportedProjectGatewayHttpTests
             Payload: JsonSerializer.SerializeToElement(payload, payload.GetType(), JsonSerializerOptions.Web));
         using var supportedResponse = await supported.PostAsJsonAsync("/api/v1/queries", request, TestContext.Current.CancellationToken).ConfigureAwait(false);
         string supportedRaw = await supportedResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        // The separate retained and native membership controls use their own bearer requests.
+        if (routes.NativeOwner) routes.HumanBearerForwarded.ShouldBeFalse();
         using var legacyResponse = await legacy.GetAsync(route, TestContext.Current.CancellationToken).ConfigureAwait(false);
         string legacyRaw = await legacyResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         JsonElement supportedBody = MatrixPayload(supportedRaw, supportedResponse.IsSuccessStatusCode);
@@ -470,8 +474,8 @@ public sealed partial class SupportedProjectGatewayHttpTests
             {
                 byte[] payload = Convert.FromBase64String(envelope.GetProperty("payloadBase64").GetString()!);
                 using var sourcePayload = JsonDocument.Parse(payload);
-                string sourceTenant = sourcePayload.RootElement.GetProperty("tenantId").GetString()!;
-                string sourceProject = sourcePayload.RootElement.GetProperty("projectId").GetString()!;
+                string sourceTenant = sourcePayload.RootElement.GetProperty(routes.NativeOwner ? "TenantId" : "tenantId").GetString()!;
+                string sourceProject = sourcePayload.RootElement.GetProperty(routes.NativeOwner ? "ProjectId" : "projectId").GetString()!;
                 if (sourceTenant != tenant || envelope.GetProperty("tenantId").GetString() != sourceTenant
                     || !histories.TryGetValue(sourceProject, out var original)
                     || !original.Events.Any(item => item.GlobalPosition == envelope.GetProperty("sequence").GetInt64()
@@ -555,7 +559,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
             keys.Add(("statestore", "projection:conversations-index:" + EncodeStateKey(tenant)));
             keys.Add(("statestore", GatewayFixtureConversationTenants.Key(tenant)));
             keys.Add(("statestore", "projection:folders:tenant-access:" + tenant));
-            foreach (string id in new[] { "project-a", "project-b", "project-c" })
+            foreach (string id in routes.NativeOwner ? new[] { project } : new[] { "project-a", "project-b", "project-c" })
                 keys.Add(("statestore", "projection:folders:folder-permissions:" + tenant + ":folder-" + id));
             if (requiresRetainedSetupPolicy)
                 keys.Add(("statestore", "projection:conversations:" + EncodeStateKey(tenant) + ":" + EncodeStateKey("wrong-project-conversation")));

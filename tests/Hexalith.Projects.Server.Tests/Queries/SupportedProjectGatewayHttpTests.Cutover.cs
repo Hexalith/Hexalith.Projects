@@ -100,33 +100,49 @@ public sealed partial class SupportedProjectGatewayHttpTests
     public static IEnumerable<TheoryDataRow<string, string>> CutoverComparisonCases()
         => from operation in ProjectReadCutoverGate.Operations
            from scenario in ProjectReadCutoverGate.Scenarios
-           select new TheoryDataRow<string, string>(operation, scenario);
+           let row = new TheoryDataRow<string, string>(operation, scenario)
+           select IsNativeSetupCell(operation, scenario) ? row.WithTrait("DW48", scenario) : row;
+
+    private static bool IsNativeSetupCell(string operation, string scenario)
+        => operation == "conversation-start" && scenario is "complete" or "partial" or "cursor-scope-continuation-expiry"
+            or "descriptive-audit" or "no-domain-writes" or "historical-pending-folderless";
 
     /// <summary>Runs a single authenticated read comparison with isolated persisted state.</summary>
     [Theory]
     [MemberData(nameof(CutoverComparisonCases))]
     public Task CutoverComparison(string operation, string scenario)
-        => WithCutoverFixtureAsync((gateway, projects, folders, conversations, routes, heads, tenant, replayTenant, now, history, http) =>
+    {
+        if (IsNativeSetupCell(operation, scenario))
+        {
+            if (Environment.GetEnvironmentVariable("DW48_MATRIX_ROOT") is { } root)
+                return RunIsolatedSetupCellAsync(root, scenario);
+            if (Environment.GetEnvironmentVariable("DW48_APP_PORT") is not null)
+                return RunNativeFirstSetupOwnerAsync(scenario);
+        }
+        return WithCutoverFixtureAsync((gateway, projects, folders, conversations, routes, heads, tenant, replayTenant, now, history, http) =>
             ObserveCutoverCellAsync(gateway, projects, folders, conversations, routes, heads, tenant, replayTenant, now, history, http, operation, scenario));
+    }
 
     private static async Task WithCutoverFixtureAsync(
         Func<WebApplication, WebApplication, WebApplication, WebApplication, GatewayFixtureLocalRoutes, GatewayFixtureOwnerHeads,
-            string, string, DateTimeOffset, ProjectionRequest, string, Task> observe, ProjectReadDenialObserver? denialObserver = null)
+            string, string, DateTimeOffset, ProjectionRequest, string, Task> observe, ProjectReadDenialObserver? denialObserver = null, bool nativeOwner = false)
     {
         string http = Environment.GetEnvironmentVariable("STORY61_DAPR_HTTP_ENDPOINT")!;
         string grpc = Environment.GetEnvironmentVariable("STORY61_DAPR_GRPC_ENDPOINT")!;
         Assert.SkipUnless(http is not null && grpc is not null, "Requires owned isolated Dapr.");
+        if (nativeOwner) await VerifyOwnedStoresAsync(http!, grpc!).ConfigureAwait(true);
         string tenant = "cutover-native-" + Guid.NewGuid().ToString("N");
         string replayTenant = tenant + "-cursor-authority";
         DateTimeOffset now = DateTimeOffset.UtcNow;
         using RSA key = RSA.Create(2048);
-        var routes = new GatewayFixtureLocalRoutes(); var heads = new GatewayFixtureOwnerHeads();
+        var routes = new GatewayFixtureLocalRoutes { NativeOwner = nativeOwner }; var heads = new GatewayFixtureOwnerHeads();
         WebApplication folders = await StartFoldersAsync(http!, grpc!, routes, heads, now, "*", denialObserver).ConfigureAwait(true);
         await using var foldersLifetime = folders.ConfigureAwait(true); routes.Add("folders", folders);
         WebApplication conversations = await StartConversationsAsync(http!, grpc!, routes, denialObserver).ConfigureAwait(true);
         await using var conversationsLifetime = conversations.ConfigureAwait(true); routes.Add("conversations", conversations);
         WebApplication projects = await StartProjectsAsync(http!, grpc!, routes, key, now, [tenant, replayTenant], catalogTenant: "*", denialObserver).ConfigureAwait(true);
         await using var projectsLifetime = projects.ConfigureAwait(true); routes.Add("projects", projects);
+        if (nativeOwner) routes.ProjectCatalog = projects.Services.GetRequiredService<Hexalith.EventStore.ServiceDefaults.Routing.IRouteCatalogAuthority>();
         WebApplication gateway = await StartGatewayAsync(http!, grpc!, routes, key, "*", denialObserver,
             error => routes.CutoverGatewayFailure = error.GetType().Name).ConfigureAwait(true);
         await using var gatewayLifetime = gateway.ConfigureAwait(true); routes.Add("eventstore", gateway);
@@ -137,7 +153,7 @@ public sealed partial class SupportedProjectGatewayHttpTests
         var nativeTenant = new TenantLocalState { TenantId = tenant, Status = TenantStatus.Active };
         nativeTenant.Members["actor-1"] = TenantRole.TenantReader;
         await conversations.Services.GetRequiredService<ITenantProjectionStore>().SaveAsync(nativeTenant, TestContext.Current.CancellationToken).ConfigureAwait(true);
-        await SeedCutoverConversationAsync(conversations, tenant, "bound-conversation", "project-a", now).ConfigureAwait(true);
+        if (!nativeOwner) await SeedCutoverConversationAsync(conversations, tenant, "bound-conversation", "project-a", now).ConfigureAwait(true);
         ProjectionRequest history = SupportedProjectReadFixture.Request("project-a", 100);
         history = history with { TenantId = tenant, Events = history.Events.Select(item => item with
             { Payload = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(item.Payload).Replace("tenant-a", tenant, StringComparison.Ordinal)) }).ToArray() };
