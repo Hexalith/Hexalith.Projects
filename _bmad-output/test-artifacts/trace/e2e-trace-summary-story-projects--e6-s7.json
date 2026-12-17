@@ -1,0 +1,168 @@
+{
+  "schema_version": "0.3.0",
+  "snapshot_at": "2026-12-17T08:48:39.310746+00:00",
+  "repo": "projects",
+  "target": {
+    "type": "story",
+    "id": "6.7",
+    "label": "Story 6.7 / NFR-10 — Successor read-cutover source qualification"
+  },
+  "collection_status": "complete",
+  "gate_basis": "priority_thresholds",
+  "gate_status": "PASS",
+  "gate_policy": {
+    "p0_required": 100,
+    "p1_target": 90,
+    "p1_minimum": 80,
+    "overall_minimum": 80,
+    "sources": {
+      "p0_required": "skill defaults",
+      "p1_target": "skill defaults",
+      "p1_minimum": "skill defaults",
+      "overall_minimum": "skill defaults"
+    }
+  },
+  "links": {
+    "trace_report_path": "/home/administrator/projects/hexalith/projects/_bmad-output/test-artifacts/trace/traceability-matrix-story-projects--e6-s7.md",
+    "trace_report_url": "",
+    "artifact_url": "",
+    "journey_evidence_url": ""
+  },
+  "qualification": {
+    "story_id": "6.7",
+    "run_key": "story-projects--e6-s7",
+    "source_sha": "04ddbbc33ad592b7c71ab4ad209989cb6ad58da8",
+    "scope": "NFR-10, non-container Debug source qualification",
+    "packet_sha256": "7984f035447a9694f7a8aad9cf31f8b004e34dc627da2ea63d9eff4dd16cc308",
+    "contract_spine_sha256": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+    "evidence_archive": "/home/administrator/projects/hexalith/qualification-evidence/epic6-read-cutover-04ddbbc3-20261217T074910Z.0jhY0T",
+    "web_build": {
+      "configuration": "Debug",
+      "enable_container": false,
+      "intrinsic_revision": "04ddbbc33ad592b7c71ab4ad209989cb6ad58da8"
+    },
+    "default_web_build": {
+      "status": "refused",
+      "selected_mode": "Unavailable",
+      "reason": "intrinsic-revision-unavailable",
+      "fix_and_rerun_required_for_scoped_source_signoff": false,
+      "fix_and_rerun_required_for_default_build_signoff": true
+    }
+  },
+  "collection_mode": "auto",
+  "inventory_basis": "acceptance_criteria",
+  "source_sha": "04ddbbc33ad592b7c71ab4ad209989cb6ad58da8",
+  "decision_mode": "headless",
+  "evaluator": "Codex",
+  "confidence": "high",
+  "oracle": {
+    "resolution_mode": "formal_requirements",
+    "confidence": "high",
+    "sources": [
+      "_bmad-output/planning-artifacts/epics.md:1573",
+      "_bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml:611",
+      "docs/read-cutover.md:131",
+      "docs/read-cutover.md:223"
+    ],
+    "external_pointer_status": "not_used",
+    "synthetic": false,
+    "granularity": "criteria"
+  },
+  "coverage": {
+    "inventory": {
+      "covered": 5,
+      "total": 5,
+      "pct": 100
+    },
+    "priority_breakdown": {
+      "P0": {
+        "covered": 4,
+        "total": 4,
+        "pct": 100
+      },
+      "P1": {
+        "covered": 1,
+        "total": 1,
+        "pct": 100
+      },
+      "P2": {
+        "covered": 0,
+        "total": 0,
+        "pct": 0
+      },
+      "P3": {
+        "covered": 0,
+        "total": 0,
+        "pct": 0
+      }
+    },
+    "by_level": {
+      "api": {
+        "tests": 91,
+        "criteria_covered": 3
+      },
+      "unit": {
+        "tests": 66,
+        "criteria_covered": 2
+      },
+      "live": {
+        "tests": 6,
+        "criteria_covered": 1
+      },
+      "e2e": {
+        "tests": 0,
+        "criteria_covered": 0
+      },
+      "component": {
+        "tests": 0,
+        "criteria_covered": 0
+      },
+      "other": {
+        "tests": 0,
+        "criteria_covered": 0
+      }
+    }
+  },
+  "tests": {
+    "files": 8,
+    "cases": 163,
+    "skipped_cases": 0,
+    "fixme_cases": 0,
+    "pending_cases": 0
+  },
+  "risk_summary": {
+    "critical_open": 0,
+    "high_open": 0,
+    "medium_open": 0,
+    "low_open": 0
+  },
+  "heuristics": {
+    "endpoint_gaps": 0,
+    "auth_negative_path_status": "present",
+    "error_path_status": "present",
+    "ui_journey_status": "not_applicable",
+    "ui_state_status": "not_applicable"
+  },
+  "live_evidence": {
+    "current_source_sha": "04ddbbc33ad592b7c71ab4ad209989cb6ad58da8",
+    "status": "retained evidence verified",
+    "actual_web_starts": 6
+  },
+  "blockers": [],
+  "rejected_evidence": [],
+  "recommendations": [
+    "Accept the recorded non-container Debug source qualification. Correct or supply trustworthy Git provenance in the intended default/container build and requalify that artifact before default-build or deployment sign-off."
+  ],
+  "gate_criteria": {
+    "p0_coverage_required": "100%",
+    "p0_coverage_actual": "100%",
+    "p0_status": "MET",
+    "p1_coverage_target": "90%",
+    "p1_coverage_minimum": "80%",
+    "p1_coverage_actual": "100%",
+    "p1_status": "MET",
+    "overall_coverage_minimum": "80%",
+    "overall_coverage_actual": "100%",
+    "overall_status": "MET"
+  }
+}

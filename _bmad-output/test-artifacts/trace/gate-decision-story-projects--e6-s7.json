@@ -1,0 +1,57 @@
+{
+  "schema_version": "0.1.0",
+  "evaluated_at": "2026-12-17T08:48:39.310746+00:00",
+  "repo": "projects",
+  "target": {
+    "type": "story",
+    "id": "6.7",
+    "label": "Story 6.7 / NFR-10 — Successor read-cutover source qualification"
+  },
+  "collection_status": "complete",
+  "gate_basis": "priority_thresholds",
+  "gate_status": "PASS",
+  "gate_policy": {
+    "p0_required": 100,
+    "p1_target": 90,
+    "p1_minimum": 80,
+    "overall_minimum": 80,
+    "sources": {
+      "p0_required": "skill defaults",
+      "p1_target": "skill defaults",
+      "p1_minimum": "skill defaults",
+      "overall_minimum": "skill defaults"
+    }
+  },
+  "links": {
+    "trace_report_path": "/home/administrator/projects/hexalith/projects/_bmad-output/test-artifacts/trace/traceability-matrix-story-projects--e6-s7.md",
+    "trace_report_url": "",
+    "artifact_url": "",
+    "journey_evidence_url": ""
+  },
+  "qualification": {
+    "story_id": "6.7",
+    "run_key": "story-projects--e6-s7",
+    "source_sha": "04ddbbc33ad592b7c71ab4ad209989cb6ad58da8",
+    "scope": "NFR-10, non-container Debug source qualification",
+    "packet_sha256": "7984f035447a9694f7a8aad9cf31f8b004e34dc627da2ea63d9eff4dd16cc308",
+    "contract_spine_sha256": "d0c83bbad389498757c84e3d5f4c7b4a850aa45ba9af64dbf428102f2310c4c8",
+    "evidence_archive": "/home/administrator/projects/hexalith/qualification-evidence/epic6-read-cutover-04ddbbc3-20261217T074910Z.0jhY0T",
+    "web_build": {
+      "configuration": "Debug",
+      "enable_container": false,
+      "intrinsic_revision": "04ddbbc33ad592b7c71ab4ad209989cb6ad58da8"
+    },
+    "default_web_build": {
+      "status": "refused",
+      "selected_mode": "Unavailable",
+      "reason": "intrinsic-revision-unavailable",
+      "fix_and_rerun_required_for_scoped_source_signoff": false,
+      "fix_and_rerun_required_for_default_build_signoff": true
+    }
+  },
+  "rationale": "The non-container Debug Web build at this exact source and its 14 pinned dependencies satisfied the v4 matrix, contract and identity, Web selector, legacy security and separate packet-bound rollback requirements. The default Web build refused Supported because it embedded local as its intrinsic revision.",
+  "p0_status": "MET",
+  "p1_status": "MET",
+  "overall_status": "MET",
+  "critical_open": 0
+}
