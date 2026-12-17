@@ -1,6 +1,5 @@
 using System.Net.Http.Json;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 
 using Hexalith.EventStore.Client.Gateway;
@@ -29,8 +28,8 @@ public sealed class ProjectChatBotAuthorityGateway(
         }
 
         using HttpResponseMessage response = await SendAsync("api/v1/streams/read/workload", request,
-            request.Tenant, request.Domain, request.AggregateId!, "eventstore:stream-read",
-            "X-Hexalith-Bound-Stream-Read-Proof", cancellationToken).ConfigureAwait(false);
+            "eventstore:stream-read", BoundStreamReadProof.HeaderName, BoundStreamReadProof.Issue,
+            cancellationToken).ConfigureAwait(false);
         StreamReadPage? page = await response.Content.ReadFromJsonAsync<StreamReadPage>(JsonOptions, cancellationToken).ConfigureAwait(false);
         if (page is null || page.Tenant != request.Tenant || page.Domain != request.Domain ||
             page.AggregateId != request.AggregateId)
@@ -54,11 +53,10 @@ public sealed class ProjectChatBotAuthorityGateway(
             throw new InvalidOperationException("Project authority bootstrap scope is unavailable.");
         }
 
-        var bound = new ProjectBoundOwnerQueryRequest(query, principalId);
-        string digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(bound, JsonOptions)));
+        var bound = new BoundOwnerQueryRequest(query, principalId);
         using HttpResponseMessage response = await SendAsync("api/v1/queries/owner-authority/workload", bound,
-            query.Tenant, query.Domain, digest, "eventstore:owner-authority-query",
-            "X-Hexalith-Bound-Owner-Query-Proof", cancellationToken).ConfigureAwait(false);
+            "eventstore:owner-authority-query", BoundOwnerQueryProof.HeaderName, BoundOwnerQueryProof.Issue,
+            cancellationToken).ConfigureAwait(false);
         SubmitQueryResponse? result = await response.Content.ReadFromJsonAsync<SubmitQueryResponse>(JsonOptions, cancellationToken).ConfigureAwait(false);
         if (result is null || !result.Success || result.Payload.ValueKind != JsonValueKind.Object)
         {
@@ -68,8 +66,8 @@ public sealed class ProjectChatBotAuthorityGateway(
         return result;
     }
 
-    private async Task<HttpResponseMessage> SendAsync<T>(string route, T body, string tenant, string domain,
-        string aggregateId, string operation, string proofHeader, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> SendAsync<T>(string route, T body, string operation,
+        string proofHeader, Func<T, string, string, DateTimeOffset, string> issueProof, CancellationToken cancellationToken)
     {
         string? key = configuration["Authentication:BoundStreamRead:PrivateKey"];
         if (string.IsNullOrWhiteSpace(key))
@@ -80,19 +78,11 @@ public sealed class ProjectChatBotAuthorityGateway(
         string proof;
         try
         {
-            using RSA rsa = RSA.Create();
-            rsa.ImportPkcs8PrivateKey(Convert.FromBase64String(key), out _);
-            if (rsa.KeySize < 2048) { throw new InvalidOperationException("Project authority key is too small."); }
-            DateTimeOffset now = clock.GetUtcNow();
-            var payload = new ProjectBoundReadProofPayload(1, "projects", tenant, domain, aggregateId,
-                now.ToUnixTimeSeconds(), now.AddSeconds(30).ToUnixTimeSeconds(),
-                Convert.ToHexString(RandomNumberGenerator.GetBytes(16)));
-            string encoded = Base64Url(JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions));
-            proof = $"{encoded}.{Base64Url(rsa.SignData(Encoding.ASCII.GetBytes(encoded), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))}";
+            proof = issueProof(body, "projects", key, clock.GetUtcNow());
         }
         catch (Exception exception) when (exception is FormatException or ArgumentException or CryptographicException)
         {
-            throw new InvalidOperationException("Project authority signing key is invalid.", exception);
+            throw new InvalidOperationException("Project authority proof could not be issued.", exception);
         }
 
         string? assertion = await issuer.IssueAsync(new WorkloadAssertionRequest("eventstore", operation),
@@ -118,9 +108,6 @@ public sealed class ProjectChatBotAuthorityGateway(
         response.EnsureSuccessStatusCode();
         return response;
     }
-
-    private static string Base64Url(byte[] bytes)
-        => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     /// <inheritdoc/>
     public Task<SubmitCommandResponse> SubmitCommandAsync(SubmitCommandRequest request, CancellationToken cancellationToken = default)
