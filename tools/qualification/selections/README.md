@@ -13,7 +13,7 @@ Each reviewed selection is a tracked
 | Field | Required content |
 | --- | --- |
 | `schema`, `mode`, `executionScope` | `hexalith.projects.g6-successor-selection.v1`, `governed`, `ci` |
-| `policy` | `path` of a new tracked Builds v1 policy and `sha256` of its complete raw bytes. The policy must list both its path and the selection path as material files and preserve the audited project and material inventory. |
+| `policy` | `path` of a new tracked Builds v1 policy and `sha256` of its complete raw bytes. The policy must list both its path and the selection path as material files and preserve the audited project and material inventory (sole exception: retiring `references/Hexalith.EventStore/.github/workflows/integration.yml` when absent from the frozen EventStore commit tree and checkout and replaced in `materialFiles` by `references/Hexalith.EventStore/tests/Hexalith.EventStore.Server.LiveSidecar.Tests/Actors/IdempotencyAdmissionOq8PostgresqlTests.cs`). |
 | `buildsExecutionSha` | The full immutable CI execution SHA in Projects CI, not a Builds gitlink or archive producer revision. |
 | `catalogs` | `projects` and `platform` identities, each with a full `commit` and raw Git blob `sha256`, plus `review` explaining the exact catalog pair. The Platform catalog comes from Platform's committed Builds gitlink. |
 | `archives` | `authority` with `origin`, `commit`, `path`, `sha256` and `platform` as fixed in the installer, plus exactly four `binaries` keyed by `dapr`, `daprd`, `placement` and `scheduler`. Each has `archive`, `archiveSha256` and `executableSha256`. Sentry is not installed or exercised in G-6. |

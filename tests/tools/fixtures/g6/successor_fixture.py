@@ -51,7 +51,7 @@ def link(root, relative, revision):
 
 
 class HostedFixture:
-    def __init__(self, root: Path, api, *, policy_edit=None, selection_edit=None):
+    def __init__(self, root: Path, api, *, policy_edit=None, selection_edit=None, eventstore_edit=None):
         self.root, self.api = root, api
         repo(root)
         self.output = root / ".g6-current-evidence/new"
@@ -78,6 +78,8 @@ class HostedFixture:
         deploy.mkdir(parents=True)
         for name in ("statestore-postgresql.yaml", "resiliency.yaml"):
             (deploy / name).write_text("synthetic: " + name + "\n")
+        if eventstore_edit:
+            eventstore_edit(root / s.EVENTSTORE)
         es = record(root / s.EVENTSTORE)
         # Separate root worktrees on the same EventStore commit.
         git(root / (s.EVENTSTORE + ".PackageMode"), "fetch", "-q", str(root / s.EVENTSTORE), es)

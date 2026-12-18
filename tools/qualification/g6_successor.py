@@ -19,6 +19,12 @@ from install_g6_current_tools import (
 BUILDS = "references/Hexalith.Builds"
 PLATFORM = "references/Hexalith.Platform"
 EVENTSTORE = "references/Hexalith.EventStore"
+RETIRED_EVENTSTORE_WORKFLOW_RELATIVE = ".github/workflows/integration.yml"
+RETIRED_EVENTSTORE_WORKFLOW = f"{EVENTSTORE}/{RETIRED_EVENTSTORE_WORKFLOW_RELATIVE}"
+EVENTSTORE_SUPPORT_ORACLE = (
+    f"{EVENTSTORE}/tests/Hexalith.EventStore.Server.LiveSidecar.Tests/Actors/"
+    "IdempotencyAdmissionOq8PostgresqlTests.cs"
+)
 HISTORICAL_POLICY = "tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json"
 SELECTION_PATH = re.compile(r"tools/qualification/selections/[a-z0-9][a-z0-9-]*\.json")
 POLICY_PATH = re.compile(r"tools/qualification/g6-current-policy-[a-z0-9-]+\.json")
@@ -321,9 +327,23 @@ def load_admission(root: Path, selection_path: str, scope: str, event: str, envi
     require(policy["approval"]["reference"] != legacy["approval"]["reference"]
             and legacy["approval"]["reference"] not in execution_references,
             "Historical approval cannot authorize a successor")
+    material_files = set(policy["materialFiles"])
+    required_files = set(legacy["materialFiles"]) | {relative, selection_path}
+    eventstore = root / EVENTSTORE
+    eventstore_revision = source["rootGitlinks"][EVENTSTORE]
+    retired_workflow = eventstore / RETIRED_EVENTSTORE_WORKFLOW_RELATIVE
+    if (RETIRED_EVENTSTORE_WORKFLOW not in material_files
+            and EVENTSTORE_SUPPORT_ORACLE in material_files
+            and not tree_entry(eventstore, eventstore_revision, RETIRED_EVENTSTORE_WORKFLOW_RELATIVE)
+            and all(tree_entry(eventstore, eventstore_revision, ancestor)[:2] in ([], ["040000", "tree"])
+                    and not (eventstore / ancestor).is_symlink()
+                    for ancestor in (".github", ".github/workflows"))
+            and not retired_workflow.exists()
+            and not retired_workflow.is_symlink()):
+        required_files.discard(RETIRED_EVENTSTORE_WORKFLOW)
     require(set(legacy["resolvedProjects"]) == set(policy["resolvedProjects"])
             and set(legacy["materialPrefixes"]) <= set(policy["materialPrefixes"])
-            and set(legacy["materialFiles"]) | {relative, selection_path} <= set(policy["materialFiles"]),
+            and required_files <= material_files,
             "Successor policy cannot narrow the audited graph or omit its selection and policy bytes")
     require(matches(GIT_SHA, selection["buildsExecutionSha"])
             and selection["buildsExecutionSha"] == api.builds_execution_sha(root, scope),
