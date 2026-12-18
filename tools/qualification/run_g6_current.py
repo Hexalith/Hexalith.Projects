@@ -173,12 +173,14 @@ def p1r_source_issues(workspace: Path, output: Path, policy: dict, audit_result:
 def support_selectors(eventstore: Path) -> list[str]:
     """Return the deterministic Server.Tests methods the support proof must run.
 
-    The integration workflow used to carry this inventory. When it no longer
-    lists those methods, the live OQ8 test retains the same names as
-    deterministicSupportOracles. Either source must still be exactly 21 unique
-    selectors; an empty or drifted inventory stays a failure.
+    The historical integration workflow carried this inventory. The live OQ8
+    test provides the inventory after the workflow is removed or stops listing
+    the methods. The qualification runner still requires 21 distinct selectors.
     """
-    workflow = (eventstore / ".github/workflows/integration.yml").read_text(encoding="utf-8")
+    try:
+        workflow = (eventstore / ".github/workflows/integration.yml").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        workflow = ""
     selectors = re.findall(r"-method (Hexalith\.EventStore\.Server\.Tests\.\S+)", workflow)
     if selectors:
         return selectors

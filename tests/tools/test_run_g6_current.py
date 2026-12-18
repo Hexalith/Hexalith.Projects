@@ -24,6 +24,18 @@ SPEC.loader.exec_module(RUNNER)
 
 
 class CurrentRunnerPreflightTests(unittest.TestCase):
+    def test_removed_integration_workflow_uses_owned_support_selectors(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            eventstore = Path(temporary)
+            oracle = (eventstore / "tests/Hexalith.EventStore.Server.LiveSidecar.Tests/Actors"
+                      / "IdempotencyAdmissionOq8PostgresqlTests.cs")
+            oracle.parent.mkdir(parents=True)
+            expected = [f"Hexalith.EventStore.Server.Tests.Admission.Proof{i}" for i in range(21)]
+            entries = ",\n".join(json.dumps(selector) for selector in expected)
+            oracle.write_text(f"deterministicSupportOracles = new[] {{ {entries} }},", encoding="utf-8")
+
+            self.assertEqual(expected, RUNNER.support_selectors(eventstore))
+
     def test_runner_defaults_to_approved_story_71_successor_policy(self) -> None:
         expected = ROOT / "tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json"
         self.assertEqual(expected, RUNNER.POLICY)
