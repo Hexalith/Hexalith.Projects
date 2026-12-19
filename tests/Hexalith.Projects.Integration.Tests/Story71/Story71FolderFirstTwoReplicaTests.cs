@@ -46,7 +46,7 @@ using WireArchiveProject = Hexalith.Projects.SdkWriter.Commands.ArchiveProject;
 using WireRestoreProject = Hexalith.Projects.SdkWriter.Commands.RestoreProject;
 
 /// <summary>
-/// Story 7.1 persisted two-replica Docker Dapr <c>1.19.2</c> + Redis <c>7.4.12</c> integration tests:
+/// Story 7.1 persisted two-replica Docker Dapr <c>1.19.3</c> + Redis <c>7.4.12</c> integration tests:
 /// synchronized AD-35 claim race + lost reply + cross-replica failover recovery, boundary pauses/restart
 /// + projection lag + retained/audit verification, abandonment fence-before-release + Safe Metadata audit
 /// + supported read invisibility on Redis, and AD-17 <c>ProcessAsync</c> equivalence in isolated test composition.

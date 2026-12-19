@@ -591,6 +591,92 @@ public sealed class Story71SdkAggregateAndReconstructorTests
             new ProjectCreationRejected("tenant-foreign", ReferenceState.Conflict, null, "c", new ProjectId(ProjectIdA))));
     }
 
+    [Fact]
+    public async Task CreateBoundProject_EnforcesTaskStepKeyBeforeMessageIdAndExpectedProjectVersionFencing()
+    {
+        IDomainProcessor processor = new ProjectSdkAggregate(new Story71ManualTimeProvider(BaseTime));
+
+        // 1. Negative ExpectedProjectVersion rejects ValidationFailed (0 events committed).
+        ProjectSdkState negState = new();
+        CreateBoundProject negCmd = new("Alpha", null, null, FolderIdA, "Alpha Folder", "prov-1", 1, "t-neg/step/3", ExpectedProjectVersion: -1);
+        DomainResult negRes = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(CreateBoundProject), negCmd, "m-neg"),
+            negState);
+        negRes.IsRejection.ShouldBeTrue();
+        ProjectCreationRejected negRejected = negRes.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>();
+        negRejected.Reason.ShouldBe(ReferenceState.InvalidReference);
+        negRejected.RejectedField.ShouldBe(nameof(CreateBoundProject.ExpectedProjectVersion));
+        negState.Version.ShouldBe(0);
+
+        // 2. Stale ExpectedProjectVersion on empty stream (expected 2 != actual 0) rejects StateTransitionInvalid.
+        CreateBoundProject staleEmptyCmd = new("Alpha", null, null, FolderIdA, "Alpha Folder", "prov-1", 1, "t-stale-0/step/3", ExpectedProjectVersion: 2);
+        DomainResult staleEmptyRes = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(CreateBoundProject), staleEmptyCmd, "m-stale-0"),
+            negState);
+        staleEmptyRes.IsRejection.ShouldBeTrue();
+        ProjectCreationRejected staleEmptyRejected = staleEmptyRes.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>();
+        staleEmptyRejected.Reason.ShouldBe(ReferenceState.InvalidReference);
+        staleEmptyRejected.RejectedField.ShouldBe(nameof(CreateBoundProject.ExpectedProjectVersion));
+
+        // 3. Stream with 1 prior rejection event (Version == 1):
+        //    - ExpectedProjectVersion == 0 (stale) rejects StateTransitionInvalid.
+        //    - ExpectedProjectVersion == 1 (matching) succeeds and commits ProjectCreated.
+        ProjectSdkState state = new();
+        state.Apply(new ProjectCreationRejected(TenantA, ReferenceState.InvalidReference, "name", "c0", new ProjectId(ProjectIdA)));
+        state.Version.ShouldBe(1);
+
+        CreateBoundProject staleCmd = new("Bound Alpha", "Safe desc", "setup-1", FolderIdA, "Folder A", "prov-1", 1, "t1/step/3", ExpectedProjectVersion: 0);
+        DomainResult staleRes = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(CreateBoundProject), staleCmd, "m-stale-1"),
+            state);
+        staleRes.IsRejection.ShouldBeTrue();
+        staleRes.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>()
+            .RejectedField.ShouldBe(nameof(CreateBoundProject.ExpectedProjectVersion));
+
+        CreateBoundProject matchCmd = staleCmd with { ExpectedProjectVersion = 1 };
+        DomainResult createdRes = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(CreateBoundProject), matchCmd, "m-create-1"),
+            state);
+        createdRes.IsSuccess.ShouldBeTrue();
+        ApplyAll(state, createdRes.Events);
+        state.Version.ShouldBe(2);
+
+        // 4. Replay same TaskStepKey with a NEW MessageId and equivalent payload (even with stale ExpectedProjectVersion: 1) -> NoOp!
+        DomainResult stepReplay = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(CreateBoundProject), matchCmd, "m-create-retry-new-msg-id"),
+            state);
+        stepReplay.IsNoOp.ShouldBeTrue();
+        stepReplay.Events.ShouldBeEmpty();
+
+        // 5. Replay same TaskStepKey with a NEW MessageId and conflicting payload -> IdempotencyConflict on TaskStepKey!
+        CreateBoundProject conflictingStepCmd = matchCmd with { Name = "Tampered Name" };
+        DomainResult stepConflict = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(CreateBoundProject), conflictingStepCmd, "m-create-conflict-new-msg-id"),
+            state);
+        stepConflict.IsRejection.ShouldBeTrue();
+        ProjectCreationRejected stepConflictEv = stepConflict.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>();
+        stepConflictEv.Reason.ShouldBe(ReferenceState.Conflict);
+        stepConflictEv.RejectedField.ShouldBe(nameof(CreateBoundProject.TaskStepKey));
+
+        // 6. Replay same TaskStepKey AND same MessageId with conflicting payload -> TaskStepKey checked BEFORE MessageId!
+        DomainResult stepBeforeMsgConflict = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(CreateBoundProject), conflictingStepCmd, "m-create-1"),
+            state);
+        stepBeforeMsgConflict.IsRejection.ShouldBeTrue();
+        ProjectCreationRejected stepBeforeMsgEv = stepBeforeMsgConflict.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>();
+        stepBeforeMsgEv.Reason.ShouldBe(ReferenceState.Conflict);
+        stepBeforeMsgEv.RejectedField.ShouldBe(nameof(CreateBoundProject.TaskStepKey));
+
+        // 7. New TaskStepKey with stale ExpectedProjectVersion after creation rejects StateTransitionInvalid (0 events committed).
+        CreateBoundProject laterStale = matchCmd with { TaskStepKey = "t2/step/3", ExpectedProjectVersion = 1 };
+        DomainResult laterStaleRes = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(CreateBoundProject), laterStale, "m-create-later"),
+            state);
+        laterStaleRes.IsRejection.ShouldBeTrue();
+        laterStaleRes.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>()
+            .RejectedField.ShouldBe(nameof(CreateBoundProject.ExpectedProjectVersion));
+    }
+
     private static ProjectCreationRequest Req(
         string tenantId = TenantA,
         string actorId = "actor-1",

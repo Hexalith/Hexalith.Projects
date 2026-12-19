@@ -25,6 +25,9 @@ using Hexalith.Projects.SdkWriter.Admission;
 /// <param name="RequestSha256">The normalized lowercase SHA-256 request digest.</param>
 /// <param name="CorrelationId">The correlation identifier.</param>
 /// <param name="CreatedAt">The UTC timestamp of reservation.</param>
+/// <param name="Surface">The optional originating surface identifier (e.g., <c>ui</c>, <c>agent</c>).</param>
+/// <param name="RecoveredFolderId">The optional recovered Step 1 Folder identifier when Step 1 receipt could not be persisted.</param>
+/// <param name="RecoveredFolderProvisioningReceiptId">The optional recovered Step 1 Folders provisioning receipt identifier.</param>
 public sealed record ProjectCreationTaskMetadata(
     string TaskId,
     string TenantId,
@@ -37,4 +40,7 @@ public sealed record ProjectCreationTaskMetadata(
     string? SuppliedFolderId,
     string RequestSha256,
     string CorrelationId,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string? Surface = null,
+    string? RecoveredFolderId = null,
+    string? RecoveredFolderProvisioningReceiptId = null);
