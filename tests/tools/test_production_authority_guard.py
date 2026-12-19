@@ -1946,38 +1946,43 @@ class V7ProductionAuthorityTests(unittest.TestCase):
                 GUARD.validate_story_start(story, scope, source_checkout=self.workspace)
 
     def test_story_7_1_requires_exact_governed_source(self) -> None:
-        path = PROJECT_ROOT / GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_SIGN_OFF["path"]
-        candidate = json.loads(path.read_bytes())["candidate"]
-        links = candidate["rootGitlinks"]
-        qualified = candidate["projectsRevision"]
         checkout = self.workspace.resolve()
-        revision_output = f"{checkout}\n{qualified}\n"
-        tree_output = "".join(f"160000 commit {commit}\t{name}\0" for name, commit in links.items())
-        submodule_output = "".join(f" {commit} {name} (tag)\n" for name, commit in links.items())
-        verified_checkouts = [revision_output, tree_output, submodule_output]
-        clean_indexes = [""] * (len(links) + 1)
-        with mock.patch.object(
-            GUARD, "_checkout_git", side_effect=[*verified_checkouts, *clean_indexes, ""]
-        ) as git:
-            self.assertEqual((7, 1), GUARD.validate_story_start("7.1", source_checkout=checkout))
-            self.assertEqual(checkout, git.call_args_list[0].args[0])
+        for label, sign_off in (
+            ("d29c3433 successor", GUARD.STORY_7_1_G6_SUCCESSOR_SIGN_OFF),
+            ("5a42aabc preserved", GUARD.STORY_7_1_G6_SIGN_OFF),
+        ):
+            with self.subTest(candidate=label):
+                path = PROJECT_ROOT / GUARD.P2_ARTIFACTS_DIR / sign_off["path"]
+                candidate = json.loads(path.read_bytes())["candidate"]
+                links = candidate["rootGitlinks"]
+                qualified = candidate["projectsRevision"]
+                revision_output = f"{checkout}\n{qualified}\n"
+                tree_output = "".join(f"160000 commit {commit}\t{name}\0" for name, commit in links.items())
+                submodule_output = "".join(f" {commit} {name} (tag)\n" for name, commit in links.items())
+                verified_checkouts = [revision_output, tree_output, submodule_output]
+                clean_indexes = [""] * (len(links) + 1)
+                with mock.patch.object(
+                    GUARD, "_checkout_git", side_effect=[*verified_checkouts, *clean_indexes, ""]
+                ) as git:
+                    self.assertEqual((7, 1), GUARD.validate_story_start("7.1", source_checkout=checkout))
+                    self.assertEqual(checkout, git.call_args_list[0].args[0])
 
-        cases = (
-            ("checkout root", [f"{checkout.parent}\n{qualified}\n"]),
-            ("qualified Projects revision", [f"{checkout}\n{'0' * 40}\n"]),
-            ("committed root gitlinks", [revision_output, tree_output.split("\0", 1)[1]]),
-            ("every root submodule", [revision_output, tree_output, "+" + submodule_output[1:]]),
-            ("every root submodule", [revision_output, tree_output, "-" + submodule_output[1:]]),
-            ("skip-worktree or assume-unchanged", [*verified_checkouts, "S source\0"]),
-            ("skip-worktree or assume-unchanged", [*verified_checkouts, "", "h source\0"]),
-            ("clean qualified Projects checkout", [*verified_checkouts, *clean_indexes, " M source\n"]),
-            ("clean qualified Projects checkout", [*verified_checkouts, *clean_indexes, "?? local\n"]),
-        )
-        for error, outputs in cases:
-            with self.subTest(error=error, outputs=len(outputs)), mock.patch.object(
-                GUARD, "_checkout_git", side_effect=outputs
-            ), self.assertRaisesRegex(GUARD.GuardViolation, error):
-                GUARD.validate_story_start("7.1", source_checkout=checkout)
+                cases = (
+                    ("checkout root", [f"{checkout.parent}\n{qualified}\n"]),
+                    ("qualified Projects revision", [f"{checkout}\n{'0' * 40}\n"]),
+                    ("committed root gitlinks", [revision_output, tree_output.split("\0", 1)[1]]),
+                    ("every root submodule", [revision_output, tree_output, "+" + submodule_output[1:]]),
+                    ("every root submodule", [revision_output, tree_output, "-" + submodule_output[1:]]),
+                    ("skip-worktree or assume-unchanged", [*verified_checkouts, "S source\0"]),
+                    ("skip-worktree or assume-unchanged", [*verified_checkouts, "", "h source\0"]),
+                    ("clean qualified Projects checkout", [*verified_checkouts, *clean_indexes, " M source\n"]),
+                    ("clean qualified Projects checkout", [*verified_checkouts, *clean_indexes, "?? local\n"]),
+                )
+                for error, outputs in cases:
+                    with self.subTest(error=error, outputs=len(outputs)), mock.patch.object(
+                        GUARD, "_checkout_git", side_effect=outputs
+                    ), self.assertRaisesRegex(GUARD.GuardViolation, error):
+                        GUARD.validate_story_start("7.1", source_checkout=checkout)
         with mock.patch.object(
             GUARD, "_checkout_git", return_value=f"{PROJECT_ROOT}\n{'0' * 40}\n"
         ) as git, self.assertRaisesRegex(GUARD.GuardViolation, "qualified Projects revision"):
@@ -1994,9 +1999,12 @@ class V7ProductionAuthorityTests(unittest.TestCase):
 
     def test_story_7_1_governed_index_rejects_mismatched_metadata(self) -> None:
         for section, field, value, error in (
-            ("governed", "projects_revision", "0" * 40, "differs from the accepted G-6 candidate"),
-            ("governed", "sign_off", {"path": "unreviewed.json"}, "requires matching G-6"),
-            ("governed", "dapr_runtime_version", "1.19.3", "differs from the accepted G-6 candidate"),
+            ("governed", "projects_revision", "0" * 40, "differs from the accepted G-6 successor candidate"),
+            ("governed", "sign_off", {"path": "unreviewed.json"}, "requires matching G-6 sign-off"),
+            ("governed", "dapr_runtime_version", "1.19.2", "differs from the accepted G-6 successor candidate"),
+            ("governed", "selection", {"path": "tools/qualification/selections/wrong.json", "sha256": "0" * 64}, "successor selection"),
+            ("governed", "matching_p1r", {"path": "evidence/epic7/wrong.json", "sha256": "0" * 64}, "matching source-only P1R"),
+            ("governed", "preserved_candidates", [], "must preserve the accepted 5a42aabc"),
             ("p1r", "usable_as_prerequisite", False, "requires the accepted matching P1R"),
             ("g6", "current_checkout_usable", True, "current_checkout_usable must be false"),
             ("g6", "status", "accepted", "must record accepted-for-exact-story-7-1-candidate"),
@@ -2016,19 +2024,54 @@ class V7ProductionAuthorityTests(unittest.TestCase):
 
     def test_story_7_1_governed_requires_byte_exact_sign_off(self) -> None:
         index = self.index()
-        path = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_SIGN_OFF["path"]
-        receipt = self.workspace / path
-        receipt.parent.mkdir(parents=True, exist_ok=True)
         p1r = {"selected": GUARD.SELECTED_TUPLE}
-        with self.assertRaisesRegex(GUARD.GuardViolation, "G-6 sign-off artifact cannot be resolved"):
+        successor_path = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_SUCCESSOR_SIGN_OFF["path"]
+        p1r_path = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_SUCCESSOR_P1R["path"]
+        legacy_path = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_SIGN_OFF["path"]
+        selection_path = Path(GUARD.STORY_7_1_G6_SUCCESSOR_SELECTION["path"])
+        selection_doc = json.loads((PROJECT_ROOT / selection_path).read_bytes())
+        policy_path = Path(selection_doc["policy"]["path"])
+
+        def seed_all() -> None:
+            for rel in (successor_path, p1r_path, legacy_path, selection_path, policy_path):
+                dst = self.workspace / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(PROJECT_ROOT / rel, dst)
+
+        with self.assertRaisesRegex(GUARD.GuardViolation, "successor G-6 sign-off artifact cannot be resolved"):
             GUARD._validate_story_7_1_governed(index, p1r, self.workspace, v7=True)
-        receipt.write_bytes((PROJECT_ROOT / path).read_bytes() + b"\n")
-        with self.assertRaisesRegex(GUARD.GuardViolation, "G-6 sign-off .*SHA-256 differs"):
-            GUARD._validate_story_7_1_governed(index, p1r, self.workspace, v7=True)
-        shutil.copyfile(PROJECT_ROOT / path, receipt)
+
+        seed_all()
+        candidates = GUARD._validate_story_7_1_governed(index, p1r, self.workspace, v7=True)
+        self.assertIsNotNone(candidates)
+        assert candidates is not None
+        self.assertEqual(2, len(candidates))
+
+        for rel, error in (
+            (successor_path, "successor G-6 sign-off .*SHA-256 differs"),
+            (p1r_path, "matching source-only P1R .*SHA-256 differs"),
+            (legacy_path, "preserved candidate G-6 sign-off .*SHA-256 differs"),
+            (selection_path, "successor selection .*SHA-256 differs"),
+            (policy_path, "successor policy .*SHA-256 differs"),
+        ):
+            with self.subTest(tampered=rel.name):
+                seed_all()
+                (self.workspace / rel).write_bytes((PROJECT_ROOT / rel).read_bytes() + b"\n")
+                with self.assertRaisesRegex(GUARD.GuardViolation, error):
+                    GUARD._validate_story_7_1_governed(index, p1r, self.workspace, v7=True)
+
+        seed_all()
         mismatched = {"selected": {**GUARD.SELECTED_TUPLE, "dapr_runtime_version": "1.19.3"}}
         with self.assertRaisesRegex(GUARD.GuardViolation, "differs from the accepted P1R inputs"):
             GUARD._validate_story_7_1_governed(index, mismatched, self.workspace, v7=True)
+
+        # Verify canonical source-only P1R decision binding fails closed on tampering.
+        raw_p1r = json.loads((PROJECT_ROOT / p1r_path).read_bytes())
+        raw_p1r["decisions"]["testArchitect"]["subjectSha256"] = "0" * 64
+        with self.assertRaisesRegex(GUARD.GuardViolation, "testArchitect subject digest differs"):
+            GUARD._validate_story_7_1_successor_p1r(
+                json.dumps(raw_p1r).encode("utf-8"), candidates[0], selection_doc, "governed Story 7.1"
+            )
 
     def test_cli_rejects_legacy_as_a_start_input(self) -> None:
         result = subprocess.run(

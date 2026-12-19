@@ -233,11 +233,25 @@ story_7_1_entry:
 story_7_1_governed:
   status: candidate-only
   matching_g6: accepted-exact-candidate
-  dapr_runtime_version: "1.19.2"
-  projects_revision: 5a42aabc6b35186d180b66dd04e0ca26a3cf3f1d
+  dapr_runtime_version: "1.19.3"
+  projects_revision: d29c3433de107791df58eb703c5d7062fd4410fe
+  selection:
+    path: tools/qualification/selections/2026-12-19-dapr-runtime-1193.json
+    sha256: 2892e4b9d230fad531df74ef0accc53b8f460a0b9a5d5dcb36b5c7408688b340
+  matching_p1r:
+    path: evidence/epic7/7.1-p1r-source-only-d29c3433.json
+    sha256: 2d2b26a58ec695c0b6796a0ad821539dfffe658e912736509f0147d0753a1028
   sign_off:
-    path: evidence/epic7/7.1-g6-sign-off-47255679907.json
-    sha256: d8e3656d9f966369c8e6c593c7fa5a9e9d1fa6cc534fba5a705d7ae91949e155
+    path: evidence/epic7/7.1-g6-sign-off-50488262090.json
+    sha256: 493e44dc0db1b59779f81a0f32d88bc2c84e5a43ae245b3dcdccacb35b004a6d
+  preserved_candidates:
+    - status: candidate-only
+      matching_g6: accepted-exact-candidate
+      dapr_runtime_version: "1.19.2"
+      projects_revision: 5a42aabc6b35186d180b66dd04e0ca26a3cf3f1d
+      sign_off:
+        path: evidence/epic7/7.1-g6-sign-off-47255679907.json
+        sha256: d8e3656d9f966369c8e6c593c7fa5a9e9d1fa6cc534fba5a705d7ae91949e155
 
 story_6_1_prerequisite_chain: "usable supported SDK reads + authenticated actor/Folder authority -> focused story readiness -> finish/review 6.1 and accept recorded feature evidence -> 6.5 readiness against accepted 6.1-6.4 contracts and FrontComposer auth seam"
 entry_gate_correction: "Jerome approved E1-E7 on 2026-11-02; sprint-change-proposal-2026-11-01.md. Bounded 6.1/6.5 development exception only; historical NOT_READY, false P1R usability and all release obligations remain. P4 superseded, not accepted."

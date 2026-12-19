@@ -1,0 +1,84 @@
+{
+  "schema": "hexalith.projects.7-1-g6-conversation-sign-off.v1",
+  "story": "7.1",
+  "title": "Activate a Project with exactly one authorized Folder",
+  "recordedOnUtc": "2026-12-19",
+  "decision": "accept",
+  "scope": "Accept the Story 7.1 REPLAN, select Projects d29c3433de107791df58eb703c5d7062fd4410fe as the governed-entry successor candidate while preserving 5a42aabc6b35186d180b66dd04e0ca26a3cf3f1d, and accept its exact hosted G-6 source qualification result on Dapr runtime 1.19.3.",
+  "decisionEvidence": {
+    "source": "User replies in the Story 7.1 governed-entry successor REPLAN conversation",
+    "approverName": "Jérôme Piquot",
+    "approverNameStatus": "Confirmed in the Story 7.1 governed-entry successor REPLAN conversation",
+    "repliesInOrder": [
+      "Jérôme Piquot accept"
+    ],
+    "acceptedRoles": [
+      "G-6 Policy Owner",
+      "Builds Owner",
+      "Platform Owner",
+      "Test Architect"
+    ]
+  },
+  "candidate": {
+    "projectsRevision": "d29c3433de107791df58eb703c5d7062fd4410fe",
+    "rootGitlinks": {
+      "references/Hexalith.AI.Tools": "4e885f780c8d92f15704085239274930107736fd",
+      "references/Hexalith.Builds": "3dd0b2970434a6a6735e341c42f008a3eb5db688",
+      "references/Hexalith.CiCd": "81f60d66cf0cdda1a2608807a3ed5c4a2fe6c591",
+      "references/Hexalith.Commons": "a9ed250c40d954ef4838f28ddd230fe18d95e3f9",
+      "references/Hexalith.Conversations": "e9f72f13f93c3f99af68f2cf51136639aec1ceb3",
+      "references/Hexalith.EventStore": "23acd54c4203144349dd2f1420439092823d0eb9",
+      "references/Hexalith.EventStore.PackageMode": "dd6675c3b4fb612bd29273fde91205a95ca1d435",
+      "references/Hexalith.Folders": "78c66f3f5ac1477f721505decad3fcc6621f6baa",
+      "references/Hexalith.FrontComposer": "850f1419421b5519682ff8b71908c22297c27cf8",
+      "references/Hexalith.McpCli": "29248dcc8aaa0999dd2aa237e56ae671d3a20c78",
+      "references/Hexalith.Memories": "382b8dd12b8570301985ecdaf2bb403aeb6f9f83",
+      "references/Hexalith.Parties": "b4e11826781fced8192387e23324c55199dd2e59",
+      "references/Hexalith.Platform": "c65df3ffa1f4081c8135c20e871e4dd367913211",
+      "references/Hexalith.Tenants": "4266eee52d581045ac11b4fa8208b0baad817d3d"
+    },
+    "projectsBuildsCatalogRevision": "3dd0b2970434a6a6735e341c42f008a3eb5db688",
+    "projectsBuildsCatalogSha256": "fb977418ba62553584656ad71fb842a6c8685ee3a8bc0865b2308edf37b72b25",
+    "platformSelectedBuildsCatalogRevision": "53b8ac80c4758a8df5f472be36ec87771a4a5cef",
+    "platformSelectedBuildsCatalogSha256": "fb977418ba62553584656ad71fb842a6c8685ee3a8bc0865b2308edf37b72b25",
+    "buildsExecutionSha": "6ad5854aa14a9950e1fbfc32d7e27953a1c4b82b",
+    "selectionPath": "tools/qualification/selections/2026-12-19-dapr-runtime-1193.json",
+    "selectionSha256": "2892e4b9d230fad531df74ef0accc53b8f460a0b9a5d5dcb36b5c7408688b340",
+    "policyPath": "tools/qualification/g6-current-policy-2026-12-19-dapr-runtime-1193.json",
+    "policySha256": "340741e43553080bfe9a74b070bdab0992f3523d2dfbf007075c81ddd271b3f8",
+    "tupleSha256": "9533c1651e975da04833497a72687088d0a86f874126c70949befdf22a8dc3a4",
+    "dotnetSdk": "11.0.101",
+    "aspireSdk": "17.0.1",
+    "communityToolkitAspireDapr": "17.0.0-preview.1.261120-0454",
+    "daprRuntime": "1.19.3",
+    "daprCli": "1.19.1",
+    "daprDotnetPackages": "1.19.1",
+    "controlPlaneBase": "gcr.io/distroless/static-debian13@sha256:89e00a7e78df216bcbf495e7f43135f03ddbd3e98024a4104731872d6c8cf3c6",
+    "archiveAuthorityCommit": "66bafeb09d3c2871118887e5e2fae842335201c2",
+    "archiveAuthoritySha256": "ad8f86ad6530b2eac937d14dba0764a9a31d06d2b4dad91054466b753b696095",
+    "matchingP1r": {
+      "path": "evidence/epic7/7.1-p1r-source-only-d29c3433.json",
+      "sha256": "2d2b26a58ec695c0b6796a0ad821539dfffe658e912736509f0147d0753a1028",
+      "evidenceSha256": "56215af4d2996864fe555deab98d4bddbbf6fb12acf76f15a70425e5644f75ce"
+    },
+    "successorAdmissionSha256": "fc94316ba3a7b28e9e6829e0d65ed32b86ad03b992bb38c7f0a7d932b64b3d62"
+  },
+  "hostedEvidence": {
+    "runId": 50488262090,
+    "runAttempt": 1,
+    "jobId": 155789765737,
+    "jobUrl": "https://github.com/Hexalith/Hexalith.Projects/actions/runs/50488262090/job/155789765737",
+    "artifactId": 17310669647,
+    "artifactName": "g6-current-d29c3433de107791df58eb703c5d7062fd4410fe-50488262090-1",
+    "artifactUrl": "https://github.com/Hexalith/Hexalith.Projects/actions/runs/50488262090/artifacts/17310669647",
+    "archiveSha256": "4f9271c953078f6f1abdb94e99f2dace2c32cbd02469972f57862c0c91dc0d95",
+    "resultJsonSha256": "5180ae47a4975ca22563d2c99922d17a9c48aefbd526b6b2b6a870382dfd40bf",
+    "materialFingerprint": "b665020fa091f78e778a7bc6f499eb357d6ca48fcb346862cb5459cc65482329",
+    "status": "qualified",
+    "deterministicSupportPassed": 33,
+    "postgresqlTwoSidecarRestartPassed": 1,
+    "skipped": 0,
+    "ownedResourceCleanupPassed": true
+  },
+  "authorityEffect": "Evidence only. This record does not update the production-authority ledger or start guard, authorize story dispatch, accept another source revision, change pins, or grant release or cutover authority."
+}

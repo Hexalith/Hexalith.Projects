@@ -131,6 +131,24 @@ STORY_7_1_G6_SIGN_OFF = {
     "path": "evidence/epic7/7.1-g6-sign-off-47255679907.json",
     "sha256": "d8e3656d9f966369c8e6c593c7fa5a9e9d1fa6cc534fba5a705d7ae91949e155",
 }
+STORY_7_1_G6_SUCCESSOR_SIGN_OFF = {
+    "path": "evidence/epic7/7.1-g6-sign-off-50488262090.json",
+    "sha256": "493e44dc0db1b59779f81a0f32d88bc2c84e5a43ae245b3dcdccacb35b004a6d",
+}
+STORY_7_1_G6_SUCCESSOR_SELECTION = {
+    "path": "tools/qualification/selections/2026-12-19-dapr-runtime-1193.json",
+    "sha256": "2892e4b9d230fad531df74ef0accc53b8f460a0b9a5d5dcb36b5c7408688b340",
+}
+STORY_7_1_G6_SUCCESSOR_P1R = {
+    "path": "evidence/epic7/7.1-p1r-source-only-d29c3433.json",
+    "sha256": "2d2b26a58ec695c0b6796a0ad821539dfffe658e912736509f0147d0753a1028",
+}
+STORY_7_1_G6_SUCCESSOR_P1R_ROLES = (
+    "eventStoreOwner",
+    "buildsOwner",
+    "solutionArchitect",
+    "testArchitect",
+)
 STORY_7_1_ENTRY_ROLES = ("Projects Owner", "Solution Architect", "Test Architect")
 STORY_7_1_ENTRY_APPROVER = "Jérôme Piquot"
 STORY_7_1_EVIDENCE_COMPLETED_UTC = "2026-11-28T15:55:27Z"
@@ -489,26 +507,25 @@ def _validate_gate_coordinates(sprint: dict[str, Any]) -> None:
         raise GuardViolation("sprint rollback must be null under AD-17 forward recovery")
 
 
-def _validate_story_7_1_governed(
-    sprint: dict[str, Any], p1r: dict[str, Any] | None, workspace_root: Path, *, v7: bool
-) -> dict[str, Any] | None:
-    """Validate candidate-only G-6 acceptance without qualifying this checkout."""
+def _canonical_json_sha256(value: Any) -> str:
+    payload = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
-    context = "governed Story 7.1"
-    governed = _mapping(sprint.get("story_7_1_governed"), context)
-    if governed == {
-        "status": "gated",
-        "matching_g6": "pending",
-        "dapr_runtime_version": SELECTED_TUPLE["dapr_runtime_version"],
-    }:
-        return None
-    if not v7 or governed.get("sign_off") != STORY_7_1_G6_SIGN_OFF:
+
+def _validate_story_7_1_legacy_candidate(
+    entry: dict[str, Any],
+    p1r: dict[str, Any] | None,
+    artifacts_root: Path,
+    context: str,
+) -> dict[str, Any]:
+    if entry.get("sign_off") != STORY_7_1_G6_SIGN_OFF:
         raise GuardViolation(f"{context} requires matching G-6 on Dapr runtime 1.19.2")
-    artifacts_root = workspace_root.resolve() / P2_ARTIFACTS_DIR
-    receipt = _read_digest_bound_artifact(governed["sign_off"], artifacts_root, f"{context} G-6 sign-off")
+    receipt = _read_digest_bound_artifact(entry["sign_off"], artifacts_root, f"{context} G-6 sign-off")
     # The reviewed digest binds the owner decisions, checkout, tuple and exact hosted result.
-    candidate = json.loads(receipt)["candidate"]
-    if governed != {
+    candidate = json.loads(receipt, object_pairs_hook=_unique_json_object)["candidate"]
+    if entry != {
         "status": "candidate-only",
         "matching_g6": "accepted-exact-candidate",
         "dapr_runtime_version": SELECTED_TUPLE["dapr_runtime_version"],
@@ -516,8 +533,7 @@ def _validate_story_7_1_governed(
         "sign_off": STORY_7_1_G6_SIGN_OFF,
     }:
         raise GuardViolation(f"{context} ledger differs from the accepted G-6 candidate")
-    p1r_metadata = _mapping(sprint.get("p1r_current_revalidation"), "p1r_current_revalidation")
-    if p1r is None or p1r_metadata.get("usable_as_prerequisite") is not True:
+    if p1r is None:
         raise GuardViolation(f"{context} requires the accepted matching P1R result")
     selected = p1r["selected"]
     matching_inputs = {
@@ -532,9 +548,170 @@ def _validate_story_7_1_governed(
         for module in ("Hexalith.EventStore", "Hexalith.EventStore.PackageMode")
     ):
         raise GuardViolation(f"{context} G-6 candidate differs from the accepted P1R inputs")
+    return candidate
+
+
+def _validate_story_7_1_successor_p1r(
+    receipt_bytes: bytes,
+    candidate: dict[str, Any],
+    selection: dict[str, Any],
+    context: str,
+) -> None:
+    try:
+        p1r = json.loads(receipt_bytes.decode("utf-8"), object_pairs_hook=_unique_json_object)
+    except (UnicodeError, json.JSONDecodeError, GuardViolation) as error:
+        raise GuardViolation(f"{context} matching source-only P1R is malformed: {error}") from error
+    p1r = _mapping(p1r, f"{context} matching source-only P1R")
+    if p1r.get("schema") != "hexalith.projects.g6-source-only-p1r-acceptance.v1" or p1r.get("status") != "accepted":
+        raise GuardViolation(f"{context} matching source-only P1R must be an accepted v1 receipt")
+    if p1r.get("source") != {
+        "rootSha": candidate["projectsRevision"],
+        "rootGitlinks": candidate["rootGitlinks"],
+    }:
+        raise GuardViolation(f"{context} matching source-only P1R source differs from G-6 candidate")
+    if p1r.get("policySha256") != candidate["policySha256"]:
+        raise GuardViolation(f"{context} matching source-only P1R policy digest differs from G-6 candidate")
+    expected_catalogs = {
+        "projects": {
+            "commit": candidate["projectsBuildsCatalogRevision"],
+            "sha256": candidate["projectsBuildsCatalogSha256"],
+        },
+        "platform": {
+            "commit": candidate["platformSelectedBuildsCatalogRevision"],
+            "sha256": candidate["platformSelectedBuildsCatalogSha256"],
+        },
+    }
+    if p1r.get("catalogs") != expected_catalogs:
+        raise GuardViolation(f"{context} matching source-only P1R catalogs differ from G-6 candidate")
+    expected_dapr = {
+        "cli": candidate["daprCli"],
+        "runtime": candidate["daprRuntime"],
+        "dotnetPackages": candidate["daprDotnetPackages"],
+        "archiveAuthority": selection["archives"]["authority"],
+    }
+    if p1r.get("dapr") != expected_dapr:
+        raise GuardViolation(f"{context} matching source-only P1R Dapr inputs differ from G-6 candidate")
+    if p1r.get("evidenceSha256") != candidate["matchingP1r"]["evidenceSha256"]:
+        raise GuardViolation(f"{context} matching source-only P1R evidence digest differs from G-6 candidate")
+    decisions = _mapping(p1r.get("decisions"), f"{context} matching source-only P1R decisions")
+    _exact_keys(decisions, STORY_7_1_G6_SUCCESSOR_P1R_ROLES, f"{context} matching source-only P1R decisions")
+    subject = {key: value for key, value in p1r.items() if key != "decisions"}
+    for role in STORY_7_1_G6_SUCCESSOR_P1R_ROLES:
+        decision = _mapping(decisions[role], f"{context} matching source-only P1R {role}")
+        _exact_keys(
+            decision,
+            ("decision", "approvedBy", "approvedAtUtc", "reference", "subjectSha256"),
+            f"{context} matching source-only P1R {role}",
+        )
+        if decision["decision"] != "approved" or not (
+            isinstance(decision["approvedBy"], str) and decision["approvedBy"].strip()
+        ) or not (isinstance(decision["reference"], str) and decision["reference"].strip()):
+            raise GuardViolation(f"{context} matching source-only P1R {role} requires named approval")
+        _validate_utc_timestamp(decision["approvedAtUtc"], f"{context} matching source-only P1R {role}")
+        expected_digest = _canonical_json_sha256({"role": role, "subject": subject})
+        if decision["subjectSha256"] != expected_digest:
+            raise GuardViolation(f"{context} matching source-only P1R {role} subject digest differs")
+
+
+def _validate_story_7_1_governed(
+    sprint: dict[str, Any], p1r: dict[str, Any] | None, workspace_root: Path, *, v7: bool
+) -> tuple[dict[str, Any], ...] | None:
+    """Validate candidate-only G-6 acceptance without qualifying this checkout."""
+
+    context = "governed Story 7.1"
+    governed = _mapping(sprint.get("story_7_1_governed"), context)
+    if governed == {
+        "status": "gated",
+        "matching_g6": "pending",
+        "dapr_runtime_version": SELECTED_TUPLE["dapr_runtime_version"],
+    }:
+        return None
+    if not v7:
+        raise GuardViolation(f"{context} requires matching G-6 on Dapr runtime 1.19.2")
+    p1r_metadata = _mapping(sprint.get("p1r_current_revalidation"), "p1r_current_revalidation")
+    if p1r is None or p1r_metadata.get("usable_as_prerequisite") is not True:
+        raise GuardViolation(f"{context} requires the accepted matching P1R result")
     if "story_7_1_entry" not in sprint:
         raise GuardViolation(f"{context} requires the accepted isolated entry prerequisites")
-    return candidate
+
+    resolved_root = workspace_root.resolve()
+    artifacts_root = resolved_root / P2_ARTIFACTS_DIR
+    if governed.get("sign_off") == STORY_7_1_G6_SIGN_OFF:
+        return (_validate_story_7_1_legacy_candidate(governed, p1r, artifacts_root, context),)
+
+    if governed.get("sign_off") != STORY_7_1_G6_SUCCESSOR_SIGN_OFF:
+        raise GuardViolation(f"{context} requires matching G-6 sign-off for an accepted candidate")
+    receipt = _read_digest_bound_artifact(
+        governed["sign_off"], artifacts_root, f"{context} successor G-6 sign-off"
+    )
+    candidate = json.loads(receipt, object_pairs_hook=_unique_json_object)["candidate"]
+    selection_bytes = _read_digest_bound_artifact(
+        governed.get("selection"), resolved_root, f"{context} successor selection"
+    )
+    selection = json.loads(selection_bytes, object_pairs_hook=_unique_json_object)
+    policy_bytes = _read_digest_bound_artifact(
+        selection.get("policy"), resolved_root, f"{context} successor policy"
+    )
+    policy = json.loads(policy_bytes, object_pairs_hook=_unique_json_object)
+    successor_p1r_bytes = _read_digest_bound_artifact(
+        governed.get("matching_p1r"), artifacts_root, f"{context} matching source-only P1R"
+    )
+
+    if (
+        governed.get("selection") != STORY_7_1_G6_SUCCESSOR_SELECTION
+        or governed.get("matching_p1r") != STORY_7_1_G6_SUCCESSOR_P1R
+    ):
+        raise GuardViolation(f"{context} ledger differs from the accepted G-6 successor inputs")
+
+    preserved_entries = governed.get("preserved_candidates")
+    if not isinstance(preserved_entries, list) or len(preserved_entries) != 1:
+        raise GuardViolation(f"{context} must preserve the accepted 5a42aabc G-6 candidate")
+    preserved_entry = _mapping(preserved_entries[0], f"{context} preserved candidate")
+    preserved_candidate = _validate_story_7_1_legacy_candidate(
+        preserved_entry, p1r, artifacts_root, f"{context} preserved candidate"
+    )
+
+    if governed != {
+        "status": "candidate-only",
+        "matching_g6": "accepted-exact-candidate",
+        "dapr_runtime_version": candidate["daprRuntime"],
+        "projects_revision": candidate["projectsRevision"],
+        "selection": STORY_7_1_G6_SUCCESSOR_SELECTION,
+        "matching_p1r": STORY_7_1_G6_SUCCESSOR_P1R,
+        "sign_off": STORY_7_1_G6_SUCCESSOR_SIGN_OFF,
+        "preserved_candidates": [preserved_entry],
+    }:
+        raise GuardViolation(f"{context} ledger differs from the accepted G-6 successor candidate")
+
+    if (
+        selection.get("schema") != "hexalith.projects.g6-successor-selection.v1"
+        or selection.get("mode") != "governed"
+        or selection.get("executionScope") != "ci"
+        or selection.get("policy") != {"path": candidate["policyPath"], "sha256": candidate["policySha256"]}
+        or selection.get("buildsExecutionSha") != candidate["buildsExecutionSha"]
+        or selection.get("controlPlaneBase") != candidate["controlPlaneBase"]
+        or selection.get("catalogs", {}).get("projects")
+        != {"commit": candidate["projectsBuildsCatalogRevision"], "sha256": candidate["projectsBuildsCatalogSha256"]}
+        or selection.get("catalogs", {}).get("platform")
+        != {
+            "commit": candidate["platformSelectedBuildsCatalogRevision"],
+            "sha256": candidate["platformSelectedBuildsCatalogSha256"],
+        }
+        or selection.get("archives", {}).get("authority", {}).get("commit") != candidate["archiveAuthorityCommit"]
+        or selection.get("archives", {}).get("authority", {}).get("sha256") != candidate["archiveAuthoritySha256"]
+        or candidate.get("selectionPath") != STORY_7_1_G6_SUCCESSOR_SELECTION["path"]
+        or candidate.get("selectionSha256") != STORY_7_1_G6_SUCCESSOR_SELECTION["sha256"]
+        or candidate.get("matchingP1r", {}).get("path") != STORY_7_1_G6_SUCCESSOR_P1R["path"]
+        or candidate.get("matchingP1r", {}).get("sha256") != STORY_7_1_G6_SUCCESSOR_P1R["sha256"]
+        or policy.get("approval", {}).get("tupleSha256") != candidate["tupleSha256"]
+        or policy.get("tuple", {}).get("daprRuntime") != candidate["daprRuntime"]
+        or policy.get("tuple", {}).get("daprCli") != candidate["daprCli"]
+        or policy.get("tuple", {}).get("daprDotnetPackages") != candidate["daprDotnetPackages"]
+    ):
+        raise GuardViolation(f"{context} successor G-6 candidate differs from its selection or policy")
+
+    _validate_story_7_1_successor_p1r(successor_p1r_bytes, candidate, selection, context)
+    return (candidate, preserved_candidate)
 
 
 def _checkout_git(checkout: Path, *args: str) -> str:
@@ -551,7 +728,7 @@ def _checkout_git(checkout: Path, *args: str) -> str:
     return result.stdout
 
 
-def _validate_story_7_1_checkout(checkout: Path, candidate: dict[str, Any]) -> None:
+def _validate_story_7_1_checkout(checkout: Path, candidates: tuple[dict[str, Any], ...]) -> None:
     """Check a real source checkout, independently of the v7 authority workspace."""
 
     context = "governed Story 7.1"
@@ -559,9 +736,11 @@ def _validate_story_7_1_checkout(checkout: Path, candidate: dict[str, Any]) -> N
     root, revision = _checkout_git(checkout, "rev-parse", "--show-toplevel", "HEAD").splitlines()
     if Path(root).resolve() != checkout:
         raise GuardViolation(f"{context} requires a Projects checkout root")
-    expected_revision = candidate["projectsRevision"]
-    if revision != expected_revision:
-        raise GuardViolation(f"{context} requires qualified Projects revision {expected_revision}; checkout is {revision}")
+    by_revision = {candidate["projectsRevision"]: candidate for candidate in candidates}
+    candidate = by_revision.get(revision)
+    if candidate is None:
+        expected = ", ".join(by_revision)
+        raise GuardViolation(f"{context} requires qualified Projects revision {expected}; checkout is {revision}")
 
     expected_links = candidate["rootGitlinks"]
     gitlinks = {}
