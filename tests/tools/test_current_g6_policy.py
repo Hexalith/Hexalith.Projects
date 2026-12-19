@@ -27,6 +27,8 @@ SUCCESSOR_1193 = "tools/qualification/g6-current-policy-2026-12-08-dapr-runtime-
 SELECTION_1193 = "tools/qualification/selections/2026-12-08-dapr-runtime-1193.json"
 SUCCESSOR_1193_2026_12_18 = "tools/qualification/g6-current-policy-2026-12-18-dapr-runtime-1193.json"
 SELECTION_1193_2026_12_18 = "tools/qualification/selections/2026-12-18-dapr-runtime-1193.json"
+SUCCESSOR_1193_2026_12_19 = "tools/qualification/g6-current-policy-2026-12-19-dapr-runtime-1193.json"
+SELECTION_1193_2026_12_19 = "tools/qualification/selections/2026-12-19-dapr-runtime-1193.json"
 P1R_RECORD = "_bmad-output/implementation-artifacts/6-1-p1r-acceptance.json"
 DAPR_ACTION = "references/Hexalith.Builds/Github/dapr-init/action.yml"
 SPEC = importlib.util.spec_from_file_location("owning_g6_policy_contract", BUILDS / "Tools/g6_current.py")
@@ -179,7 +181,8 @@ class OwningCurrentPolicyTests(unittest.TestCase):
 
         legacy = CURRENT.policy_document(ROOT / SUCCESSOR)
         policy = CURRENT.policy_document(ROOT / SUCCESSOR_1193)
-        self.assertEqual(CURRENT.effective_tuple(ROOT), policy["tuple"])
+        # Historical 2026-12-08 policy stays frozen at .NET SDK 11.0.100 after global.json advanced to 11.0.101.
+        self.assertEqual(CURRENT.effective_tuple(ROOT) | {"dotnetSdk": "11.0.100"}, policy["tuple"])
         self.assertEqual("d2e6f837e2d35c410414033d758efe93d2df9a5afc2f9b2a6a6a94ba58b38a0f",
                          policy["approval"]["tupleSha256"])
         self.assertEqual(CURRENT.digest(policy["tuple"]), policy["approval"]["tupleSha256"])
@@ -268,7 +271,8 @@ class OwningCurrentPolicyTests(unittest.TestCase):
         legacy = CURRENT.policy_document(ROOT / SUCCESSOR)
         prior = CURRENT.policy_document(ROOT / SUCCESSOR_1193)
         policy = CURRENT.policy_document(ROOT / SUCCESSOR_1193_2026_12_18)
-        self.assertEqual(CURRENT.effective_tuple(ROOT), policy["tuple"])
+        # Historical 2026-12-18 policy stays frozen at .NET SDK 11.0.100 after global.json advanced to 11.0.101.
+        self.assertEqual(CURRENT.effective_tuple(ROOT) | {"dotnetSdk": "11.0.100"}, policy["tuple"])
         self.assertEqual("d2e6f837e2d35c410414033d758efe93d2df9a5afc2f9b2a6a6a94ba58b38a0f",
                          policy["approval"]["tupleSha256"])
         self.assertEqual(CURRENT.digest(policy["tuple"]), policy["approval"]["tupleSha256"])
@@ -335,6 +339,94 @@ class OwningCurrentPolicyTests(unittest.TestCase):
         tampered["binaries"]["scheduler"]["archiveSha256"] = "0" * 64
         with self.assertRaisesRegex(RuntimeError, "archive identity differs"):
             installer.successor_archive_identities(raw_manifest, tampered)
+        self.assertEqual({
+            "dapr": "b651f5fcfe0b261ca6b26058dde31927efc8e17b12267d6743bdbeddca09bafd",
+            "daprd": "eecfb131d22f815492a2e485bc07a2e90031d24dc73c99072d78686618c9ca85",
+            "placement": "b9afea5d0bee785941693e8365d40301dd1abb2b3c4c19e18476f8a93ee2e05c",
+            "scheduler": "e94f65d56f687d0a821652e4ec7b27f1a7ce0a287aad11353541286e41109a1c",
+        }, {binary: item["executableSha256"] for binary, item in selection["archives"]["binaries"].items()})
+
+        s.validate_base(selection["controlPlaneBase"])
+        self.assertEqual(
+            "gcr.io/distroless/static-debian13@sha256:89e00a7e78df216bcbf495e7f43135f03ddbd3e98024a4104731872d6c8cf3c6",
+            selection["controlPlaneBase"],
+        )
+
+    def test_tracked_1193_successor_2026_12_19_policy_and_selection_bind_verified_inputs(self) -> None:
+        import g6_successor as s
+        import install_g6_current_tools as installer
+
+        self.assertTrue(s.matches(s.POLICY_PATH, SUCCESSOR_1193_2026_12_19))
+        self.assertNotEqual(s.HISTORICAL_POLICY, SUCCESSOR_1193_2026_12_19)
+        self.assertTrue(s.matches(s.SELECTION_PATH, SELECTION_1193_2026_12_19))
+
+        legacy = CURRENT.policy_document(ROOT / SUCCESSOR)
+        prior_08 = CURRENT.policy_document(ROOT / SUCCESSOR_1193)
+        prior_18 = CURRENT.policy_document(ROOT / SUCCESSOR_1193_2026_12_18)
+        policy = CURRENT.policy_document(ROOT / SUCCESSOR_1193_2026_12_19)
+        self.assertEqual(CURRENT.effective_tuple(ROOT), policy["tuple"])
+        self.assertEqual("11.0.101", policy["tuple"]["dotnetSdk"])
+        self.assertEqual("9533c1651e975da04833497a72687088d0a86f874126c70949befdf22a8dc3a4",
+                         policy["approval"]["tupleSha256"])
+        self.assertEqual(CURRENT.digest(policy["tuple"]), policy["approval"]["tupleSha256"])
+        s.named_approval(policy["approval"], "policy")
+        self.assertEqual("approved", policy["approval"]["decision"])
+        self.assertEqual("Jérôme Piquot", policy["approval"]["approvedBy"])
+        self.assertEqual("2026-12-19T11:52:08Z", policy["approval"]["approvedAtUtc"])
+        self.assertNotIn(policy["approval"]["reference"],
+                         {legacy["approval"]["reference"], prior_08["approval"]["reference"],
+                          prior_18["approval"]["reference"]})
+        self.assertEqual("approved-prerelease-exception", policy["exceptions"]["communityToolkitAspireDapr"])
+        self.assertFalse(policy["reuseEnabled"])
+
+        self.assertEqual(legacy["resolvedProjects"], policy["resolvedProjects"])
+        self.assertEqual(legacy["materialPrefixes"], policy["materialPrefixes"])
+        self.assertNotIn(s.RETIRED_EVENTSTORE_WORKFLOW, policy["materialFiles"])
+        self.assertIn(s.EVENTSTORE_SUPPORT_ORACLE, policy["materialFiles"])
+        expected_material = (
+            set(prior_18["materialFiles"])
+            | {SUCCESSOR_1193_2026_12_19, SELECTION_1193_2026_12_19}
+        )
+        self.assertEqual(expected_material, set(policy["materialFiles"]))
+
+        raw_policy = s.file_bytes(ROOT, SUCCESSOR_1193_2026_12_19)
+        raw_selection = s.file_bytes(ROOT, SELECTION_1193_2026_12_19)
+        self.assertEqual("340741e43553080bfe9a74b070bdab0992f3523d2dfbf007075c81ddd271b3f8", s.sha(raw_policy))
+        self.assertEqual("2892e4b9d230fad531df74ef0accc53b8f460a0b9a5d5dcb36b5c7408688b340", s.sha(raw_selection))
+        selection = s.json_object(raw_selection, "tracked successor selection")
+        s.fields(selection, {"schema", "mode", "executionScope", "policy", "buildsExecutionSha",
+                             "catalogs", "archives", "controlPlaneBase"}, "tracked successor selection")
+        self.assertEqual("hexalith.projects.g6-successor-selection.v1", selection["schema"])
+        self.assertEqual("governed", selection["mode"])
+        self.assertEqual("ci", selection["executionScope"])
+        self.assertEqual({"path": SUCCESSOR_1193_2026_12_19, "sha256": s.sha(raw_policy)}, selection["policy"])
+        self.assertEqual("6ad5854aa14a9950e1fbfc32d7e27953a1c4b82b", selection["buildsExecutionSha"])
+        self.assertEqual(CURRENT.builds_execution_sha(ROOT, "ci"), selection["buildsExecutionSha"])
+
+        projects_commit = "3dd0b2970434a6a6735e341c42f008a3eb5db688"
+        platform_commit = "53b8ac80c4758a8df5f472be36ec87771a4a5cef"
+        catalog_sha = "fb977418ba62553584656ad71fb842a6c8685ee3a8bc0865b2308edf37b72b25"
+        self.assertEqual({"commit": projects_commit, "sha256": catalog_sha}, selection["catalogs"]["projects"])
+        self.assertEqual({"commit": platform_commit, "sha256": catalog_sha}, selection["catalogs"]["platform"])
+        s.validate_catalog_selection(selection, {"rootGitlinks": {s.BUILDS: projects_commit}})
+        for role in ("projects", "platform"):
+            with self.subTest(role=role):
+                identity = selection["catalogs"][role]
+                catalog, _ = s.git_blob(BUILDS, identity["commit"], s.CATALOG_PATH)
+                self.assertEqual(identity["sha256"], s.sha(catalog))
+        self.assertEqual(4, len({
+            selection["catalogs"]["projects"]["commit"],
+            selection["catalogs"]["platform"]["commit"],
+            selection["buildsExecutionSha"],
+            selection["archives"]["authority"]["commit"],
+        }))
+
+        s.validate_archive_selection(selection["archives"])
+        self.assertEqual(installer.ARCHIVE_AUTHORITY, selection["archives"]["authority"])
+        raw_manifest, _ = s.git_blob(BUILDS, installer.ARCHIVE_COMMIT, installer.ARCHIVE_PATH)
+        self.assertEqual(installer.ARCHIVE_SHA256, s.sha(raw_manifest))
+        self.assertEqual(selection["archives"]["binaries"],
+                         installer.successor_archive_identities(raw_manifest, selection["archives"]))
         self.assertEqual({
             "dapr": "b651f5fcfe0b261ca6b26058dde31927efc8e17b12267d6743bdbeddca09bafd",
             "daprd": "eecfb131d22f815492a2e485bc07a2e90031d24dc73c99072d78686618c9ca85",
