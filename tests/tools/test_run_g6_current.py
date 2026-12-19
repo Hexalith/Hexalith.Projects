@@ -721,6 +721,39 @@ class GovernedRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(s.AdmissionError, "did not report"):
             s.launch_observation(f.output, "placement", base)
 
+    def test_cleanup_accepts_full_oq8_matrix_sidecars_and_rejects_drift(self):
+        f, s = self.fixture, RUNNER.successor
+        result, selectors = self.create_proof()
+        cleanup_path = f.output / "cleanup.json"
+        base_cleanup = json.loads(cleanup_path.read_bytes())
+        namespace = base_cleanup["daprNamespace"]
+
+        def make_sidecars(nodes):
+            return [{"node": node, "processId": i + 200, "daprNamespace": namespace,
+                     "nameResolver": "sqlite", "privateDiscoveryRegistryObserved": True,
+                     "discoveryRegistryIdentitySha256": "1" * 64, "discoveryConfigurationSha256": "2" * 64}
+                    for i, node in enumerate(nodes)]
+
+        def validate_cleanup(sidecars):
+            f.write("cleanup.json", base_cleanup | {"sidecarNamespaceObservations": sidecars})
+            result["qualification"]["environment"]["governedReceiptSha256"] = s.receipt_hashes(f.output)
+            s.validate_retained(f.root, f.output, self.admission, result, RUNNER.historical.QUALIFIER, selectors, RUNNER.CURRENT_API)
+
+        matrix_nodes = ("sample", "eventstore-1", "eventstore-2", "eventstore-1",
+                        "eventstore-1", "eventstore-2", "sample",
+                        "eventstore-1", "eventstore-2", "sample")
+        validate_cleanup(make_sidecars(matrix_nodes))
+
+        for label, bad_sidecars in (
+            ("missing restart", make_sidecars(("sample", "eventstore-1", "eventstore-2"))),
+            ("duplicate pid", make_sidecars(matrix_nodes[:-1]) + [make_sidecars(matrix_nodes)[-1] | {"processId": 200}]),
+            ("unknown node", make_sidecars(matrix_nodes[:-1] + ("rogue",))),
+            ("wrong namespace", make_sidecars(matrix_nodes[:-1]) + [make_sidecars(matrix_nodes)[-1] | {"daprNamespace": "default"}]),
+            ("divergent registry", make_sidecars(matrix_nodes[:-1]) + [make_sidecars(matrix_nodes)[-1] | {"discoveryRegistryIdentitySha256": "9" * 64}]),
+        ):
+            with self.subTest(label=label), self.assertRaisesRegex(s.AdmissionError, "fresh sidecar identities"):
+                validate_cleanup(bad_sidecars)
+
 
 if __name__ == "__main__":
     unittest.main()

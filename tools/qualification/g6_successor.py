@@ -636,16 +636,19 @@ def validate_fixture_observations(root: Path, output: Path, admission: Admission
             and writers.get("nonExecuteAdditionalWork") == 0,
             "Fixture did not observe exact stopped-owner, survivor and restarted-node replay")
     sidecars = cleanup.get("sidecarNamespaceObservations", [])
-    require(isinstance(sidecars, list) and len(sidecars) == 4
+    known_nodes = {"sample", "eventstore-1", "eventstore-2"}
+    require(isinstance(sidecars, list) and len(sidecars) >= 4
             and [sidecar.get("node") for sidecar in sidecars[:3]] == ["sample", "eventstore-1", "eventstore-2"]
-            and sidecars[-1].get("node") in {"eventstore-1", "eventstore-2"}
-            and all(sidecar.get("daprNamespace") == namespace and sidecar.get("nameResolver") == "sqlite"
+            and sidecars[3].get("node") in {"eventstore-1", "eventstore-2"}
+            and all(isinstance(sidecar, dict) and sidecar.get("node") in known_nodes
+                    and sidecar.get("daprNamespace") == namespace and sidecar.get("nameResolver") == "sqlite"
                     and sidecar.get("privateDiscoveryRegistryObserved") is True
                     and type(sidecar.get("processId")) is int and sidecar["processId"] > 0
                     and matches(SHA256, sidecar.get("discoveryRegistryIdentitySha256"))
                     and matches(SHA256, sidecar.get("discoveryConfigurationSha256")) for sidecar in sidecars)
             and all(len({sidecar[key] for sidecar in sidecars}) == count for key, count in
-                    (("processId", 4), ("discoveryRegistryIdentitySha256", 1), ("discoveryConfigurationSha256", 1))),
+                    (("processId", len(sidecars)), ("discoveryRegistryIdentitySha256", 1),
+                     ("discoveryConfigurationSha256", 1))),
             "Fixture cleanup lacks fresh sidecar identities for the owned namespace and restart")
 
 
