@@ -15,6 +15,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -52,6 +53,9 @@ public sealed partial class FolderFirstProjectCreationWorkflow
     private const string IndexKeyPrefix = "durable-task-id-v1-";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly Regex AuditCredentialOrBearerPattern = new(
+        @"(?:^|[^a-z0-9])(?:bearer|sk[-_][a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{12,}|github_pat_[a-z0-9_]{12,}|xox[baprs]-[a-z0-9-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[a-z0-9_-]{20,})",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private readonly IReadModelStore _store;
     private readonly IReadModelBatchStore _batches;
@@ -66,6 +70,7 @@ public sealed partial class FolderFirstProjectCreationWorkflow
     private readonly DurableTaskAdmission _admission;
     private readonly DurableTaskExecution _execution;
     private readonly bool _requiresLegacyReconstruction;
+    private readonly IProjectCreationAuditSink? _auditSink;
 
     /// <summary>Initializes a new instance of the <see cref="FolderFirstProjectCreationWorkflow"/> class.</summary>
     /// <param name="store">The conditional state store.</param>
@@ -81,6 +86,7 @@ public sealed partial class FolderFirstProjectCreationWorkflow
     /// <param name="dependencyFailureBudget">Optional dependency failure budget per step (defaults to 3).</param>
     /// <param name="faultOptions">Optional fault/pause hooks for testing.</param>
     /// <param name="requiresLegacyReconstruction">Whether admission must stay fenced until legacy reconstruction completes.</param>
+    /// <param name="auditSink">Optional Safe Metadata audit sink receiving allowlisted workflow outcomes.</param>
     public FolderFirstProjectCreationWorkflow(
         IReadModelStore store,
         IReadModelBatchStore batches,
@@ -94,7 +100,8 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         TimeSpan? leaseDuration = null,
         int dependencyFailureBudget = 3,
         ProjectCreationFaultOptions? faultOptions = null,
-        bool requiresLegacyReconstruction = false)
+        bool requiresLegacyReconstruction = false,
+        IProjectCreationAuditSink? auditSink = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _batches = batches ?? throw new ArgumentNullException(nameof(batches));
@@ -106,6 +113,7 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         _authorityChecker = authorityChecker ?? throw new ArgumentNullException(nameof(authorityChecker));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _requiresLegacyReconstruction = requiresLegacyReconstruction;
+        _auditSink = auditSink;
         FaultOptions = faultOptions ?? new ProjectCreationFaultOptions();
 
         _admissionAuthorizer = new WorkflowAdmissionAuthorizer(_authorityChecker);
@@ -144,12 +152,36 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             skipSelectionEvidenceExpiryCheck: true);
         if (preCheck.Outcome != ProjectCreationAdmissionOutcome.Admitted)
         {
-            return FromAdmissionDecision(preCheck);
+            ProjectCreationWorkflowResult refused = FromAdmissionDecision(preCheck);
+            bool tenantValidated = !string.Equals(preCheck.RejectedField, "idempotency_key", StringComparison.Ordinal)
+                && !string.Equals(preCheck.ReasonCode, "idempotency_key", StringComparison.Ordinal)
+                && !string.Equals(preCheck.ReasonCode, "caller_not_authorized", StringComparison.Ordinal)
+                && !string.Equals(preCheck.ReasonCode, "tenant_access_denied", StringComparison.Ordinal);
+            string auditTenant = tenantValidated ? request.TenantId : string.Empty;
+            string? auditSurface = string.Equals(preCheck.RejectedField, "surface", StringComparison.Ordinal) ? null : request.Surface;
+            await EmitResultAuditAsync(
+                auditTenant,
+                request.CallerClass,
+                auditSurface,
+                refused,
+                cancellationToken,
+                suppressTaskId: true).ConfigureAwait(false);
+            return refused;
         }
 
         if (!await IsLegacyAdmissionOpenAsync(request.TenantId, cancellationToken).ConfigureAwait(false))
         {
-            return new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.Unavailable, 503, ReasonCode: "legacy_claims_unavailable");
+            ProjectCreationWorkflowResult legacyUnavailable = new(
+                ProjectCreationWorkflowStatus.Unavailable,
+                503,
+                ReasonCode: "legacy_claims_unavailable");
+            await EmitResultAuditAsync(
+                request.TenantId,
+                request.CallerClass,
+                request.Surface,
+                legacyUnavailable,
+                cancellationToken).ConfigureAwait(false);
+            return legacyUnavailable;
         }
 
         DurableTaskScope scope = new(request.TenantId, request.ActorPrincipalId, AdmissionOperation, request.IdempotencyKey);
@@ -162,11 +194,18 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         {
             if (!string.Equals(existing.Task.RequestSha256, preCheck.RequestSha256, StringComparison.Ordinal))
             {
-                return new ProjectCreationWorkflowResult(
+                ProjectCreationWorkflowResult conflict = new(
                     ProjectCreationWorkflowStatus.Conflict,
                     409,
                     TaskId: existing.Task.TaskId,
                     ReasonCode: "idempotency_conflict");
+                await EmitResultAuditAsync(
+                    request.TenantId,
+                    request.CallerClass,
+                    request.Surface,
+                    conflict,
+                    cancellationToken).ConfigureAwait(false);
+                return conflict;
             }
 
             ProjectCreationTaskMetadata existingMeta = await EnsureTaskMetadataAsync(existing.Task, request, preCheck, now, cancellationToken).ConfigureAwait(false);
@@ -182,11 +221,10 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                     .ConfigureAwait(false);
                 if (retryAuthority == ActorAuthorityStatus.Unavailable)
                 {
-                    return new ProjectCreationWorkflowResult(
-                        ProjectCreationWorkflowStatus.Unavailable,
-                        503,
-                        TaskId: existing.Task.TaskId,
-                        ReasonCode: "authority_unavailable");
+                    return await HandlePreCommitAuthorityUnavailableAsync(
+                        existing.Task,
+                        existingMeta,
+                        cancellationToken).ConfigureAwait(false);
                 }
 
                 if (retryAuthority != ActorAuthorityStatus.Allowed)
@@ -195,13 +233,13 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                         existing.Task.TaskId,
                         "actor_authority_revoked",
                         cancellationToken).ConfigureAwait(false);
-                    return abandoned.Status == ProjectCreationWorkflowStatus.NeedsAttention
-                        ? abandoned
-                        : new ProjectCreationWorkflowResult(
+                    return abandoned.Status == ProjectCreationWorkflowStatus.Rejected
+                        ? new ProjectCreationWorkflowResult(
                             ProjectCreationWorkflowStatus.Denied,
                             404,
                             TaskId: existing.Task.TaskId,
-                            ReasonCode: "actor_authority_revoked");
+                            ReasonCode: "actor_authority_revoked")
+                        : abandoned;
                 }
             }
 
@@ -215,18 +253,32 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             .ConfigureAwait(false);
         if (authorityStatus == ActorAuthorityStatus.Unavailable)
         {
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult unavailable = new(
                 ProjectCreationWorkflowStatus.Unavailable,
                 503,
                 ReasonCode: "authority_unavailable");
+            await EmitResultAuditAsync(
+                request.TenantId,
+                request.CallerClass,
+                request.Surface,
+                unavailable,
+                cancellationToken).ConfigureAwait(false);
+            return unavailable;
         }
 
         if (authorityStatus != ActorAuthorityStatus.Allowed)
         {
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult denied = new(
                 ProjectCreationWorkflowStatus.Denied,
                 404,
                 ReasonCode: "actor_not_authorized");
+            await EmitResultAuditAsync(
+                request.TenantId,
+                request.CallerClass,
+                request.Surface,
+                denied,
+                cancellationToken).ConfigureAwait(false);
+            return denied;
         }
 
         // 4. New admission: enforce full 5-minute Selection Evidence expiry check.
@@ -236,7 +288,14 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             skipSelectionEvidenceExpiryCheck: false);
         if (strictCheck.Outcome != ProjectCreationAdmissionOutcome.Admitted)
         {
-            return FromAdmissionDecision(strictCheck);
+            ProjectCreationWorkflowResult strictRefused = FromAdmissionDecision(strictCheck);
+            await EmitResultAuditAsync(
+                request.TenantId,
+                request.CallerClass,
+                request.Surface,
+                strictRefused,
+                cancellationToken).ConfigureAwait(false);
+            return strictRefused;
         }
 
         // 5. Admit via platform DurableTaskAdmission, propagating caller class and distinguishing 503 Unavailable.
@@ -252,15 +311,22 @@ public sealed partial class FolderFirstProjectCreationWorkflow
 
         if (admissionResult.Outcome == DurableTaskAdmissionOutcome.Conflict)
         {
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult admissionConflict = new(
                 ProjectCreationWorkflowStatus.Conflict,
                 409,
                 ReasonCode: "idempotency_conflict");
+            await EmitResultAuditAsync(
+                request.TenantId,
+                request.CallerClass,
+                request.Surface,
+                admissionConflict,
+                cancellationToken).ConfigureAwait(false);
+            return admissionConflict;
         }
 
         if (admissionResult.Outcome != DurableTaskAdmissionOutcome.Admitted || admissionResult.Task is null)
         {
-            return unavailableDuringAdmission
+            ProjectCreationWorkflowResult admissionRefused = unavailableDuringAdmission
                 ? new ProjectCreationWorkflowResult(
                     ProjectCreationWorkflowStatus.Unavailable,
                     503,
@@ -269,10 +335,27 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                     ProjectCreationWorkflowStatus.Denied,
                     404,
                     ReasonCode: "admission_denied");
+            await EmitResultAuditAsync(
+                request.TenantId,
+                request.CallerClass,
+                request.Surface,
+                admissionRefused,
+                cancellationToken).ConfigureAwait(false);
+            return admissionRefused;
         }
 
         CommittedDurableTaskAdmission task = admissionResult.Task;
         ProjectCreationTaskMetadata meta = await EnsureTaskMetadataAsync(task, request, strictCheck, now, cancellationToken).ConfigureAwait(false);
+        await EmitAuditAsync(
+            meta.TenantId,
+            task.TaskId,
+            projectId: null,
+            folderId: null,
+            meta.CallerClass,
+            meta.Surface,
+            ProjectCreationWorkflowStatus.InProgress,
+            "task_admitted",
+            cancellationToken).ConfigureAwait(false);
 
         if (FaultOptions.PauseBeforeProvisioning)
         {
@@ -310,25 +393,61 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         PersistedTaskState? persisted = await ReadTrustedTaskByIdAsync(taskId, cancellationToken).ConfigureAwait(false);
         if (persisted is null)
         {
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult notFound = new(
                 ProjectCreationWorkflowStatus.Denied,
                 404,
                 ReasonCode: "task_not_found");
-        }
-
-        if (!await IsLegacyAdmissionOpenAsync(persisted.Task.Scope.TenantId, cancellationToken).ConfigureAwait(false))
-        {
-            return new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.Unavailable, 503, ReasonCode: "legacy_claims_unavailable");
+            await EmitAuditAsync(
+                string.Empty,
+                taskId: null,
+                projectId: null,
+                folderId: null,
+                callerClass: null,
+                surface: null,
+                notFound.Status,
+                notFound.ReasonCode,
+                cancellationToken).ConfigureAwait(false);
+            return notFound;
         }
 
         ProjectCreationTaskMetadata? meta = await ReadTaskMetadataAsync(taskId, cancellationToken).ConfigureAwait(false);
+        if (!await IsLegacyAdmissionOpenAsync(persisted.Task.Scope.TenantId, cancellationToken).ConfigureAwait(false))
+        {
+            ProjectCreationWorkflowResult legacyUnavailable = new(
+                ProjectCreationWorkflowStatus.Unavailable,
+                503,
+                ReasonCode: "legacy_claims_unavailable");
+            await EmitAuditAsync(
+                persisted.Task.Scope.TenantId,
+                persisted.Task.TaskId,
+                projectId: null,
+                folderId: null,
+                meta?.CallerClass,
+                meta?.Surface,
+                legacyUnavailable.Status,
+                legacyUnavailable.ReasonCode,
+                cancellationToken).ConfigureAwait(false);
+            return legacyUnavailable;
+        }
+
         if (meta is null)
         {
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult missingMeta = new(
                 ProjectCreationWorkflowStatus.NeedsAttention,
                 409,
                 TaskId: taskId,
                 ReasonCode: "task_metadata_missing");
+            await EmitAuditAsync(
+                persisted.Task.Scope.TenantId,
+                persisted.Task.TaskId,
+                projectId: null,
+                folderId: null,
+                callerClass: null,
+                surface: null,
+                missingMeta.Status,
+                missingMeta.ReasonCode,
+                cancellationToken).ConfigureAwait(false);
+            return missingMeta;
         }
 
         if (retryRequest is not null)
@@ -338,18 +457,39 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                 retryRequest,
                 _timeProvider.GetUtcNow(),
                 skipSelectionEvidenceExpiryCheck: true);
+            bool sameTenant = string.Equals(retryRequest.TenantId, meta.TenantId, StringComparison.Ordinal);
             if (eval.Outcome != ProjectCreationAdmissionOutcome.Admitted)
             {
-                return FromAdmissionDecision(eval);
+                ProjectCreationWorkflowResult refused = FromAdmissionDecision(eval);
+                string auditTenant = sameTenant ? meta.TenantId : string.Empty;
+                string? auditSurface = string.Equals(eval.RejectedField, "surface", StringComparison.Ordinal) ? null : retryRequest.Surface;
+                await EmitResultAuditAsync(
+                    auditTenant,
+                    retryRequest.CallerClass,
+                    auditSurface,
+                    refused,
+                    cancellationToken,
+                    taskIdOverride: sameTenant ? persisted.Task.TaskId : null,
+                    suppressTaskId: !sameTenant).ConfigureAwait(false);
+                return refused;
             }
 
             if (!string.Equals(eval.RequestSha256, persisted.Task.RequestSha256, StringComparison.Ordinal))
             {
-                return new ProjectCreationWorkflowResult(
+                ProjectCreationWorkflowResult conflict = new(
                     ProjectCreationWorkflowStatus.Conflict,
                     409,
                     TaskId: taskId,
                     ReasonCode: "idempotency_conflict");
+                await EmitResultAuditAsync(
+                    sameTenant ? meta.TenantId : string.Empty,
+                    retryRequest.CallerClass,
+                    retryRequest.Surface,
+                    conflict,
+                    cancellationToken,
+                    taskIdOverride: sameTenant ? persisted.Task.TaskId : null,
+                    suppressTaskId: !sameTenant).ConfigureAwait(false);
+                return conflict;
             }
         }
 
@@ -366,11 +506,10 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                 .ConfigureAwait(false);
             if (authority == ActorAuthorityStatus.Unavailable)
             {
-                return new ProjectCreationWorkflowResult(
-                    ProjectCreationWorkflowStatus.Unavailable,
-                    503,
-                    TaskId: taskId,
-                    ReasonCode: "authority_unavailable");
+                return await HandlePreCommitAuthorityUnavailableAsync(
+                    persisted.Task,
+                    meta,
+                    cancellationToken).ConfigureAwait(false);
             }
 
             if (authority != ActorAuthorityStatus.Allowed)
@@ -379,13 +518,13 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                     taskId,
                     "actor_authority_revoked",
                     cancellationToken).ConfigureAwait(false);
-                return abandoned.Status == ProjectCreationWorkflowStatus.NeedsAttention
-                    ? abandoned
-                    : new ProjectCreationWorkflowResult(
+                return abandoned.Status == ProjectCreationWorkflowStatus.Rejected
+                    ? new ProjectCreationWorkflowResult(
                         ProjectCreationWorkflowStatus.Denied,
                         404,
                         TaskId: taskId,
-                        ReasonCode: "actor_authority_revoked");
+                        ReasonCode: "actor_authority_revoked")
+                    : abandoned;
             }
         }
 
@@ -447,10 +586,21 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         PersistedTaskState? persisted = await ReadTrustedTaskByIdAsync(taskId, cancellationToken).ConfigureAwait(false);
         if (persisted is null)
         {
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult notFound = new(
                 ProjectCreationWorkflowStatus.Denied,
                 404,
                 ReasonCode: "task_not_found");
+            await EmitAuditAsync(
+                string.Empty,
+                taskId: null,
+                projectId: null,
+                folderId: null,
+                callerClass: null,
+                surface: null,
+                notFound.Status,
+                notFound.ReasonCode,
+                cancellationToken).ConfigureAwait(false);
+            return notFound;
         }
 
         CommittedDurableTaskAdmission originalTask = persisted.Task;
@@ -459,14 +609,24 @@ public sealed partial class FolderFirstProjectCreationWorkflow
 
         if (currentProgress.IsTerminal)
         {
-            return currentProgress.Status == DurableTaskStatus.Succeeded
-                ? new ProjectCreationWorkflowResult(
+            if (currentProgress.Status == DurableTaskStatus.Succeeded)
+            {
+                ProjectCreationWorkflowResult alreadySucceeded = new(
                     ProjectCreationWorkflowStatus.Conflict,
                     409,
                     TaskId: originalTask.TaskId,
                     ProjectId: meta?.ProjectId,
-                    ReasonCode: "task_already_succeeded")
-                : BuildResultFromProgress(originalTask, currentProgress, meta);
+                    ReasonCode: "task_already_succeeded");
+                await EmitResultAuditAsync(
+                    originalTask.Scope.TenantId,
+                    meta?.CallerClass,
+                    meta?.Surface,
+                    alreadySucceeded,
+                    cancellationToken).ConfigureAwait(false);
+                return alreadySucceeded;
+            }
+
+            return BuildResultFromProgress(originalTask, currentProgress, meta);
         }
 
         if (currentProgress.NeedsAttention)
@@ -476,36 +636,123 @@ public sealed partial class FolderFirstProjectCreationWorkflow
 
         if (currentProgress.IrreversibleStep is not null)
         {
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult irreversible = new(
                 ProjectCreationWorkflowStatus.Conflict,
                 409,
                 TaskId: originalTask.TaskId,
                 ReasonCode: "irreversible_step_reached");
+            await EmitResultAuditAsync(
+                originalTask.Scope.TenantId,
+                meta?.CallerClass,
+                meta?.Surface,
+                irreversible,
+                cancellationToken).ConfigureAwait(false);
+            return irreversible;
         }
 
         if (meta is null)
         {
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult missingMeta = new(
                 ProjectCreationWorkflowStatus.NeedsAttention,
                 409,
                 TaskId: originalTask.TaskId,
                 ReasonCode: "task_metadata_missing");
+            await EmitAuditAsync(
+                originalTask.Scope.TenantId,
+                originalTask.TaskId,
+                projectId: null,
+                folderId: null,
+                callerClass: null,
+                surface: null,
+                missingMeta.Status,
+                missingMeta.ReasonCode,
+                cancellationToken).ConfigureAwait(false);
+            return missingMeta;
         }
 
         DurableTaskLease? lease = await _execution.TryAcquireAsync(originalTask, cancellationToken).ConfigureAwait(false);
         if (lease is null)
         {
             PersistedTaskState? refreshed = await ReadTrustedTaskByIdAsync(taskId, cancellationToken).ConfigureAwait(false);
-            return refreshed is null
-                ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.Conflict, 409, TaskId: taskId, ReasonCode: "lease_unavailable")
-                : BuildResultFromProgress(refreshed.Task, refreshed.Progress, meta);
+            if (refreshed is null)
+            {
+                ProjectCreationWorkflowResult leaseUnavailable = new(
+                    ProjectCreationWorkflowStatus.Conflict,
+                    409,
+                    TaskId: originalTask.TaskId,
+                    ReasonCode: "lease_unavailable");
+                await EmitResultAuditAsync(
+                    meta.TenantId,
+                    meta.CallerClass,
+                    meta.Surface,
+                    leaseUnavailable,
+                    cancellationToken).ConfigureAwait(false);
+                return leaseUnavailable;
+            }
+
+            if (refreshed.Progress.Status == DurableTaskStatus.Succeeded)
+            {
+                ProjectCreationWorkflowResult alreadySucceeded = new(
+                    ProjectCreationWorkflowStatus.Conflict,
+                    409,
+                    TaskId: originalTask.TaskId,
+                    ProjectId: meta.ProjectId,
+                    ReasonCode: "task_already_succeeded");
+                await EmitResultAuditAsync(
+                    meta.TenantId,
+                    meta.CallerClass,
+                    meta.Surface,
+                    alreadySucceeded,
+                    cancellationToken).ConfigureAwait(false);
+                return alreadySucceeded;
+            }
+
+            if (refreshed.Progress.IrreversibleStep is not null)
+            {
+                ProjectCreationWorkflowResult irreversible = new(
+                    ProjectCreationWorkflowStatus.Conflict,
+                    409,
+                    TaskId: originalTask.TaskId,
+                    ReasonCode: "irreversible_step_reached");
+                await EmitResultAuditAsync(
+                    meta.TenantId,
+                    meta.CallerClass,
+                    meta.Surface,
+                    irreversible,
+                    cancellationToken).ConfigureAwait(false);
+                return irreversible;
+            }
+
+            ProjectCreationWorkflowResult refreshedResult = BuildResultFromProgress(refreshed.Task, refreshed.Progress, meta);
+            if (refreshedResult.Status is ProjectCreationWorkflowStatus.NeedsAttention or ProjectCreationWorkflowStatus.Rejected)
+            {
+                await EmitResultAuditAsync(
+                    meta.TenantId,
+                    meta.CallerClass,
+                    meta.Surface,
+                    refreshedResult,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            return refreshedResult;
         }
 
         // Re-read after lease acquisition to ensure IrreversibleStep was not reached concurrently.
         PersistedTaskState? leasedState = await ReadTrustedTaskByIdAsync(taskId, cancellationToken).ConfigureAwait(false);
         if (leasedState is null)
         {
-            return new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.NeedsAttention, 409, TaskId: taskId);
+            ProjectCreationWorkflowResult missingState = new(
+                ProjectCreationWorkflowStatus.NeedsAttention,
+                409,
+                TaskId: originalTask.TaskId,
+                ReasonCode: "task_state_missing");
+            await EmitResultAuditAsync(
+                meta.TenantId,
+                meta.CallerClass,
+                meta.Surface,
+                missingState,
+                cancellationToken).ConfigureAwait(false);
+            return missingState;
         }
 
         if (leasedState.Progress.IrreversibleStep is not null)
@@ -513,12 +760,56 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             // Advance under the active lease so it finishes cleanly instead of dangling Running,
             // and never expose ProjectId unless supported read-model confirmation succeeded.
             ProjectCreationWorkflowResult advanced = await ExecuteAdmittedTaskAsync(lease, meta, cancellationToken).ConfigureAwait(false);
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult irreversible = new(
                 ProjectCreationWorkflowStatus.Conflict,
                 409,
                 TaskId: originalTask.TaskId,
                 ProjectId: advanced.Status == ProjectCreationWorkflowStatus.Succeeded ? meta.ProjectId : null,
+                FolderId: advanced.FolderId,
                 ReasonCode: "irreversible_step_reached");
+            await EmitResultAuditAsync(
+                meta.TenantId,
+                meta.CallerClass,
+                meta.Surface,
+                irreversible,
+                cancellationToken).ConfigureAwait(false);
+            return irreversible;
+        }
+
+        FolderStepReceiptPayload? step1Receipt = leasedState.Progress.Receipts.Length >= 1
+            ? TryDeserialize<FolderStepReceiptPayload>(leasedState.Progress.Receipts[0])
+            : null;
+        bool escalateToNeedsAttention = step1Receipt is { IsSupplied: false }
+            || (meta.SuppliedFolderId is null && !string.IsNullOrWhiteSpace(meta.RecoveredFolderId));
+        string? recoveredFolderId = step1Receipt?.FolderId ?? meta.RecoveredFolderId;
+        string? recoveredReceiptId = step1Receipt?.ProvisioningReceiptId ?? meta.RecoveredFolderProvisioningReceiptId;
+
+        FolderStepReceiptPayload? recoveredStep1Receipt = null;
+        if (meta.SuppliedFolderId is null && leasedState.Progress.Receipts.Length == 0 && leasedState.Progress.EffectPending)
+        {
+            (FolderStepReceiptPayload? lookedUp, bool lookupFailedOrOrphaned) = await TryLookupLostStep1ProvisioningAsync(
+                originalTask.TaskId,
+                lease.Fence,
+                meta,
+                cancellationToken).ConfigureAwait(false);
+            if (lookedUp is not null)
+            {
+                escalateToNeedsAttention = true;
+                recoveredStep1Receipt = lookedUp;
+                recoveredFolderId = lookedUp.FolderId;
+                recoveredReceiptId = lookedUp.ProvisioningReceiptId;
+                meta = await SaveTaskMetadataUpdateAsync(
+                    meta with
+                    {
+                        RecoveredFolderId = lookedUp.FolderId,
+                        RecoveredFolderProvisioningReceiptId = lookedUp.ProvisioningReceiptId,
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+            else if (lookupFailedOrOrphaned)
+            {
+                escalateToNeedsAttention = true;
+            }
         }
 
         (string? folderId, long? claimGeneration) = await ResolveHeldClaimAsync(
@@ -526,8 +817,18 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             leasedState.Progress,
             meta,
             cancellationToken).ConfigureAwait(false);
+        folderId ??= recoveredFolderId;
 
-        return await AbandonWithActiveLeaseAsync(lease, meta, folderId, claimGeneration, reasonCode, cancellationToken).ConfigureAwait(false);
+        return await AbandonWithActiveLeaseAsync(
+            lease,
+            meta,
+            folderId,
+            claimGeneration,
+            recoveredReceiptId,
+            escalateToNeedsAttention,
+            reasonCode,
+            cancellationToken,
+            recoveredStep1Receipt).ConfigureAwait(false);
     }
 
     /// <summary>Reads and rehydrates a Project aggregate stream from the shared store.</summary>
@@ -759,11 +1060,22 @@ public sealed partial class FolderFirstProjectCreationWorkflow
 
         if (meta is null)
         {
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult missingMeta = new(
                 ProjectCreationWorkflowStatus.NeedsAttention,
                 409,
                 TaskId: persisted.Task.TaskId,
                 ReasonCode: "task_metadata_missing");
+            await EmitAuditAsync(
+                persisted.Task.Scope.TenantId,
+                persisted.Task.TaskId,
+                projectId: null,
+                folderId: null,
+                callerClass: null,
+                surface: null,
+                missingMeta.Status,
+                missingMeta.ReasonCode,
+                cancellationToken).ConfigureAwait(false);
+            return missingMeta;
         }
 
         DurableTaskLease? lease = await _execution.TryAcquireAsync(persisted.Task, cancellationToken).ConfigureAwait(false);
@@ -793,17 +1105,45 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             PersistedTaskState? afterStep1Failure = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-            return afterStep1Failure is null
+            if (afterStep1Failure is { Progress.NeedsAttention: true, Progress.Receipts.Length: 0 }
+                && meta.SuppliedFolderId is null)
+            {
+                meta = await TryRecoverLostStep1MetadataAsync(
+                    lease.Task.TaskId,
+                    lease.Fence,
+                    meta,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            ProjectCreationWorkflowResult step1ErrResult = afterStep1Failure is null
                 ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.WaitingForDependency, 503, TaskId: lease.Task.TaskId, ReasonCode: "folder_dependency_unavailable")
                 : BuildResultFromProgress(afterStep1Failure.Task, afterStep1Failure.Progress, meta);
+            if (step1ErrResult.Status is ProjectCreationWorkflowStatus.NeedsAttention or ProjectCreationWorkflowStatus.Rejected)
+            {
+                await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, step1ErrResult, cancellationToken).ConfigureAwait(false);
+            }
+
+            return step1ErrResult;
         }
 
         if (step1ReceiptJson is null)
         {
             PersistedTaskState? afterStep1Refusal = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-            return afterStep1Refusal is null
+            if (afterStep1Refusal is { Progress.NeedsAttention: true, Progress.Receipts.Length: 0 }
+                && meta.SuppliedFolderId is null)
+            {
+                meta = await TryRecoverLostStep1MetadataAsync(
+                    lease.Task.TaskId,
+                    lease.Fence,
+                    meta,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            ProjectCreationWorkflowResult step1RefusalResult = afterStep1Refusal is null
                 ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.Rejected, 404, TaskId: lease.Task.TaskId)
                 : BuildResultFromProgress(afterStep1Refusal.Task, afterStep1Refusal.Progress, meta);
+            await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, step1RefusalResult, cancellationToken).ConfigureAwait(false);
+            return step1RefusalResult;
         }
 
         FolderStepReceiptPayload folderReceipt = JsonSerializer.Deserialize<FolderStepReceiptPayload>(step1ReceiptJson, JsonOptions)!;
@@ -829,17 +1169,25 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             PersistedTaskState? afterStep2Failure = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-            return afterStep2Failure is null
+            ProjectCreationWorkflowResult step2ErrResult = afterStep2Failure is null
                 ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.WaitingForDependency, 503, TaskId: lease.Task.TaskId, ReasonCode: "claim_dependency_unavailable")
                 : BuildResultFromProgress(afterStep2Failure.Task, afterStep2Failure.Progress, meta);
+            if (step2ErrResult.Status is ProjectCreationWorkflowStatus.NeedsAttention or ProjectCreationWorkflowStatus.Rejected)
+            {
+                await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, step2ErrResult, cancellationToken).ConfigureAwait(false);
+            }
+
+            return step2ErrResult;
         }
 
         if (step2ReceiptJson is null)
         {
             PersistedTaskState? afterStep2Refusal = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-            return afterStep2Refusal is null
+            ProjectCreationWorkflowResult step2RefusalResult = afterStep2Refusal is null
                 ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.Rejected, 404, TaskId: lease.Task.TaskId)
                 : BuildResultFromProgress(afterStep2Refusal.Task, afterStep2Refusal.Progress, meta);
+            await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, step2RefusalResult, cancellationToken).ConfigureAwait(false);
+            return step2RefusalResult;
         }
 
         ClaimStepReceiptPayload claimReceipt = JsonSerializer.Deserialize<ClaimStepReceiptPayload>(step2ReceiptJson, JsonOptions)!;
@@ -871,7 +1219,24 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             if (preCommitAuthority == ActorAuthorityStatus.Unavailable)
             {
                 await RecordPreCommitDependencyDelayAsync(lease, "Actor authority unavailable.", cancellationToken).ConfigureAwait(false);
-                return new ProjectCreationWorkflowResult(
+                PersistedTaskState? afterAuthorityOutage = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
+                if (afterAuthorityOutage is not null
+                    && (afterAuthorityOutage.Progress.NeedsAttention
+                        || afterAuthorityOutage.Progress.IsTerminal
+                        || afterAuthorityOutage.Progress.IrreversibleStep is not null))
+                {
+                    ProjectCreationWorkflowResult progressResult = BuildResultFromProgress(afterAuthorityOutage.Task, afterAuthorityOutage.Progress, meta);
+                    if (progressResult.Status is ProjectCreationWorkflowStatus.NeedsAttention
+                        or ProjectCreationWorkflowStatus.Rejected
+                        or ProjectCreationWorkflowStatus.Succeeded)
+                    {
+                        await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, progressResult, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return progressResult;
+                }
+
+                ProjectCreationWorkflowResult unavailableResult = new(
                     ProjectCreationWorkflowStatus.Unavailable,
                     503,
                     TaskId: lease.Task.TaskId,
@@ -879,6 +1244,8 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                     FolderClaimGeneration: claimReceipt.Generation,
                     FolderProvisioningReceiptId: folderReceipt.ProvisioningReceiptId,
                     ReasonCode: "authority_unavailable");
+                await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, unavailableResult, cancellationToken).ConfigureAwait(false);
+                return unavailableResult;
             }
 
             if (preCommitAuthority != ActorAuthorityStatus.Allowed)
@@ -889,6 +1256,8 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                     meta,
                     folderReceipt.FolderId,
                     claimReceipt.Generation,
+                    folderReceipt.ProvisioningReceiptId,
+                    escalateToNeedsAttention: !folderReceipt.IsSupplied,
                     "precommit_authority_denied",
                     cancellationToken).ConfigureAwait(false);
             }
@@ -906,18 +1275,26 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                 {
                     await RecordPreCommitDependencyDelayAsync(lease, "Supplied Folder pre-commit check unavailable.", cancellationToken).ConfigureAwait(false);
                     PersistedTaskState? afterFolderOutage = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-                    return afterFolderOutage is null
+                    ProjectCreationWorkflowResult folderOutageResult = afterFolderOutage is null
                         ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.WaitingForDependency, 503, TaskId: lease.Task.TaskId, FolderId: folderReceipt.FolderId, FolderClaimGeneration: claimReceipt.Generation, ReasonCode: "folder_dependency_unavailable")
                         : BuildResultFromProgress(afterFolderOutage.Task, afterFolderOutage.Progress, meta);
+                    if (folderOutageResult.Status is ProjectCreationWorkflowStatus.NeedsAttention or ProjectCreationWorkflowStatus.Rejected)
+                    {
+                        await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, folderOutageResult, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return folderOutageResult;
                 }
 
                 if (preCommitFolder.Outcome == FolderProvisioningOutcome.OrphanedOrReserved)
                 {
                     _ = await _execution.RunStepAsync(lease, 3, new StaticOutcomeEffect(DurableTaskEffectLookup.Unresolved), cancellationToken).ConfigureAwait(false);
                     PersistedTaskState? afterOrphan = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-                    return afterOrphan is null
+                    ProjectCreationWorkflowResult orphanResult = afterOrphan is null
                         ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.NeedsAttention, 409, TaskId: lease.Task.TaskId)
                         : BuildResultFromProgress(afterOrphan.Task, afterOrphan.Progress, meta);
+                    await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, orphanResult, cancellationToken).ConfigureAwait(false);
+                    return orphanResult;
                 }
 
                 if (preCommitFolder.Outcome != FolderProvisioningOutcome.Provisioned
@@ -928,6 +1305,8 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                         meta,
                         folderReceipt.FolderId,
                         claimReceipt.Generation,
+                        folderReceipt.ProvisioningReceiptId,
+                        escalateToNeedsAttention: false,
                         "precommit_supplied_folder_denied",
                         cancellationToken).ConfigureAwait(false);
                 }
@@ -944,17 +1323,25 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             PersistedTaskState? afterStep3Failure = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-            return afterStep3Failure is null
+            ProjectCreationWorkflowResult step3ErrResult = afterStep3Failure is null
                 ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.WaitingForDependency, 503, TaskId: lease.Task.TaskId, ReasonCode: "project_commit_unavailable")
                 : BuildResultFromProgress(afterStep3Failure.Task, afterStep3Failure.Progress, meta);
+            if (step3ErrResult.Status is ProjectCreationWorkflowStatus.NeedsAttention or ProjectCreationWorkflowStatus.Rejected)
+            {
+                await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, step3ErrResult, cancellationToken).ConfigureAwait(false);
+            }
+
+            return step3ErrResult;
         }
 
         if (step3Receipt is null)
         {
             PersistedTaskState? afterStep3Refusal = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-            return afterStep3Refusal is null
+            ProjectCreationWorkflowResult step3RefusalResult = afterStep3Refusal is null
                 ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.Rejected, 409, TaskId: lease.Task.TaskId)
                 : BuildResultFromProgress(afterStep3Refusal.Task, afterStep3Refusal.Progress, meta);
+            await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, step3RefusalResult, cancellationToken).ConfigureAwait(false);
+            return step3RefusalResult;
         }
 
         if (FaultOptions.PauseBeforeProjection)
@@ -980,24 +1367,34 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             PersistedTaskState? afterProjectionFailure = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-            return afterProjectionFailure is null
+            ProjectCreationWorkflowResult step4ErrResult = afterProjectionFailure is null
                 ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.WaitingForDependency, 202, TaskId: lease.Task.TaskId, ReasonCode: "projection_lag")
                 : BuildResultFromProgress(afterProjectionFailure.Task, afterProjectionFailure.Progress, meta);
+            if (step4ErrResult.Status is ProjectCreationWorkflowStatus.NeedsAttention or ProjectCreationWorkflowStatus.Rejected)
+            {
+                await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, step4ErrResult, cancellationToken).ConfigureAwait(false);
+            }
+
+            return step4ErrResult;
         }
 
         if (step4Receipt is null)
         {
             PersistedTaskState? escalated = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-            return escalated is null
+            ProjectCreationWorkflowResult step4EscResult = escalated is null
                 ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.NeedsAttention, 409, TaskId: lease.Task.TaskId, ReasonCode: "projection_unavailable")
                 : BuildResultFromProgress(escalated.Task, escalated.Progress, meta);
+            await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, step4EscResult, cancellationToken).ConfigureAwait(false);
+            return step4EscResult;
         }
 
         DurableTaskProgress completed = await _execution
             .CompleteAsync(lease, DurableTaskStatus.Succeeded, cancellationToken)
             .ConfigureAwait(false);
 
-        return BuildResultFromProgress(lease.Task, completed, meta);
+        ProjectCreationWorkflowResult succeededResult = BuildResultFromProgress(lease.Task, completed, meta);
+        await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, succeededResult, cancellationToken).ConfigureAwait(false);
+        return succeededResult;
     }
 
     private async Task<ProjectCreationWorkflowResult> AbandonWithActiveLeaseAsync(
@@ -1005,9 +1402,31 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         ProjectCreationTaskMetadata meta,
         string? folderId,
         long? claimGeneration,
+        string? folderProvisioningReceiptId,
+        bool escalateToNeedsAttention,
         string reasonCode,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        FolderStepReceiptPayload? recoveredStep1Receipt = null)
     {
+        // Guard against concurrent progress that already reached IrreversibleStep, NeedsAttention, or terminal status
+        // (e.g. while an in-flight pre-commit check was executing).
+        PersistedTaskState? currentBeforeAbandon = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
+        if (currentBeforeAbandon is not null
+            && (currentBeforeAbandon.Progress.IsTerminal
+                || currentBeforeAbandon.Progress.NeedsAttention
+                || currentBeforeAbandon.Progress.IrreversibleStep is not null))
+        {
+            ProjectCreationWorkflowResult existingResult = BuildResultFromProgress(currentBeforeAbandon.Task, currentBeforeAbandon.Progress, meta);
+            if (existingResult.Status is ProjectCreationWorkflowStatus.NeedsAttention
+                or ProjectCreationWorkflowStatus.Rejected
+                or ProjectCreationWorkflowStatus.Succeeded)
+            {
+                await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, existingResult, cancellationToken).ConfigureAwait(false);
+            }
+
+            return existingResult;
+        }
+
         // 1. Commit terminal ProjectCreationAbandoned fence to reserved ProjectId stream BEFORE releasing claim!
         AbandonmentFenceOutcome fenceOutcome = await CommitAbandonmentFenceAsync(
             meta,
@@ -1023,7 +1442,7 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             bool projected = await SettleAlreadyCreatedUnderLeaseAsync(lease, meta, folderId, claimGeneration, cancellationToken)
                 .ConfigureAwait(false);
 
-            return new ProjectCreationWorkflowResult(
+            ProjectCreationWorkflowResult alreadyCreatedResult = new(
                 ProjectCreationWorkflowStatus.Conflict,
                 409,
                 TaskId: lease.Task.TaskId,
@@ -1031,6 +1450,8 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                 FolderId: folderId,
                 FolderClaimGeneration: claimGeneration,
                 ReasonCode: "project_already_created");
+            await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, alreadyCreatedResult, cancellationToken).ConfigureAwait(false);
+            return alreadyCreatedResult;
         }
 
         // 2. Project ProjectCreationAbandoned to supported read model (best-effort; stays invisible in ProjectReadIndex).
@@ -1047,7 +1468,7 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             // Best-effort supported read-model projection for abandonment; fence is already committed.
         }
 
-        // 3. Release exact-generation AD-35 claim BEFORE transitioning Durable Task to terminal Rejected.
+        // 3. Release exact-generation AD-35 claim BEFORE transitioning Durable Task to terminal Rejected or NeedsAttention.
         if (!string.IsNullOrWhiteSpace(folderId) && claimGeneration is { } generation)
         {
             bool released = await TryReleaseFolderClaimAsync(meta, folderId, generation, reasonCode, cancellationToken).ConfigureAwait(false);
@@ -1056,19 +1477,74 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                 // Failed to release claim -> task MUST stay NeedsAttention (not Rejected!).
                 await TransitionTaskToNeedsAttentionAsync(lease, cancellationToken).ConfigureAwait(false);
                 PersistedTaskState? afterNeedsAttention = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-                return afterNeedsAttention is null
-                    ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.NeedsAttention, 409, TaskId: lease.Task.TaskId, FolderId: folderId, FolderClaimGeneration: generation, ReasonCode: "claim_release_failed")
+                ProjectCreationWorkflowResult releaseFailedResult = afterNeedsAttention is null
+                    ? new ProjectCreationWorkflowResult(
+                        ProjectCreationWorkflowStatus.NeedsAttention,
+                        409,
+                        TaskId: lease.Task.TaskId,
+                        FolderId: folderId,
+                        FolderClaimGeneration: generation,
+                        FolderProvisioningReceiptId: folderProvisioningReceiptId,
+                        ReasonCode: "claim_release_failed")
                     : BuildResultFromProgress(afterNeedsAttention.Task, afterNeedsAttention.Progress, meta);
+                if ((releaseFailedResult.FolderId is null && !string.IsNullOrWhiteSpace(folderId))
+                    || (releaseFailedResult.FolderProvisioningReceiptId is null && !string.IsNullOrWhiteSpace(folderProvisioningReceiptId)))
+                {
+                    releaseFailedResult = releaseFailedResult with
+                    {
+                        FolderId = releaseFailedResult.FolderId ?? folderId,
+                        FolderProvisioningReceiptId = releaseFailedResult.FolderProvisioningReceiptId ?? folderProvisioningReceiptId,
+                    };
+                }
+
+                await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, releaseFailedResult, cancellationToken).ConfigureAwait(false);
+                return releaseFailedResult;
             }
         }
 
-        // 4. Transition Durable Task to terminal Rejected and ALWAYS re-read actual persisted status
-        //    so a budget-exhausted NeedsAttention transition is never misreported as Rejected!
-        await TransitionTaskToRejectedAsync(lease, cancellationToken).ConfigureAwait(false);
+        // Best-effort persist recovered Step 1 receipt AFTER abandonment fence and claim release so
+        // exhausting budget during receipt persistence cannot clear the lease prematurely.
+        if (recoveredStep1Receipt is not null)
+        {
+            await TryPersistRecoveredStep1ReceiptAsync(lease, recoveredStep1Receipt, cancellationToken).ConfigureAwait(false);
+        }
+
+        // 4. Transition Durable Task to NeedsAttention (AD-8 when a new Folder was provisioned) or
+        //    terminal Rejected (supplied Folder or no Folder provisioned), and ALWAYS re-read actual
+        //    persisted status so a budget-exhausted NeedsAttention transition is never misreported!
+        if (escalateToNeedsAttention)
+        {
+            await TransitionTaskToNeedsAttentionAsync(lease, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await TransitionTaskToRejectedAsync(lease, cancellationToken).ConfigureAwait(false);
+        }
+
         PersistedTaskState? finalState = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
-        return finalState is null
-            ? new ProjectCreationWorkflowResult(ProjectCreationWorkflowStatus.Rejected, 404, TaskId: lease.Task.TaskId, ReasonCode: reasonCode)
+        ProjectCreationWorkflowResult finalResult = finalState is null
+            ? new ProjectCreationWorkflowResult(
+                escalateToNeedsAttention ? ProjectCreationWorkflowStatus.NeedsAttention : ProjectCreationWorkflowStatus.Rejected,
+                escalateToNeedsAttention ? 409 : 404,
+                TaskId: lease.Task.TaskId,
+                FolderId: folderId,
+                FolderClaimGeneration: claimGeneration,
+                FolderProvisioningReceiptId: folderProvisioningReceiptId,
+                ReasonCode: escalateToNeedsAttention ? "needs_attention" : reasonCode)
             : BuildResultFromProgress(finalState.Task, finalState.Progress, meta);
+
+        if ((finalResult.FolderId is null && !string.IsNullOrWhiteSpace(folderId))
+            || (finalResult.FolderProvisioningReceiptId is null && !string.IsNullOrWhiteSpace(folderProvisioningReceiptId)))
+        {
+            finalResult = finalResult with
+            {
+                FolderId = finalResult.FolderId ?? folderId,
+                FolderProvisioningReceiptId = finalResult.FolderProvisioningReceiptId ?? folderProvisioningReceiptId,
+            };
+        }
+
+        await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, finalResult, cancellationToken).ConfigureAwait(false);
+        return finalResult;
     }
 
     private async Task<(string? FolderId, long? ClaimGeneration)> ResolveHeldClaimAsync(
@@ -1095,7 +1571,7 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             candidateFolderId = folderReceipt?.FolderId;
         }
 
-        candidateFolderId ??= meta.SuppliedFolderId;
+        candidateFolderId ??= meta.RecoveredFolderId ?? meta.SuppliedFolderId;
         if (string.IsNullOrWhiteSpace(candidateFolderId))
         {
             return (null, null);
@@ -1261,17 +1737,24 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             return;
         }
 
-        if (!current.Progress.EffectPending)
+        try
         {
-            _ = await _execution.CompleteAsync(lease, DurableTaskStatus.Rejected, cancellationToken).ConfigureAwait(false);
-            return;
-        }
+            if (!current.Progress.EffectPending)
+            {
+                _ = await _execution.CompleteAsync(lease, DurableTaskStatus.Rejected, cancellationToken).ConfigureAwait(false);
+                return;
+            }
 
-        // EffectPending is true (e.g. step crashed mid-flight): complete the pending step with Rejected.
-        int nextStep = current.Progress.Checkpoint + 1;
-        _ = await _execution
-            .RunStepAsync(lease, nextStep, new StaticOutcomeEffect(DurableTaskEffectLookup.Rejected), cancellationToken)
-            .ConfigureAwait(false);
+            // EffectPending is true (e.g. step crashed mid-flight): complete the pending step with Rejected.
+            int nextStep = current.Progress.Checkpoint + 1;
+            _ = await _execution
+                .RunStepAsync(lease, nextStep, new StaticOutcomeEffect(DurableTaskEffectLookup.Rejected), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Lost-lease or concurrent transition: caller always re-reads actual persisted status.
+        }
     }
 
     private async Task TransitionTaskToNeedsAttentionAsync(DurableTaskLease lease, CancellationToken cancellationToken)
@@ -1283,9 +1766,16 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         }
 
         int nextStep = current.Progress.Checkpoint + 1;
-        _ = await _execution
-            .RunStepAsync(lease, nextStep, new StaticOutcomeEffect(DurableTaskEffectLookup.Unresolved), cancellationToken)
-            .ConfigureAwait(false);
+        try
+        {
+            _ = await _execution
+                .RunStepAsync(lease, nextStep, new StaticOutcomeEffect(DurableTaskEffectLookup.Unresolved), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Lost-lease or concurrent transition: caller always re-reads actual persisted status.
+        }
     }
 
     private async Task<ProjectCreationTaskMetadata> EnsureTaskMetadataAsync(
@@ -1318,7 +1808,8 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             decision.SuppliedFolderId,
             task.RequestSha256,
             correlationId,
-            now);
+            now,
+            Surface: request.Surface);
 
         bool saved = await _store
             .TrySaveAsync(_storeName, TaskMetadataKey(task.TaskId), created, string.Empty, cancellationToken)
@@ -1330,6 +1821,37 @@ public sealed partial class FolderFirstProjectCreationWorkflow
 
         return await ReadTaskMetadataAsync(task.TaskId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("Task metadata reservation could not be confirmed.");
+    }
+
+    private async Task<ProjectCreationTaskMetadata> SaveTaskMetadataUpdateAsync(
+        ProjectCreationTaskMetadata updated,
+        CancellationToken cancellationToken)
+    {
+        string key = TaskMetadataKey(updated.TaskId);
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            ReadModelEntry<ProjectCreationTaskMetadata> existing = await _store
+                .GetAsync<ProjectCreationTaskMetadata>(_storeName, key, cancellationToken)
+                .ConfigureAwait(false);
+            ProjectCreationTaskMetadata merged = existing.Value is null
+                ? updated
+                : existing.Value with
+                {
+                    Surface = existing.Value.Surface ?? updated.Surface,
+                    RecoveredFolderId = existing.Value.RecoveredFolderId ?? updated.RecoveredFolderId,
+                    RecoveredFolderProvisioningReceiptId = existing.Value.RecoveredFolderProvisioningReceiptId ?? updated.RecoveredFolderProvisioningReceiptId,
+                };
+
+            bool saved = await _store
+                .TrySaveAsync(_storeName, key, merged, existing.ETag ?? string.Empty, cancellationToken)
+                .ConfigureAwait(false);
+            if (saved)
+            {
+                return merged;
+            }
+        }
+
+        return await ReadTaskMetadataAsync(updated.TaskId, cancellationToken).ConfigureAwait(false) ?? updated;
     }
 
     private async Task<ProjectCreationTaskMetadata?> ReadTaskMetadataAsync(string taskId, CancellationToken cancellationToken)
@@ -1399,6 +1921,8 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         ClaimStepReceiptPayload? claimReceipt = progress.Receipts.Length >= 2
             ? TryDeserialize<ClaimStepReceiptPayload>(progress.Receipts[1])
             : null;
+        string? folderId = folderReceipt?.FolderId ?? meta?.RecoveredFolderId;
+        string? provisioningReceiptId = folderReceipt?.ProvisioningReceiptId ?? meta?.RecoveredFolderProvisioningReceiptId;
 
         return progress.Status switch
         {
@@ -1407,62 +1931,62 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                 200,
                 TaskId: task.TaskId,
                 ProjectId: meta?.ProjectId,
-                FolderId: folderReceipt?.FolderId,
+                FolderId: folderId,
                 FolderClaimGeneration: claimReceipt?.Generation,
-                FolderProvisioningReceiptId: folderReceipt?.ProvisioningReceiptId),
+                FolderProvisioningReceiptId: provisioningReceiptId),
 
             DurableTaskStatus.Rejected => new ProjectCreationWorkflowResult(
                 ProjectCreationWorkflowStatus.Rejected,
                 404,
                 TaskId: task.TaskId,
-                FolderId: folderReceipt?.FolderId,
+                FolderId: folderId,
                 FolderClaimGeneration: claimReceipt?.Generation,
-                FolderProvisioningReceiptId: folderReceipt?.ProvisioningReceiptId,
+                FolderProvisioningReceiptId: provisioningReceiptId,
                 ReasonCode: "task_rejected"),
 
             DurableTaskStatus.Failed => new ProjectCreationWorkflowResult(
                 ProjectCreationWorkflowStatus.Rejected,
                 500,
                 TaskId: task.TaskId,
-                FolderId: folderReceipt?.FolderId,
+                FolderId: folderId,
                 FolderClaimGeneration: claimReceipt?.Generation,
-                FolderProvisioningReceiptId: folderReceipt?.ProvisioningReceiptId,
+                FolderProvisioningReceiptId: provisioningReceiptId,
                 ReasonCode: "task_failed"),
 
             DurableTaskStatus.Cancelled => new ProjectCreationWorkflowResult(
                 ProjectCreationWorkflowStatus.Rejected,
                 409,
                 TaskId: task.TaskId,
-                FolderId: folderReceipt?.FolderId,
+                FolderId: folderId,
                 FolderClaimGeneration: claimReceipt?.Generation,
-                FolderProvisioningReceiptId: folderReceipt?.ProvisioningReceiptId,
+                FolderProvisioningReceiptId: provisioningReceiptId,
                 ReasonCode: "task_cancelled"),
 
             DurableTaskStatus.NeedsAttention => new ProjectCreationWorkflowResult(
                 ProjectCreationWorkflowStatus.NeedsAttention,
                 409,
                 TaskId: task.TaskId,
-                FolderId: folderReceipt?.FolderId,
+                FolderId: folderId,
                 FolderClaimGeneration: claimReceipt?.Generation,
-                FolderProvisioningReceiptId: folderReceipt?.ProvisioningReceiptId,
+                FolderProvisioningReceiptId: provisioningReceiptId,
                 ReasonCode: "needs_attention"),
 
             DurableTaskStatus.WaitingForDependency => new ProjectCreationWorkflowResult(
                 ProjectCreationWorkflowStatus.WaitingForDependency,
                 202,
                 TaskId: task.TaskId,
-                FolderId: folderReceipt?.FolderId,
+                FolderId: folderId,
                 FolderClaimGeneration: claimReceipt?.Generation,
-                FolderProvisioningReceiptId: folderReceipt?.ProvisioningReceiptId,
+                FolderProvisioningReceiptId: provisioningReceiptId,
                 ReasonCode: "waiting_for_dependency"),
 
             DurableTaskStatus.Pending or DurableTaskStatus.Running => new ProjectCreationWorkflowResult(
                 ProjectCreationWorkflowStatus.InProgress,
                 202,
                 TaskId: task.TaskId,
-                FolderId: folderReceipt?.FolderId,
+                FolderId: folderId,
                 FolderClaimGeneration: claimReceipt?.Generation,
-                FolderProvisioningReceiptId: folderReceipt?.ProvisioningReceiptId,
+                FolderProvisioningReceiptId: provisioningReceiptId,
                 ReasonCode: "in_progress"),
 
             // Unknown or unmapped status MUST fail closed as NeedsAttention (never fall through to InProgress!).
@@ -1470,9 +1994,9 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                 ProjectCreationWorkflowStatus.NeedsAttention,
                 409,
                 TaskId: task.TaskId,
-                FolderId: folderReceipt?.FolderId,
+                FolderId: folderId,
                 FolderClaimGeneration: claimReceipt?.Generation,
-                FolderProvisioningReceiptId: folderReceipt?.ProvisioningReceiptId,
+                FolderProvisioningReceiptId: provisioningReceiptId,
                 ReasonCode: "unknown_task_status"),
         };
     }
@@ -1590,22 +2114,279 @@ public sealed partial class FolderFirstProjectCreationWorkflow
 
     private sealed record PersistedTaskState(CommittedDurableTaskAdmission Task, DurableTaskProgress Progress);
 
+    private async Task<ProjectCreationWorkflowResult> HandlePreCommitAuthorityUnavailableAsync(
+        CommittedDurableTaskAdmission task,
+        ProjectCreationTaskMetadata meta,
+        CancellationToken cancellationToken)
+    {
+        DurableTaskLease? lease = await _execution.TryAcquireAsync(task, cancellationToken).ConfigureAwait(false);
+        if (lease is null)
+        {
+            PersistedTaskState? refreshed = await ReadTrustedTaskByIdAsync(task.TaskId, cancellationToken).ConfigureAwait(false);
+            if (refreshed is not null
+                && (refreshed.Progress.NeedsAttention
+                    || refreshed.Progress.IsTerminal
+                    || refreshed.Progress.IrreversibleStep is not null))
+            {
+                ProjectCreationWorkflowResult progressResult = BuildResultFromProgress(refreshed.Task, refreshed.Progress, meta);
+                if (progressResult.Status is ProjectCreationWorkflowStatus.NeedsAttention
+                    or ProjectCreationWorkflowStatus.Rejected
+                    or ProjectCreationWorkflowStatus.Succeeded)
+                {
+                    await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, progressResult, cancellationToken).ConfigureAwait(false);
+                }
+
+                return progressResult;
+            }
+
+            ProjectCreationWorkflowResult unavailNoLease = new(
+                ProjectCreationWorkflowStatus.Unavailable,
+                503,
+                TaskId: task.TaskId,
+                ReasonCode: "authority_unavailable");
+            await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, unavailNoLease, cancellationToken).ConfigureAwait(false);
+            return unavailNoLease;
+        }
+
+        PersistedTaskState? current = await ReadTrustedTaskByIdAsync(task.TaskId, cancellationToken).ConfigureAwait(false);
+        if (current is not null && (current.Progress.NeedsAttention || current.Progress.IsTerminal))
+        {
+            return BuildResultFromProgress(current.Task, current.Progress, meta);
+        }
+
+        if (current is not null && current.Progress.IrreversibleStep is not null)
+        {
+            return await ExecuteAdmittedTaskAsync(lease, meta, cancellationToken).ConfigureAwait(false);
+        }
+
+        await RecordPreCommitDependencyDelayAsync(lease, "Actor authority unavailable.", cancellationToken).ConfigureAwait(false);
+        PersistedTaskState? afterDelay = await ReadTrustedTaskByIdAsync(task.TaskId, cancellationToken).ConfigureAwait(false);
+        if (afterDelay is not null
+            && (afterDelay.Progress.NeedsAttention
+                || afterDelay.Progress.IsTerminal
+                || afterDelay.Progress.IrreversibleStep is not null))
+        {
+            ProjectCreationWorkflowResult afterDelayResult = BuildResultFromProgress(afterDelay.Task, afterDelay.Progress, meta);
+            if (afterDelayResult.Status is ProjectCreationWorkflowStatus.NeedsAttention
+                or ProjectCreationWorkflowStatus.Rejected
+                or ProjectCreationWorkflowStatus.Succeeded)
+            {
+                await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, afterDelayResult, cancellationToken).ConfigureAwait(false);
+            }
+
+            return afterDelayResult;
+        }
+
+        FolderStepReceiptPayload? folderReceipt = afterDelay?.Progress.Receipts.Length >= 1
+            ? TryDeserialize<FolderStepReceiptPayload>(afterDelay.Progress.Receipts[0])
+            : null;
+        ClaimStepReceiptPayload? claimReceipt = afterDelay?.Progress.Receipts.Length >= 2
+            ? TryDeserialize<ClaimStepReceiptPayload>(afterDelay.Progress.Receipts[1])
+            : null;
+
+        ProjectCreationWorkflowResult unavailable = new(
+            ProjectCreationWorkflowStatus.Unavailable,
+            503,
+            TaskId: task.TaskId,
+            FolderId: folderReceipt?.FolderId ?? meta.RecoveredFolderId,
+            FolderClaimGeneration: claimReceipt?.Generation,
+            FolderProvisioningReceiptId: folderReceipt?.ProvisioningReceiptId ?? meta.RecoveredFolderProvisioningReceiptId,
+            ReasonCode: "authority_unavailable");
+        await EmitResultAuditAsync(meta.TenantId, meta.CallerClass, meta.Surface, unavailable, cancellationToken).ConfigureAwait(false);
+        return unavailable;
+    }
+
     private async Task RecordPreCommitDependencyDelayAsync(
         DurableTaskLease lease,
         string message,
         CancellationToken cancellationToken)
     {
+        PersistedTaskState? current = await ReadTrustedTaskByIdAsync(lease.Task.TaskId, cancellationToken).ConfigureAwait(false);
+        if (current is null
+            || current.Progress.IsTerminal
+            || current.Progress.NeedsAttention
+            || current.Progress.IrreversibleStep is not null)
+        {
+            return;
+        }
+
+        int nextStep = current.Progress.Checkpoint + 1;
+        if (nextStep > 3)
+        {
+            return;
+        }
+
         try
         {
             _ = await _execution
-                .RunStepAsync(lease, 3, new StaticThrowingEffect(message), cancellationToken)
+                .RunStepAsync(lease, nextStep, new StaticThrowingEffect(message), cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            // Recorded cleanly as WaitingForDependency (or NeedsAttention if budget exhausted) without setting IrreversibleStep.
+            // Recorded cleanly as WaitingForDependency (or NeedsAttention if budget exhausted),
+            // or safely ignored when the lease was lost concurrently; never sets IrreversibleStep.
         }
     }
+
+    private async Task<(FolderStepReceiptPayload? Receipt, bool LookupFailedOrOrphaned)> TryLookupLostStep1ProvisioningAsync(
+        string taskId,
+        long fence,
+        ProjectCreationTaskMetadata meta,
+        CancellationToken cancellationToken)
+    {
+        string step1Key = $"{taskId}/step/1";
+        string digest = FoldersAggregateProvisioningClient.ComputeRequestSha256(meta.CanonicalName);
+        FolderProvisioningRequest lookupRequest = new(
+            taskId,
+            step1Key,
+            AdmissionOperation,
+            digest,
+            fence,
+            ExpectedVersion: 0,
+            meta.CanonicalName);
+        try
+        {
+            FolderProvisioningResult lookup = await _folders
+                .LookupProvisioningAsync(meta.TenantId, meta.ActorPrincipalId, lookupRequest, cancellationToken)
+                .ConfigureAwait(false);
+            if (lookup.Outcome == FolderProvisioningOutcome.Absent)
+            {
+                return (null, false);
+            }
+
+            if (lookup.Outcome == FolderProvisioningOutcome.Provisioned
+                && !string.IsNullOrWhiteSpace(lookup.FolderId))
+            {
+                return (new FolderStepReceiptPayload(lookup.FolderId, lookup.DisplayName, lookup.ReceiptId, IsSupplied: false), false);
+            }
+
+            if (lookup.Outcome == FolderProvisioningOutcome.OrphanedOrReserved)
+            {
+                FolderStepReceiptPayload? orphanReceipt = !string.IsNullOrWhiteSpace(lookup.FolderId)
+                    ? new FolderStepReceiptPayload(lookup.FolderId, lookup.DisplayName, lookup.ReceiptId, IsSupplied: false)
+                    : null;
+                return (orphanReceipt, true);
+            }
+
+            // Fail closed on any non-Absent outcome (e.g., Denied, ValidationFailed, or blank FolderId).
+            return (null, true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            return (null, true);
+        }
+    }
+
+    private async Task<ProjectCreationTaskMetadata> TryRecoverLostStep1MetadataAsync(
+        string taskId,
+        long fence,
+        ProjectCreationTaskMetadata meta,
+        CancellationToken cancellationToken)
+    {
+        (FolderStepReceiptPayload? lookedUp, _) = await TryLookupLostStep1ProvisioningAsync(
+            taskId,
+            fence,
+            meta,
+            cancellationToken).ConfigureAwait(false);
+        if (lookedUp is null)
+        {
+            return meta;
+        }
+
+        return await SaveTaskMetadataUpdateAsync(
+            meta with
+            {
+                RecoveredFolderId = lookedUp.FolderId,
+                RecoveredFolderProvisioningReceiptId = lookedUp.ProvisioningReceiptId,
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task TryPersistRecoveredStep1ReceiptAsync(
+        DurableTaskLease lease,
+        FolderStepReceiptPayload recoveredReceipt,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            string receiptJson = JsonSerializer.Serialize(recoveredReceipt, JsonOptions);
+            _ = await _execution
+                .RunStepAsync(lease, 1, new StaticCommittedEffect(receiptJson), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Best-effort: if attempt budget was already reached, RunStepAsync escalates to NeedsAttention
+            // without saving Receipts[0]; ProjectCreationTaskMetadata still preserves the recovered IDs.
+        }
+    }
+
+    private ValueTask EmitResultAuditAsync(
+        string? tenantId,
+        ProjectCreationCallerClass? callerClass,
+        string? surface,
+        ProjectCreationWorkflowResult result,
+        CancellationToken cancellationToken,
+        string? taskIdOverride = null,
+        bool suppressTaskId = false)
+        => EmitAuditAsync(
+            tenantId,
+            suppressTaskId ? null : taskIdOverride ?? result.TaskId,
+            result.ProjectId,
+            result.FolderId,
+            callerClass,
+            surface,
+            result.Status,
+            result.ReasonCode,
+            cancellationToken);
+
+    private ValueTask EmitAuditAsync(
+        string? tenantId,
+        string? taskId,
+        string? projectId,
+        string? folderId,
+        ProjectCreationCallerClass? callerClass,
+        string? surface,
+        ProjectCreationWorkflowStatus outcome,
+        string? reasonCode,
+        CancellationToken cancellationToken)
+    {
+        if (_auditSink is null)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        ProjectCreationAuditEntry entry = new(
+            TenantId: SanitizeSafeTenantId(tenantId) ?? string.Empty,
+            TaskId: SanitizeSafeIdentifier(taskId),
+            ProjectId: SanitizeSafeIdentifier(projectId),
+            FolderId: SanitizeSafeIdentifier(folderId),
+            CallerClass: callerClass is { } defined && Enum.IsDefined(defined) ? defined : null,
+            Surface: SanitizeSafeIdentifier(surface),
+            Outcome: outcome,
+            ReasonCode: SanitizeSafeIdentifier(reasonCode),
+            OccurredAt: _timeProvider.GetUtcNow());
+
+        return _auditSink.RecordAsync(entry, cancellationToken);
+    }
+
+    private static string? SanitizeSafeTenantId(string? value)
+        => value is not null
+            && ProjectCommandValidator.IsSafePersistedEnvelopeIdentifier(value)
+            && ProjectCommandValidator.IsSafePersistedMetadata(value, ProjectCommandValidator.MaxAggregateIdentifierLength)
+            && !string.Equals(value, "system", StringComparison.OrdinalIgnoreCase)
+            && !AuditCredentialOrBearerPattern.IsMatch(value)
+            ? value
+            : null;
+
+    private static string? SanitizeSafeIdentifier(string? value)
+        => value is not null
+            && ProjectCommandValidator.IsSafePersistedReferenceIdentifier(value)
+            && ProjectCommandValidator.IsSafePersistedMetadata(value, ProjectCommandValidator.MaxReferenceIdentifierLength)
+            && !AuditCredentialOrBearerPattern.IsMatch(value)
+            ? value
+            : null;
 
     private async Task<bool> SettleAlreadyCreatedUnderLeaseAsync(
         DurableTaskLease lease,
@@ -2038,7 +2819,8 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                 folderReceipt.FolderDisplayName,
                 folderReceipt.ProvisioningReceiptId,
                 claimReceipt.Generation,
-                step.Key);
+                step.Key,
+                ExpectedProjectVersion: stream.Version);
 
             CommandEnvelope envelope = BuildEnvelope(
                 meta.TenantId,

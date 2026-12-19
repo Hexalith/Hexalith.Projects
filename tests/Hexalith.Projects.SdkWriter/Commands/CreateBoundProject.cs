@@ -17,6 +17,7 @@ namespace Hexalith.Projects.SdkWriter.Commands;
 /// <param name="FolderProvisioningReceiptId">The optional Folders provisioning receipt identifier.</param>
 /// <param name="FolderClaimGeneration">The winning AD-35 claim generation fencing this commit.</param>
 /// <param name="TaskStepKey">The deterministic Durable Task step key.</param>
+/// <param name="ExpectedProjectVersion">Optional expected Project stream version fencing this commit (AD-12).</param>
 public sealed record CreateBoundProject(
     string Name,
     string? Description,
@@ -25,4 +26,5 @@ public sealed record CreateBoundProject(
     string? FolderDisplayName,
     string? FolderProvisioningReceiptId,
     long FolderClaimGeneration,
-    string TaskStepKey);
+    string TaskStepKey,
+    long? ExpectedProjectVersion = null);
