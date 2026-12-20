@@ -732,13 +732,13 @@ class ReleasePackageToolTests(unittest.TestCase):
 
     def test_package_mode_eventstore_gitlink_matches_released_cohort(self) -> None:
         module = load_consumer_module()
-        self.assertEqual(module.eventstore_sdk_version(module.projects_contracts()), "7.1.0")
+        self.assertEqual(module.eventstore_sdk_version(module.projects_contracts()), "7.5.1")
         gitlink = "references/Hexalith.EventStore.PackageMode"
         entry = subprocess.check_output(
             ["git", "-C", str(REPOSITORY_ROOT), "ls-files", "--stage", "--", gitlink],
             text=True,
         ).strip()
-        self.assertEqual(entry, f"160000 dd6675c3b4fb612bd29273fde91205a95ca1d435 0\t{gitlink}")
+        self.assertEqual(entry, f"160000 964bf9c0576b0918533f045e5fd0177106a284df 0\t{gitlink}")
 
     def test_eventstore_host_uses_manifest_cohort_and_checks_both_restored_versions(self) -> None:
         module = load_consumer_module()
