@@ -10,3 +10,10 @@
 - source_plan: `/home/administrator/projects/hexalith/projects/_bmad-output/initiative-projects/plan-fix-render-skill-hardening.md`
   summary: Review ownership guarantees for staging directories before descriptor-based cleanup.
   evidence: The historical cleanup confines traversal to held descriptors, but the initial open and nested entry checks do not establish prior ownership of all directories they accept.
+
+- source_plan: `/home/administrator/projects/hexalith/projects/_bmad-output/initiative-projects/plan-7-1-governed-folder-first-activation.md`
+  summary: Omit `TaskId` from changed-request idempotency conflict responses in `FolderFirstProjectCreationWorkflow.CreateProjectAsync` to satisfy AD-5/AD-19 nondisclosure.
+  evidence: Pre-existing in `tests/Hexalith.Projects.SdkWriter/Workflow/FolderFirstProjectCreationWorkflow.cs:197-201`: when a retried request under the same idempotency key has a different `RequestSha256`, the response populates `TaskId: existing.Task.TaskId` whereas `DurableTaskAdmissionOutcome.Conflict` omits it.
+- source_plan: `/home/administrator/projects/hexalith/projects/_bmad-output/initiative-projects/plan-7-1-governed-folder-first-activation.md`
+  summary: Align `ProjectSdkAggregate.Handle(AbandonProjectCreation)` with Epic 7 Shared Invariant 4 by checking `AppliedTaskSteps[TaskStepKey]` before `IdempotencyFingerprints[MessageId]` and enforcing optional `ExpectedProjectVersion`.
+  evidence: Pre-existing in `tests/Hexalith.Projects.SdkWriter/Aggregates/ProjectSdkAggregate.cs:286-298`: unlike `Handle(CreateBoundProject)`, `Handle(AbandonProjectCreation)` checks `IdempotencyFingerprints[envelope.MessageId]` before `AppliedTaskSteps[command.TaskStepKey]` and has no `ExpectedProjectVersion` check.

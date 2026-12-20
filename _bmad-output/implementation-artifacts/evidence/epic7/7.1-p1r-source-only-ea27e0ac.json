@@ -1,0 +1,77 @@
+{
+  "schema": "hexalith.projects.g6-source-only-p1r-acceptance.v1",
+  "status": "accepted",
+  "source": {
+    "rootSha": "ea27e0acf6fcee24c57e565d8c129f3187e80843",
+    "rootGitlinks": {
+      "references/Hexalith.AI.Tools": "4e885f780c8d92f15704085239274930107736fd",
+      "references/Hexalith.Builds": "3dd0b2970434a6a6735e341c42f008a3eb5db688",
+      "references/Hexalith.CiCd": "81f60d66cf0cdda1a2608807a3ed5c4a2fe6c591",
+      "references/Hexalith.Commons": "a9ed250c40d954ef4838f28ddd230fe18d95e3f9",
+      "references/Hexalith.Conversations": "e9f72f13f93c3f99af68f2cf51136639aec1ceb3",
+      "references/Hexalith.EventStore": "23acd54c4203144349dd2f1420439092823d0eb9",
+      "references/Hexalith.EventStore.PackageMode": "dd6675c3b4fb612bd29273fde91205a95ca1d435",
+      "references/Hexalith.Folders": "78c66f3f5ac1477f721505decad3fcc6621f6baa",
+      "references/Hexalith.FrontComposer": "850f1419421b5519682ff8b71908c22297c27cf8",
+      "references/Hexalith.McpCli": "29248dcc8aaa0999dd2aa237e56ae671d3a20c78",
+      "references/Hexalith.Memories": "382b8dd12b8570301985ecdaf2bb403aeb6f9f83",
+      "references/Hexalith.Parties": "b4e11826781fced8192387e23324c55199dd2e59",
+      "references/Hexalith.Platform": "c65df3ffa1f4081c8135c20e871e4dd367913211",
+      "references/Hexalith.Tenants": "4266eee52d581045ac11b4fa8208b0baad817d3d"
+    }
+  },
+  "policySha256": "340741e43553080bfe9a74b070bdab0992f3523d2dfbf007075c81ddd271b3f8",
+  "catalogs": {
+    "projects": {
+      "commit": "3dd0b2970434a6a6735e341c42f008a3eb5db688",
+      "sha256": "fb977418ba62553584656ad71fb842a6c8685ee3a8bc0865b2308edf37b72b25"
+    },
+    "platform": {
+      "commit": "53b8ac80c4758a8df5f472be36ec87771a4a5cef",
+      "sha256": "fb977418ba62553584656ad71fb842a6c8685ee3a8bc0865b2308edf37b72b25"
+    }
+  },
+  "dapr": {
+    "cli": "1.19.1",
+    "runtime": "1.19.3",
+    "dotnetPackages": "1.19.1",
+    "archiveAuthority": {
+      "origin": "https://github.com/Hexalith/Hexalith.Builds.git",
+      "commit": "66bafeb09d3c2871118887e5e2fae842335201c2",
+      "path": "Props/dapr-toolchain-sha256.json",
+      "sha256": "ad8f86ad6530b2eac937d14dba0764a9a31d06d2b4dad91054466b753b696095",
+      "platform": "linux/amd64"
+    }
+  },
+  "evidenceSha256": "e0ed83432ee6ca50d3444c4079661c324f25ace1bd875963fa90014b99589fc9",
+  "decisions": {
+    "eventStoreOwner": {
+      "decision": "approved",
+      "approvedBy": "Jérôme Piquot",
+      "approvedAtUtc": "2026-12-20T14:23:22Z",
+      "reference": "qualification-evidence/projects-7.1-ea27e0ac-p1r-acceptance.MqGvPoQg/owner-confirmation.md#eventstore-owner",
+      "subjectSha256": "bfb5478be61d6134c907ea79a44ef7089bb847180a2141d5394d57239d613c2f"
+    },
+    "buildsOwner": {
+      "decision": "approved",
+      "approvedBy": "Jérôme Piquot",
+      "approvedAtUtc": "2026-12-20T14:23:22Z",
+      "reference": "qualification-evidence/projects-7.1-ea27e0ac-p1r-acceptance.MqGvPoQg/owner-confirmation.md#builds-owner",
+      "subjectSha256": "bf4fc828a3aa98a3fc9f5c9e1e3244fbfd2f50f6ae1520aeca8337f4ac91bfb4"
+    },
+    "solutionArchitect": {
+      "decision": "approved",
+      "approvedBy": "Jérôme Piquot",
+      "approvedAtUtc": "2026-12-20T14:23:22Z",
+      "reference": "qualification-evidence/projects-7.1-ea27e0ac-p1r-acceptance.MqGvPoQg/owner-confirmation.md#solution-architect",
+      "subjectSha256": "6b814be729b62a109a210395146471c4ef4a7703974fca45b9ad8b8ffcda1915"
+    },
+    "testArchitect": {
+      "decision": "approved",
+      "approvedBy": "Jérôme Piquot",
+      "approvedAtUtc": "2026-12-20T14:23:22Z",
+      "reference": "qualification-evidence/projects-7.1-ea27e0ac-p1r-acceptance.MqGvPoQg/owner-confirmation.md#test-architect",
+      "subjectSha256": "9d801b484a983a7e3ce3863e86a4e358fcb5e1f9b04dc143c7a85f92820d5fa2"
+    }
+  }
+}

@@ -1948,7 +1948,8 @@ class V7ProductionAuthorityTests(unittest.TestCase):
     def test_story_7_1_requires_exact_governed_source(self) -> None:
         checkout = self.workspace.resolve()
         for label, sign_off in (
-            ("d29c3433 successor", GUARD.STORY_7_1_G6_SUCCESSOR_SIGN_OFF),
+            ("ea27e0ac merge", GUARD.STORY_7_1_G6_MERGE_SIGN_OFF),
+            ("d29c3433 preserved", GUARD.STORY_7_1_G6_SUCCESSOR_SIGN_OFF),
             ("5a42aabc preserved", GUARD.STORY_7_1_G6_SIGN_OFF),
         ):
             with self.subTest(candidate=label):
@@ -1970,7 +1971,9 @@ class V7ProductionAuthorityTests(unittest.TestCase):
                 cases = (
                     ("checkout root", [f"{checkout.parent}\n{qualified}\n"]),
                     ("qualified Projects revision", [f"{checkout}\n{'0' * 40}\n"]),
+                    ("committed root gitlinks", [revision_output, tree_output.replace(next(iter(links.values())), "0" * 40)]),
                     ("committed root gitlinks", [revision_output, tree_output.split("\0", 1)[1]]),
+                    ("every root submodule", [revision_output, tree_output, submodule_output.split("\n", 1)[1]]),
                     ("every root submodule", [revision_output, tree_output, "+" + submodule_output[1:]]),
                     ("every root submodule", [revision_output, tree_output, "-" + submodule_output[1:]]),
                     ("skip-worktree or assume-unchanged", [*verified_checkouts, "S source\0"]),
@@ -1999,6 +2002,8 @@ class V7ProductionAuthorityTests(unittest.TestCase):
 
     def test_story_7_1_governed_index_rejects_mismatched_metadata(self) -> None:
         for section, field, value, error in (
+            ("governed", "status", "ready-for-dev", "differs from the accepted G-6 successor candidate"),
+            ("governed", "release", True, "differs from the accepted G-6 successor candidate"),
             ("governed", "projects_revision", "0" * 40, "differs from the accepted G-6 successor candidate"),
             ("governed", "sign_off", {"path": "unreviewed.json"}, "requires matching G-6 sign-off"),
             ("governed", "dapr_runtime_version", "1.19.2", "differs from the accepted G-6 successor candidate"),
@@ -2022,9 +2027,62 @@ class V7ProductionAuthorityTests(unittest.TestCase):
                 ):
                     GUARD.validate_index()
 
+    def test_story_7_1_rejects_cross_candidate_substitutions(self) -> None:
+        baseline = self.index()
+        current = baseline["story_7_1_governed"]
+        previous, legacy = current["preserved_candidates"]
+        for field in ("projects_revision", "matching_p1r", "sign_off"):
+            for preserved in (False, True):
+                with self.subTest(field=field, preserved=preserved):
+                    index = copy.deepcopy(baseline)
+                    entry = index["story_7_1_governed"]
+                    if preserved:
+                        entry = entry["preserved_candidates"][0]
+                    entry[field] = (current if preserved else previous)[field]
+                    with self.assertRaises(GUARD.GuardViolation):
+                        GUARD._validate_story_7_1_governed(
+                            index, {"selected": GUARD.SELECTED_TUPLE}, PROJECT_ROOT, v7=True
+                        )
+
+        for entries in ([previous], [legacy], [legacy, previous], [previous, previous], [previous, legacy, legacy]):
+            with self.subTest(preserved=[item["projects_revision"] for item in entries]):
+                index = copy.deepcopy(baseline)
+                index["story_7_1_governed"]["preserved_candidates"] = entries
+                with self.assertRaises(GUARD.GuardViolation):
+                    GUARD._validate_story_7_1_governed(
+                        index, {"selected": GUARD.SELECTED_TUPLE}, PROJECT_ROOT, v7=True
+                    )
+
+    def test_story_7_1_earlier_ledgers_do_not_inherit_the_merge(self) -> None:
+        index = self.index()
+        previous, legacy = index["story_7_1_governed"]["preserved_candidates"]
+        for entry, expected in (
+            (legacy, [legacy]),
+            ({**previous, "preserved_candidates": [legacy]}, [previous, legacy]),
+        ):
+            with self.subTest(revision=entry["projects_revision"]):
+                index["story_7_1_governed"] = entry
+                candidates = GUARD._validate_story_7_1_governed(
+                    index, {"selected": GUARD.SELECTED_TUPLE}, PROJECT_ROOT, v7=True
+                )
+                self.assertEqual(
+                    [item["projects_revision"] for item in expected],
+                    [item["projectsRevision"] for item in candidates],
+                )
+
+    def test_story_7_1_requires_explicit_checkout_exclusion(self) -> None:
+        index = self.index()
+        del index["qualification_gates"]["G-6"]["current_checkout_usable"]
+        with mock.patch.object(GUARD, "_load_v7_index", return_value=index), self.assertRaisesRegex(
+            GUARD.GuardViolation, "current_checkout_usable must be false"
+        ):
+            GUARD.validate_index()
+
     def test_story_7_1_governed_requires_byte_exact_sign_off(self) -> None:
         index = self.index()
         p1r = {"selected": GUARD.SELECTED_TUPLE}
+        merge_path = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_MERGE_SIGN_OFF["path"]
+        merge_p1r = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_MERGE_P1R["path"]
         successor_path = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_SUCCESSOR_SIGN_OFF["path"]
         p1r_path = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_SUCCESSOR_P1R["path"]
         legacy_path = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_G6_SIGN_OFF["path"]
@@ -2033,7 +2091,7 @@ class V7ProductionAuthorityTests(unittest.TestCase):
         policy_path = Path(selection_doc["policy"]["path"])
 
         def seed_all() -> None:
-            for rel in (successor_path, p1r_path, legacy_path, selection_path, policy_path):
+            for rel in (merge_path, merge_p1r, successor_path, p1r_path, legacy_path, selection_path, policy_path):
                 dst = self.workspace / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(PROJECT_ROOT / rel, dst)
@@ -2045,9 +2103,18 @@ class V7ProductionAuthorityTests(unittest.TestCase):
         candidates = GUARD._validate_story_7_1_governed(index, p1r, self.workspace, v7=True)
         self.assertIsNotNone(candidates)
         assert candidates is not None
-        self.assertEqual(2, len(candidates))
+        self.assertEqual(
+            [
+                "ea27e0acf6fcee24c57e565d8c129f3187e80843",
+                "d29c3433de107791df58eb703c5d7062fd4410fe",
+                "5a42aabc6b35186d180b66dd04e0ca26a3cf3f1d",
+            ],
+            [candidate["projectsRevision"] for candidate in candidates],
+        )
 
         for rel, error in (
+            (merge_path, "successor G-6 sign-off .*SHA-256 differs"),
+            (merge_p1r, "matching source-only P1R .*SHA-256 differs"),
             (successor_path, "successor G-6 sign-off .*SHA-256 differs"),
             (p1r_path, "matching source-only P1R .*SHA-256 differs"),
             (legacy_path, "preserved candidate G-6 sign-off .*SHA-256 differs"),
@@ -2066,12 +2133,15 @@ class V7ProductionAuthorityTests(unittest.TestCase):
             GUARD._validate_story_7_1_governed(index, mismatched, self.workspace, v7=True)
 
         # Verify canonical source-only P1R decision binding fails closed on tampering.
-        raw_p1r = json.loads((PROJECT_ROOT / p1r_path).read_bytes())
-        raw_p1r["decisions"]["testArchitect"]["subjectSha256"] = "0" * 64
-        with self.assertRaisesRegex(GUARD.GuardViolation, "testArchitect subject digest differs"):
-            GUARD._validate_story_7_1_successor_p1r(
-                json.dumps(raw_p1r).encode("utf-8"), candidates[0], selection_doc, "governed Story 7.1"
-            )
+        for receipt, candidate in ((merge_p1r, candidates[0]), (p1r_path, candidates[1])):
+            raw_p1r = json.loads((PROJECT_ROOT / receipt).read_bytes())
+            raw_p1r["decisions"]["testArchitect"]["subjectSha256"] = "0" * 64
+            with self.subTest(receipt=receipt.name), self.assertRaisesRegex(
+                GUARD.GuardViolation, "testArchitect subject digest differs"
+            ):
+                GUARD._validate_story_7_1_successor_p1r(
+                    json.dumps(raw_p1r).encode("utf-8"), candidate, selection_doc, "governed Story 7.1"
+                )
 
     def test_cli_rejects_legacy_as_a_start_input(self) -> None:
         result = subprocess.run(

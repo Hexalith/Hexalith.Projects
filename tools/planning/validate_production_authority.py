@@ -143,6 +143,14 @@ STORY_7_1_G6_SUCCESSOR_P1R = {
     "path": "evidence/epic7/7.1-p1r-source-only-d29c3433.json",
     "sha256": "2d2b26a58ec695c0b6796a0ad821539dfffe658e912736509f0147d0753a1028",
 }
+STORY_7_1_G6_MERGE_SIGN_OFF = {
+    "path": "evidence/epic7/7.1-g6-sign-off-50646958446.json",
+    "sha256": "16af93c50f8e45b2b26d726a946233eac7e11f20e1b2e487875b172c262a5354",
+}
+STORY_7_1_G6_MERGE_P1R = {
+    "path": "evidence/epic7/7.1-p1r-source-only-ea27e0ac.json",
+    "sha256": "74cc944acf4f26cfc45154217304ed74db0ab8a6a47cc7d32289f744d85d1fb8",
+}
 STORY_7_1_G6_SUCCESSOR_P1R_ROLES = (
     "eventStoreOwner",
     "buildsOwner",
@@ -639,14 +647,55 @@ def _validate_story_7_1_governed(
     if governed.get("sign_off") == STORY_7_1_G6_SIGN_OFF:
         return (_validate_story_7_1_legacy_candidate(governed, p1r, artifacts_root, context),)
 
-    if governed.get("sign_off") != STORY_7_1_G6_SUCCESSOR_SIGN_OFF:
+    # Bind each revision to its own receipts, even when the selection and gitlinks match.
+    primary = dict(governed)
+    preserved = primary.pop("preserved_candidates", None)
+    if primary.get("sign_off") == STORY_7_1_G6_MERGE_SIGN_OFF:
+        if not isinstance(preserved, list) or len(preserved) != 2:
+            raise GuardViolation(f"{context} must preserve the accepted 5a42aabc and d29c3433 G-6 candidates")
+        previous, legacy = preserved
+        merge = _validate_story_7_1_successor_candidate(
+            primary, STORY_7_1_G6_MERGE_SIGN_OFF, STORY_7_1_G6_MERGE_P1R, resolved_root, context
+        )
+        candidates = [merge]
+    elif primary.get("sign_off") == STORY_7_1_G6_SUCCESSOR_SIGN_OFF:
+        # The previous ledger can still authorize its two original revisions only.
+        if not isinstance(preserved, list) or len(preserved) != 1:
+            raise GuardViolation(f"{context} must preserve the accepted 5a42aabc G-6 candidate")
+        previous, legacy = primary, preserved[0]
+        candidates = []
+    else:
         raise GuardViolation(f"{context} requires matching G-6 sign-off for an accepted candidate")
-    receipt = _read_digest_bound_artifact(
-        governed["sign_off"], artifacts_root, f"{context} successor G-6 sign-off"
-    )
+
+    candidates.append(_validate_story_7_1_successor_candidate(
+        _mapping(previous, f"{context} d29c3433 candidate"),
+        STORY_7_1_G6_SUCCESSOR_SIGN_OFF, STORY_7_1_G6_SUCCESSOR_P1R, resolved_root, context,
+    ))
+    candidates.append(_validate_story_7_1_legacy_candidate(
+        _mapping(legacy, f"{context} preserved candidate"), p1r, artifacts_root, f"{context} preserved candidate"
+    ))
+    return tuple(candidates)
+
+
+def _validate_story_7_1_successor_candidate(
+    entry: dict[str, Any],
+    sign_off: dict[str, str],
+    matching_p1r: dict[str, str],
+    resolved_root: Path,
+    context: str,
+) -> dict[str, Any]:
+    artifacts_root = resolved_root / P2_ARTIFACTS_DIR
+    if entry.get("sign_off") != sign_off:
+        raise GuardViolation(f"{context} requires matching G-6 sign-off for an accepted candidate")
+    if entry.get("selection") != STORY_7_1_G6_SUCCESSOR_SELECTION:
+        raise GuardViolation(f"{context} successor selection differs from the accepted input")
+    if entry.get("matching_p1r") != matching_p1r:
+        raise GuardViolation(f"{context} matching source-only P1R differs from the accepted input")
+
+    receipt = _read_digest_bound_artifact(sign_off, artifacts_root, f"{context} successor G-6 sign-off")
     candidate = json.loads(receipt, object_pairs_hook=_unique_json_object)["candidate"]
     selection_bytes = _read_digest_bound_artifact(
-        governed.get("selection"), resolved_root, f"{context} successor selection"
+        STORY_7_1_G6_SUCCESSOR_SELECTION, resolved_root, f"{context} successor selection"
     )
     selection = json.loads(selection_bytes, object_pairs_hook=_unique_json_object)
     policy_bytes = _read_digest_bound_artifact(
@@ -654,32 +703,16 @@ def _validate_story_7_1_governed(
     )
     policy = json.loads(policy_bytes, object_pairs_hook=_unique_json_object)
     successor_p1r_bytes = _read_digest_bound_artifact(
-        governed.get("matching_p1r"), artifacts_root, f"{context} matching source-only P1R"
+        matching_p1r, artifacts_root, f"{context} matching source-only P1R"
     )
-
-    if (
-        governed.get("selection") != STORY_7_1_G6_SUCCESSOR_SELECTION
-        or governed.get("matching_p1r") != STORY_7_1_G6_SUCCESSOR_P1R
-    ):
-        raise GuardViolation(f"{context} ledger differs from the accepted G-6 successor inputs")
-
-    preserved_entries = governed.get("preserved_candidates")
-    if not isinstance(preserved_entries, list) or len(preserved_entries) != 1:
-        raise GuardViolation(f"{context} must preserve the accepted 5a42aabc G-6 candidate")
-    preserved_entry = _mapping(preserved_entries[0], f"{context} preserved candidate")
-    preserved_candidate = _validate_story_7_1_legacy_candidate(
-        preserved_entry, p1r, artifacts_root, f"{context} preserved candidate"
-    )
-
-    if governed != {
+    if entry != {
         "status": "candidate-only",
         "matching_g6": "accepted-exact-candidate",
         "dapr_runtime_version": candidate["daprRuntime"],
         "projects_revision": candidate["projectsRevision"],
         "selection": STORY_7_1_G6_SUCCESSOR_SELECTION,
-        "matching_p1r": STORY_7_1_G6_SUCCESSOR_P1R,
-        "sign_off": STORY_7_1_G6_SUCCESSOR_SIGN_OFF,
-        "preserved_candidates": [preserved_entry],
+        "matching_p1r": matching_p1r,
+        "sign_off": sign_off,
     }:
         raise GuardViolation(f"{context} ledger differs from the accepted G-6 successor candidate")
 
@@ -701,8 +734,8 @@ def _validate_story_7_1_governed(
         or selection.get("archives", {}).get("authority", {}).get("sha256") != candidate["archiveAuthoritySha256"]
         or candidate.get("selectionPath") != STORY_7_1_G6_SUCCESSOR_SELECTION["path"]
         or candidate.get("selectionSha256") != STORY_7_1_G6_SUCCESSOR_SELECTION["sha256"]
-        or candidate.get("matchingP1r", {}).get("path") != STORY_7_1_G6_SUCCESSOR_P1R["path"]
-        or candidate.get("matchingP1r", {}).get("sha256") != STORY_7_1_G6_SUCCESSOR_P1R["sha256"]
+        or candidate.get("matchingP1r", {}).get("path") != matching_p1r["path"]
+        or candidate.get("matchingP1r", {}).get("sha256") != matching_p1r["sha256"]
         or policy.get("approval", {}).get("tupleSha256") != candidate["tupleSha256"]
         or policy.get("tuple", {}).get("daprRuntime") != candidate["daprRuntime"]
         or policy.get("tuple", {}).get("daprCli") != candidate["daprCli"]
@@ -711,7 +744,7 @@ def _validate_story_7_1_governed(
         raise GuardViolation(f"{context} successor G-6 candidate differs from its selection or policy")
 
     _validate_story_7_1_successor_p1r(successor_p1r_bytes, candidate, selection, context)
-    return (candidate, preserved_candidate)
+    return candidate
 
 
 def _checkout_git(checkout: Path, *args: str) -> str:
@@ -1358,8 +1391,10 @@ def _validate_optional_readiness_metadata(
                 if (field in g6 or governed_g6_accepted) and g6.get(field) != expected:
                     disposition = expected if governed_g6_accepted else "matching G-6 pending"
                     raise GuardViolation(f"qualification_gates.G-6.{field} must record {disposition}")
-            for field in ("current_candidate_usable", "current_checkout_usable"):
-                require_flag(g6, field, False, "qualification_gates.G-6")
+            require_flag(g6, "current_candidate_usable", False, "qualification_gates.G-6")
+            if governed_g6_accepted or "current_checkout_usable" in g6:
+                if g6.get("current_checkout_usable") is not False:
+                    raise GuardViolation("qualification_gates.G-6.current_checkout_usable must be false")
 
     if "p1r_current_revalidation" not in sprint:
         return

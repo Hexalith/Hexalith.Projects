@@ -11,7 +11,7 @@ after = ["6.7"]
 hitl = false
 references = ["Acceptance criteria — _bmad-output/planning-artifacts/epics.md#story-71-activate-a-project-with-exactly-one-authorized-folder", "Final v6 status evidence — _bmad-output/implementation-artifacts/sprint-status.yaml", "Build/work-package record — _bmad-output/implementation-artifacts/7-1-p2-owner-scope-proposals.md", "Build/work-package record — _bmad-output/implementation-artifacts/spec-7-1-activate-a-project-with-exactly-one-authorized-folder-2.md", "Build/work-package record — _bmad-output/implementation-artifacts/spec-7-1-activate-a-project-with-exactly-one-authorized-folder.md", "Build/work-package record — _bmad-output/implementation-artifacts/spec-7-1-p1-qualify-projects-creation-contracts.md", "Build/work-package record — _bmad-output/implementation-artifacts/spec-7-1-p2-qualify-durable-task-and-folder-provisioning.md", "Evidence row fr-1 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Evidence row fr-19 — _bmad-output/planning-artifacts/implementation-readiness-traceability-matrix.yaml", "Prerequisites and deferred gates — _bmad-output/implementation-artifacts/deferred-work.md"]
 v6_key = "7-1-activate-a-project-with-exactly-one-authorized-folder"
-unknown = "Governed entry is bound to exact qualified sources d29c3433 (Dapr 1.19.3) and preserved 5a42aabc (Dapr 1.19.2); later main commits do not inherit acceptance. Check a clean qualified checkout with the Projects start guard."
+unknown = "Governed entry requires the Projects start guard on the exact clean checkout and its qualified pins. Accepted sources are ea27e0ac and d29c3433 (Dapr 1.19.3) and 5a42aabc (Dapr 1.19.2). Later commits do not inherit acceptance."
 
 [[entry]]
 id = 2
