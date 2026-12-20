@@ -13,8 +13,10 @@ namespace Hexalith.Projects.SdkWriter.Commands;
 /// <param name="FolderClaimGeneration">The optional AD-35 claim generation held when abandoning.</param>
 /// <param name="ReasonCode">The Safe Metadata abandonment reason code.</param>
 /// <param name="TaskStepKey">The deterministic Durable Task step key.</param>
+/// <param name="ExpectedProjectVersion">Optional Project stream version required for a new abandonment.</param>
 public sealed record AbandonProjectCreation(
     string? FolderId,
     long? FolderClaimGeneration,
     string ReasonCode,
-    string TaskStepKey);
+    string TaskStepKey,
+    long? ExpectedProjectVersion = null);

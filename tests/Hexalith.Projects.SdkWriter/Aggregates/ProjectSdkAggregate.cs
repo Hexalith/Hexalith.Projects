@@ -269,6 +269,11 @@ public sealed class ProjectSdkAggregate : EventStoreAggregate<ProjectSdkState>
             return Rejection(envelope, ProjectResultCode.ValidationFailed, nameof(command.FolderClaimGeneration), nameof(ContractCreateProject));
         }
 
+        if (command.ExpectedProjectVersion is < 0)
+        {
+            return Rejection(envelope, ProjectResultCode.ValidationFailed, nameof(command.ExpectedProjectVersion), nameof(ContractCreateProject));
+        }
+
         string fingerprint = ComputeAbandonmentFingerprint(
             canonicalFolderId,
             command.FolderClaimGeneration,
@@ -282,6 +287,13 @@ public sealed class ProjectSdkAggregate : EventStoreAggregate<ProjectSdkState>
             return Rejection(envelope, ProjectResultCode.TenantMismatch, null, nameof(ContractCreateProject));
         }
 
+        if (state is not null && state.AppliedTaskSteps.TryGetValue(command.TaskStepKey, out string? priorStepFingerprint))
+        {
+            return string.Equals(priorStepFingerprint, fingerprint, StringComparison.Ordinal)
+                ? DomainResult.NoOp()
+                : Rejection(envelope, ProjectResultCode.IdempotencyConflict, nameof(command.TaskStepKey), nameof(ContractCreateProject));
+        }
+
         if (domainState.IdempotencyFingerprints.TryGetValue(envelope.MessageId, out string? priorFingerprint))
         {
             return string.Equals(priorFingerprint, fingerprint, StringComparison.Ordinal)
@@ -289,11 +301,10 @@ public sealed class ProjectSdkAggregate : EventStoreAggregate<ProjectSdkState>
                 : Rejection(envelope, ProjectResultCode.IdempotencyConflict, null, nameof(ContractCreateProject));
         }
 
-        if (state is not null && state.AppliedTaskSteps.TryGetValue(command.TaskStepKey, out string? priorStepFingerprint))
+        long currentVersion = state?.Version ?? 0;
+        if (command.ExpectedProjectVersion is { } expectedVersion && expectedVersion != currentVersion)
         {
-            return string.Equals(priorStepFingerprint, fingerprint, StringComparison.Ordinal)
-                ? DomainResult.NoOp()
-                : Rejection(envelope, ProjectResultCode.IdempotencyConflict, nameof(command.TaskStepKey), nameof(ContractCreateProject));
+            return Rejection(envelope, ProjectResultCode.StateTransitionInvalid, nameof(command.ExpectedProjectVersion), nameof(ContractCreateProject));
         }
 
         if (domainState.IsCreated)

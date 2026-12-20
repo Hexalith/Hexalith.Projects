@@ -94,10 +94,24 @@ public sealed class Story71WorkflowAndRecoveryTests
         retry.ProjectId.ShouldBe(res.ProjectId);
         retry.FolderId.ShouldBe(res.FolderId);
 
-        // Changed payload for same idempotency key conflicts (409).
-        ProjectCreationWorkflowResult conflict = await h.Workflow.CreateProjectAsync(req with { Name = "Different Name" }, ct);
-        conflict.Status.ShouldBe(ProjectCreationWorkflowStatus.Conflict);
-        conflict.HttpStatusCode.ShouldBe(409);
+        // A changed request cannot recover the identifiers from the original admission.
+        ProjectCreationRequest changed = req with { Name = "Different Name" };
+        ProjectCreationWorkflowResult expected = new(
+            ProjectCreationWorkflowStatus.Conflict,
+            409,
+            ReasonCode: "idempotency_conflict");
+        (await h.Workflow.CreateProjectAsync(changed, ct)).ShouldBe(expected);
+        ProjectCreationAuditEntry conflictAudit = h.AuditSink.Entries.Last();
+        conflictAudit.Outcome.ShouldBe(ProjectCreationWorkflowStatus.Conflict);
+        conflictAudit.TaskId.ShouldBeNull();
+
+        (await h.Workflow.ResumeTaskAsync(res.TaskId!, changed, ct)).ShouldBe(expected);
+        h.AuditSink.Entries.Last().TaskId.ShouldBe(res.TaskId);
+
+        (await h.Workflow.ResumeTaskAsync(res.TaskId!, changed with { TenantId = "tenant-foreign" }, ct)).ShouldBe(expected);
+        ProjectCreationAuditEntry foreignAudit = h.AuditSink.Entries.Last();
+        foreignAudit.TenantId.ShouldBeEmpty();
+        foreignAudit.TaskId.ShouldBeNull();
     }
 
     [Fact]

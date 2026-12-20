@@ -194,11 +194,7 @@ public sealed partial class FolderFirstProjectCreationWorkflow
         {
             if (!string.Equals(existing.Task.RequestSha256, preCheck.RequestSha256, StringComparison.Ordinal))
             {
-                ProjectCreationWorkflowResult conflict = new(
-                    ProjectCreationWorkflowStatus.Conflict,
-                    409,
-                    TaskId: existing.Task.TaskId,
-                    ReasonCode: "idempotency_conflict");
+                ProjectCreationWorkflowResult conflict = IdempotencyConflict();
                 await EmitResultAuditAsync(
                     request.TenantId,
                     request.CallerClass,
@@ -311,10 +307,7 @@ public sealed partial class FolderFirstProjectCreationWorkflow
 
         if (admissionResult.Outcome == DurableTaskAdmissionOutcome.Conflict)
         {
-            ProjectCreationWorkflowResult admissionConflict = new(
-                ProjectCreationWorkflowStatus.Conflict,
-                409,
-                ReasonCode: "idempotency_conflict");
+            ProjectCreationWorkflowResult admissionConflict = IdempotencyConflict();
             await EmitResultAuditAsync(
                 request.TenantId,
                 request.CallerClass,
@@ -476,11 +469,7 @@ public sealed partial class FolderFirstProjectCreationWorkflow
 
             if (!string.Equals(eval.RequestSha256, persisted.Task.RequestSha256, StringComparison.Ordinal))
             {
-                ProjectCreationWorkflowResult conflict = new(
-                    ProjectCreationWorkflowStatus.Conflict,
-                    409,
-                    TaskId: taskId,
-                    ReasonCode: "idempotency_conflict");
+                ProjectCreationWorkflowResult conflict = IdempotencyConflict();
                 await EmitResultAuditAsync(
                     sameTenant ? meta.TenantId : string.Empty,
                     retryRequest.CallerClass,
@@ -1618,7 +1607,12 @@ public sealed partial class FolderFirstProjectCreationWorkflow
                 return AbandonmentFenceOutcome.Abandoned;
             }
 
-            AbandonProjectCreation command = new(folderId, claimGeneration, reasonCode, abandonStepKey);
+            AbandonProjectCreation command = new(
+                folderId,
+                claimGeneration,
+                reasonCode,
+                abandonStepKey,
+                ExpectedProjectVersion: stream.Version);
             CommandEnvelope envelope = BuildEnvelope(
                 meta.TenantId,
                 ProjectSdkAggregate.DomainName,
@@ -2006,6 +2000,9 @@ public sealed partial class FolderFirstProjectCreationWorkflow
             && !result.InheritOrganizationPermissions
             && !result.WorkloadHasFolderAuthority
             && !string.IsNullOrWhiteSpace(result.FolderId);
+
+    private static ProjectCreationWorkflowResult IdempotencyConflict()
+        => new(ProjectCreationWorkflowStatus.Conflict, 409, ReasonCode: "idempotency_conflict");
 
     private static ProjectCreationWorkflowResult FromAdmissionDecision(ProjectCreationAdmissionDecision decision)
         => decision.Outcome switch

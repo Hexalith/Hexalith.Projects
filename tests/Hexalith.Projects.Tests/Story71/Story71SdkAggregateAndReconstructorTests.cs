@@ -677,6 +677,75 @@ public sealed class Story71SdkAggregateAndReconstructorTests
             .RejectedField.ShouldBe(nameof(CreateBoundProject.ExpectedProjectVersion));
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task AbandonProjectCreation_RejectsInvalidOrMismatchedVersion(long expectedVersion)
+    {
+        IDomainProcessor processor = new ProjectSdkAggregate(new Story71ManualTimeProvider(BaseTime));
+        ProjectSdkState state = new();
+        state.Apply(new ProjectCreationRejected(TenantA, ReferenceState.InvalidReference, "name", "c0", new ProjectId(ProjectIdA)));
+        AbandonProjectCreation command = new(FolderIdA, 1, "cancelled", "t1/abandon", expectedVersion);
+
+        DomainResult result = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(AbandonProjectCreation), command, "m-abandon"),
+            state);
+
+        result.IsRejection.ShouldBeTrue();
+        ProjectCreationRejected rejection = result.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>();
+        rejection.Reason.ShouldBe(ReferenceState.InvalidReference);
+        rejection.RejectedField.ShouldBe(nameof(AbandonProjectCreation.ExpectedProjectVersion));
+        state.Version.ShouldBe(1);
+        state.DomainState.IsCreationAbandoned.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task AbandonProjectCreation_ResolvesStepBeforeMessageAndVersion()
+    {
+        IDomainProcessor processor = new ProjectSdkAggregate(new Story71ManualTimeProvider(BaseTime));
+        ProjectSdkState state = new();
+        state.Apply(new ProjectCreationRejected(TenantA, ReferenceState.InvalidReference, "name", "c0", new ProjectId(ProjectIdA)));
+        AbandonProjectCreation command = new(FolderIdA, 1, "cancelled", "t1/abandon", ExpectedProjectVersion: 1);
+        DomainResult committed = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(AbandonProjectCreation), command, "m-original"),
+            state);
+        committed.IsSuccess.ShouldBeTrue();
+        state.Apply(committed.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationAbandoned>());
+
+        // The committed step wins even when the previous expected version is now stale.
+        DomainResult replay = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(AbandonProjectCreation), command, "m-retry"),
+            state);
+        replay.IsNoOp.ShouldBeTrue();
+        replay.Events.ShouldBeEmpty();
+
+        // A malformed version is invalid even for a known step.
+        AbandonProjectCreation invalid = command with { ExpectedProjectVersion = -1 };
+        DomainResult invalidReplay = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(AbandonProjectCreation), invalid, "m-original"),
+            state);
+        invalidReplay.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>()
+            .RejectedField.ShouldBe(nameof(AbandonProjectCreation.ExpectedProjectVersion));
+
+        AbandonProjectCreation changed = command with { ReasonCode = "authority_revoked" };
+        DomainResult stepConflict = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(AbandonProjectCreation), changed, "m-original"),
+            state);
+        ProjectCreationRejected step = stepConflict.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>();
+        step.Reason.ShouldBe(ReferenceState.Conflict);
+        step.RejectedField.ShouldBe(nameof(AbandonProjectCreation.TaskStepKey));
+
+        AbandonProjectCreation otherStep = command with { TaskStepKey = "t2/abandon" };
+        DomainResult messageConflict = await processor.ProcessAsync(
+            Envelope("projects", ProjectIdA, nameof(AbandonProjectCreation), otherStep, "m-original"),
+            state);
+        ProjectCreationRejected message = messageConflict.Events.ShouldHaveSingleItem().ShouldBeOfType<ProjectCreationRejected>();
+        message.Reason.ShouldBe(ReferenceState.Conflict);
+        message.RejectedField.ShouldBeNull();
+        state.Version.ShouldBe(2);
+    }
+
     private static ProjectCreationRequest Req(
         string tenantId = TenantA,
         string actorId = "actor-1",
