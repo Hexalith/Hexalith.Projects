@@ -8,7 +8,7 @@
     <!-- Package mode uses the same released SDK as the PackageMode EventStore checkout. -->
     <HexalithEventStoreVersion Condition="'$(UseHexalithProjectReferences)' != 'true' and '$(HexalithEventStoreVersion)' == ''">7.5.1</HexalithEventStoreVersion>
     <!-- The released McpCli package is newer than the shared Builds catalog. -->
-    <HexalithMcpCliVersion Condition="'$(UseHexalithProjectReferences)' != 'true' and '$(HexalithMcpCliVersion)' == ''">6.0.3</HexalithMcpCliVersion>
+    <HexalithMcpCliVersion Condition="'$(Hexalith1BuildPackageProps)' == '' and '$(Hexalith2BuildPackageProps)' == '' and '$(UseHexalithProjectReferences)' != 'true' and '$(HexalithMcpCliVersion)' == ''">6.0.3</HexalithMcpCliVersion>
     <!-- Define paths of the Hexalith packages props. -->
     <Hexalith1BuildPackageProps>$(MSBuildThisFileDirectory)references/Hexalith.Builds/Props/Directory.Packages.props</Hexalith1BuildPackageProps>
     <Hexalith2BuildPackageProps>$(MSBuildThisFileDirectory)../Hexalith.Builds/Props/Directory.Packages.props</Hexalith2BuildPackageProps>
@@ -20,7 +20,10 @@
   <Import Project="$(Hexalith3BuildPackageProps)" Condition="'$(HexalithVersionsLoaded)' != 'true'" />
   <ItemGroup>
     <!-- Resolves GHSA-jhxf-6qff-p2jg (NU1903) in transitive Microsoft.Bcl.Cryptography 11.0.0. -->
-    <PackageVersion Remove="Microsoft.Bcl.Cryptography" />
-    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1"
+                    Condition="'@(PackageVersion->WithMetadataValue('Identity', 'Microsoft.Bcl.Cryptography'))' == ''" />
+    <PackageVersion Update="Microsoft.Bcl.Cryptography">
+      <Version Condition="'%(PackageVersion.Version)' == '11.0.0'">11.0.1</Version>
+    </PackageVersion>
   </ItemGroup>
 </Project>
