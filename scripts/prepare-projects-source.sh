@@ -17,9 +17,9 @@ projects_prepare_source() {
     local mapper_repo="$workspace/debug-mapper"
     local mapper_project="src/libraries/Hexalith.Builds.Module.Cli/Hexalith.Builds.Module.Cli.csproj"
     local mapper="src/libraries/Hexalith.Builds.Module.Cli/bin/Release/net11.0/Hexalith.Builds.Module.Cli.dll"
-    # This Builds revision fixes per-item root binding in a source workspace.
+    # Builds v6.23.2 includes the per-item root binding fix and YamlDotNet 18.1.2.
     # It runs the mapper only. The Projects gitlinks still select all build inputs.
-    local mapper_revision="d21f03d7fcdefef8bdea2885e4dae435b06ac0a7"
+    local mapper_revision="7077a301e6156e21f0f5fdf74d9cc3c6e8a2ac73"
 
     git -c submodule.recurse=false clone --quiet --shared --no-checkout -- "$builds" "$mapper_repo" || return 1
     if ! git -C "$mapper_repo" cat-file -e "$mapper_revision^{commit}" 2>/dev/null; then

@@ -27,7 +27,7 @@
         "Hexalith.EventStore.Contracts": "7.5.1",
         "ByteAether.Ulid": "1.4.2",
         "Hexalith.Commons.UniqueIds": "3.0.9",
-        "Hexalith.McpCli.Abstractions": "6.0.1"
+        "Hexalith.McpCli.Abstractions": "6.0.3"
       },
       "probe": "using Hexalith.Projects.Contracts.Identifiers;\nConsole.WriteLine(new ProjectId(\"01HZ9K8YQ3W6V2N4R7T5P0X1AB\").Value);\n"
     },
@@ -54,7 +54,7 @@
         "Hexalith.EventStore.Contracts": "7.5.1",
         "Microsoft.Extensions.Configuration": "11.0.0",
         "Microsoft.Extensions.Configuration.Binder": "11.0.0",
-        "Hexalith.McpCli.Abstractions": "6.0.1"
+        "Hexalith.McpCli.Abstractions": "6.0.3"
       },
       "probe": "using Hexalith.Projects;\nConsole.WriteLine(ProjectsModule.Name);\n"
     },
@@ -73,7 +73,7 @@
         "ByteAether.Ulid": "1.4.2",
         "Hexalith.Commons.UniqueIds": "3.0.9",
         "Hexalith.EventStore.Contracts": "7.5.1",
-        "Hexalith.McpCli.Abstractions": "6.0.1"
+        "Hexalith.McpCli.Abstractions": "6.0.3"
       },
       "probe": "using Hexalith.Projects.Client;\nConsole.WriteLine(ProjectsClientOptions.DefaultConfigurationSectionName);\n"
     },
@@ -91,7 +91,7 @@
         "Microsoft.Extensions.Configuration": "11.0.0",
         "Microsoft.Extensions.Configuration.Binder": "11.0.0",
         "Microsoft.Extensions.Options.ConfigurationExtensions": "11.0.0",
-        "Hexalith.McpCli.Abstractions": "6.0.1"
+        "Hexalith.McpCli.Abstractions": "6.0.3"
       },
       "probe": "using Hexalith.Projects.Testing;\nConsole.WriteLine(ProjectsTestingMarker.Name);\n"
     },

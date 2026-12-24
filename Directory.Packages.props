@@ -4,9 +4,11 @@
     <!-- Story 1.17: consume the released PD10 v2 Client/Contracts pair together. -->
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
     <!-- Local fixture tooling uses released Builds packages. Hosted G-6 has its own execution pin. -->
-    <HexalithBuildsModuleCliVersion>6.21.0</HexalithBuildsModuleCliVersion>
+    <HexalithBuildsModuleCliVersion>6.23.2</HexalithBuildsModuleCliVersion>
     <!-- Package mode uses the same released SDK as the PackageMode EventStore checkout. -->
     <HexalithEventStoreVersion Condition="'$(UseHexalithProjectReferences)' != 'true' and '$(HexalithEventStoreVersion)' == ''">7.5.1</HexalithEventStoreVersion>
+    <!-- The released McpCli package is newer than the shared Builds catalog. -->
+    <HexalithMcpCliVersion Condition="'$(UseHexalithProjectReferences)' != 'true' and '$(HexalithMcpCliVersion)' == ''">6.0.3</HexalithMcpCliVersion>
     <!-- Define paths of the Hexalith packages props. -->
     <Hexalith1BuildPackageProps>$(MSBuildThisFileDirectory)references/Hexalith.Builds/Props/Directory.Packages.props</Hexalith1BuildPackageProps>
     <Hexalith2BuildPackageProps>$(MSBuildThisFileDirectory)../Hexalith.Builds/Props/Directory.Packages.props</Hexalith2BuildPackageProps>
