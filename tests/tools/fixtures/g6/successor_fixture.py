@@ -59,6 +59,8 @@ class HostedFixture:
         workflow = root / ".github/workflows/ci.yml"
         workflow.parent.mkdir(parents=True)
         workflow.write_bytes((PROJECT / ".github/workflows/ci.yml").read_bytes())
+        release = workflow.with_name("release.yml")
+        release.write_bytes((PROJECT / ".github/workflows/release.yml").read_bytes())
         builds, platform = root / s.BUILDS, root / s.PLATFORM
         for path in (builds, platform, root / s.EVENTSTORE, root / (s.EVENTSTORE + ".PackageMode")):
             repo(path)

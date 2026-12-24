@@ -179,6 +179,80 @@ class GovernedCISelectionTests(unittest.TestCase):
             manager.start()
             self.addCleanup(manager.stop)
 
+    def hosted_route(self, scope, event):
+        from run_g6_current import CURRENT_API
+        from tests.tools.fixtures.g6.successor_fixture import HostedFixture
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        f = HostedFixture(Path(temporary.name), CURRENT_API, selection_edit=lambda data: data.update(
+            schema="hexalith.projects.g6-successor-selection.v2", executionScope=scope, executionEvent=event))
+        f.external["executionScope"] = scope
+        f.env.update(GITHUB_EVENT_NAME=event, GITHUB_JOB="release" if scope == "release" else "g6-current",
+                     GITHUB_WORKFLOW_REF=f"Hexalith/Hexalith.Projects/.github/workflows/{scope}.yml@refs/heads/main")
+        f.reencode()
+        return f
+
+    def test_automatic_ci_and_release_seal_separate_inputs(self):
+        for scope, event in (("ci", "push"), ("ci", "schedule"), ("release", "workflow_dispatch")):
+            with self.subTest(scope=scope, event=event):
+                f = self.hosted_route(scope, event)
+                admission = f.admit(scope=scope, event=event)
+                self.assertEqual(scope, admission.binding()["executionScope"])
+                prefix = "g6-release" if scope == "release" else "g6-current"
+                self.assertEqual(f"{prefix}-{f.head}-42-1", admission.hosted["artifactName"])
+                args = ["--event", event, "--execution-scope", scope, "--output", str(f.output),
+                        "--policy", self.policy, "--successor-selection", self.selector]
+                with patch.object(GATE, "ROOT", f.root), patch.dict(os.environ, f.env):
+                    for phase in ("prepare", "catalog"):
+                        self.assertEqual(0, GATE.main([*args, "--phase", phase]))
+                    GATE.successor.bind_preparation(f.root, f.output, admission)
+                    if scope == "release":
+                        real_run = subprocess.run
+
+                        def audit(command, **kwargs):
+                            if command[0] == "git":
+                                return real_run(command, **kwargs)
+                            self.assertIn("audit", command)
+                            f.write("current-audit.json", f.audit)
+                            return subprocess.CompletedProcess(command, 0)
+
+                        with patch.object(GATE.subprocess, "run", side_effect=audit):
+                            self.assertEqual(0, GATE.main([*args, "--phase", "audit"]))
+                            f.audit.update(tupleApproved=False, issues=["dependency mismatch"])
+                            self.assertEqual(1, GATE.main([*args, "--phase", "audit"]))
+                        self.assertEqual(1, GATE.main(args), "release must use the dedicated runner")
+
+    def test_manual_approval_cannot_authorize_push_and_push_cannot_authorize_schedule(self):
+        for f, event in ((self.fixture, "push"), (self.hosted_route("ci", "push"), "schedule")):
+            f.env["GITHUB_EVENT_NAME"] = event
+            with self.subTest(event=event), self.assertRaises(GATE.successor.AdmissionError):
+                f.admit(event=event)
+
+    def test_release_refuses_ci_approval_or_wrong_host(self):
+        f = self.hosted_route("release", "workflow_dispatch")
+        for field, value in (("GITHUB_JOB", "g6-current"), ("GITHUB_EVENT_NAME", "push"),
+                             ("GITHUB_REF_PROTECTED", "false"),
+                             ("GITHUB_WORKFLOW_REF", self.fixture.env["GITHUB_WORKFLOW_REF"])):
+            with self.subTest(field=field), patch.dict(f.env, {field: value}), self.assertRaises(GATE.successor.AdmissionError):
+                f.admit(scope="release")
+        f.external["executionScope"] = "ci"
+        f.reencode()
+        with self.assertRaisesRegex(GATE.successor.AdmissionError, "does not grant"):
+            f.admit(scope="release")
+
+    def test_release_validation_requires_fresh_release_evidence(self):
+        import run_g6_current as runner
+
+        f = self.hosted_route("release", "workflow_dispatch")
+        admission = f.admit(scope="release")
+        f.write("result.json", {"synthetic": True})
+        with patch.object(runner, "ROOT", f.root), patch.object(runner.CURRENT_API, "validate") as pinned, \
+             patch.object(runner, "support_selectors", return_value=[]), patch.object(runner.successor, "validate_retained") as retained:
+            runner.validate_successor(f.output, admission)
+        pinned.assert_called_once_with(f.root, admission.policy_path, f.output / "result.json", release=True)
+        retained.assert_called_once()
+
     def test_prepare_restore_catalog_audit_run_and_validate_share_one_policy(self):
         f = self.fixture
         job_outputs = f.output / "step-outputs"

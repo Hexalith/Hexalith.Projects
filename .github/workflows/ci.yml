@@ -191,8 +191,15 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       G6_OUTPUT: .g6-current-evidence/ci-${{ github.run_id }}-${{ github.run_attempt }}
-      G6_SELECTION: ${{ inputs.g6-successor-selection }}
-      G6_DEFAULT_POLICY: tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json
+      G6_SELECTION: >-
+        ${{ github.event_name == 'workflow_dispatch' && inputs.g6-successor-selection ||
+            github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.G6_PUSH_SELECTION ||
+            github.ref == 'refs/heads/main' && github.event_name == 'schedule' && vars.G6_SCHEDULE_SELECTION || '' }}
+      G6_INPUT_PREFIX: >-
+        ${{ github.event_name == 'workflow_dispatch' && 'G6_SUCCESSOR' ||
+            github.ref == 'refs/heads/main' && github.event_name == 'push' && 'G6_PUSH' ||
+            github.ref == 'refs/heads/main' && github.event_name == 'schedule' && 'G6_SCHEDULE' || '' }}
+      G6_DEFAULT_POLICY: tools/qualification/g6-current-policy-2026-12-24-dapr-runtime-1193.json
     steps:
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -207,12 +214,12 @@ jobs:
         id: g6-selection
         shell: bash
         env:
-          G6_SUCCESSOR_ADMISSION: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_ADMISSION || '' }}
-          G6_SUCCESSOR_P1R_B64: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_P1R_B64 || '' }}
+          G6_SUCCESSOR_ADMISSION: ${{ env.G6_INPUT_PREFIX && vars[format('{0}_ADMISSION', env.G6_INPUT_PREFIX)] || '' }}
+          G6_SUCCESSOR_P1R_B64: ${{ env.G6_INPUT_PREFIX && vars[format('{0}_P1R_B64', env.G6_INPUT_PREFIX)] || '' }}
         run: |
           set -euo pipefail
           args=()
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ -n "$G6_SELECTION" || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             args+=(--successor-selection "$G6_SELECTION")
           else
             args+=(--policy "$G6_DEFAULT_POLICY")
@@ -255,8 +262,8 @@ jobs:
         shell: bash
         env:
           G6_POLICY: ${{ steps.g6-selection.outputs.policy }}
-          G6_SUCCESSOR_ADMISSION: ${{ vars.G6_SUCCESSOR_ADMISSION }}
-          G6_SUCCESSOR_P1R_B64: ${{ vars.G6_SUCCESSOR_P1R_B64 }}
+          G6_SUCCESSOR_ADMISSION: ${{ env.G6_INPUT_PREFIX && vars[format('{0}_ADMISSION', env.G6_INPUT_PREFIX)] || '' }}
+          G6_SUCCESSOR_P1R_B64: ${{ env.G6_INPUT_PREFIX && vars[format('{0}_P1R_B64', env.G6_INPUT_PREFIX)] || '' }}
         run: |
           python3 tests/tools/run_g6_ci_gate.py --event "$GITHUB_EVENT_NAME" --output "$G6_OUTPUT" \
             --phase catalog --policy "$G6_POLICY" --successor-selection "$G6_SELECTION"
@@ -338,12 +345,12 @@ jobs:
         env:
           G6_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           G6_POLICY: ${{ steps.g6-selection.outputs.policy }}
-          G6_SUCCESSOR_ADMISSION: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_ADMISSION || '' }}
-          G6_SUCCESSOR_P1R_B64: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_P1R_B64 || '' }}
+          G6_SUCCESSOR_ADMISSION: ${{ env.G6_INPUT_PREFIX && vars[format('{0}_ADMISSION', env.G6_INPUT_PREFIX)] || '' }}
+          G6_SUCCESSOR_P1R_B64: ${{ env.G6_INPUT_PREFIX && vars[format('{0}_P1R_B64', env.G6_INPUT_PREFIX)] || '' }}
         run: |
           set -euo pipefail
           args=()
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ -n "$G6_SELECTION" || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             args+=(--successor-selection "$G6_SELECTION")
           fi
           python3 tests/tools/run_g6_ci_gate.py --event "$GITHUB_EVENT_NAME" --output "$G6_OUTPUT" \
@@ -358,12 +365,12 @@ jobs:
         env:
           G6_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           G6_POLICY: ${{ steps.g6-selection.outputs.policy }}
-          G6_SUCCESSOR_ADMISSION: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_ADMISSION || '' }}
-          G6_SUCCESSOR_P1R_B64: ${{ github.event_name == 'workflow_dispatch' && vars.G6_SUCCESSOR_P1R_B64 || '' }}
+          G6_SUCCESSOR_ADMISSION: ${{ env.G6_INPUT_PREFIX && vars[format('{0}_ADMISSION', env.G6_INPUT_PREFIX)] || '' }}
+          G6_SUCCESSOR_P1R_B64: ${{ env.G6_INPUT_PREFIX && vars[format('{0}_P1R_B64', env.G6_INPUT_PREFIX)] || '' }}
         run: |
           set -euo pipefail
           args=()
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ -n "$G6_SELECTION" || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             args+=(--successor-selection "$G6_SELECTION")
           fi
           python3 tests/tools/run_g6_ci_gate.py --event "$GITHUB_EVENT_NAME" --base-sha "$G6_BASE_SHA" \

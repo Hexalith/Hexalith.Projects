@@ -88,6 +88,8 @@ jobs:
     environment: hexalith-release
     env:
       PYTHONDONTWRITEBYTECODE: '1'
+      G6_POLICY: tools/qualification/g6-current-policy-2026-12-24-dapr-runtime-1193.json
+      G6_SELECTION: tools/qualification/selections/2026-12-24-dapr-runtime-1193-release.json
       G6_OUTPUT: .g6-current-evidence/release-${{ github.run_id }}-${{ github.run_attempt }}
     permissions:
       actions: read
@@ -122,6 +124,13 @@ jobs:
           fi
       - name: Initialize root-declared submodules
         uses: ./.hexalith/builds-execution/Github/initialize-build
+      - name: Verify release G-6 admission
+        env:
+          G6_SUCCESSOR_ADMISSION: ${{ vars.G6_RELEASE_ADMISSION }}
+          G6_SUCCESSOR_P1R_B64: ${{ vars.G6_RELEASE_P1R_B64 }}
+        run: >-
+          python3 tests/tools/run_g6_ci_gate.py --event "$GITHUB_EVENT_NAME" --execution-scope release
+          --phase prepare --output "$G6_OUTPUT" --policy "$G6_POLICY" --successor-selection "$G6_SELECTION"
       - name: Initialize .NET
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
@@ -144,8 +153,6 @@ jobs:
         run: dotnet restore Hexalith.Projects.CI.slnx
       - name: Build release solution
         run: dotnet build Hexalith.Projects.CI.slnx --no-restore --configuration Release -warnaserror
-      - name: Pull pinned G-6 PostgreSQL fixture image
-        run: docker pull postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
       - name: Resolve reviewed direct Platform revision
         id: g6-platform
         shell: bash
@@ -159,6 +166,13 @@ jobs:
         with:
           platform-revision: ${{ steps.g6-platform.outputs.revision }}
           diagnostics: ${{ env.G6_OUTPUT }}/source-mapping
+      - name: Bind release G-6 catalog and source
+        env:
+          G6_SUCCESSOR_ADMISSION: ${{ vars.G6_RELEASE_ADMISSION }}
+          G6_SUCCESSOR_P1R_B64: ${{ vars.G6_RELEASE_P1R_B64 }}
+        run: >-
+          python3 tests/tools/run_g6_ci_gate.py --event "$GITHUB_EVENT_NAME" --execution-scope release
+          --phase catalog --output "$G6_OUTPUT" --policy "$G6_POLICY" --successor-selection "$G6_SELECTION"
       - name: Restore effective G-6 package graphs
         shell: bash
         run: |
@@ -213,6 +227,7 @@ jobs:
           while IFS= read -r assignment || [ -n "$assignment" ]; do
             mapping_args+=("$assignment")
           done < "$mapping_env"
+          restore_projects="$(jq -er '.resolvedProjects[]' "$G6_POLICY")"
           while IFS= read -r project; do
             # Jérôme Piquot, 2026-10-03: “Unset CI in restore (Recommended)”.
             # This dedicated Debug source proof retains the normal package-only CI guard.
@@ -225,20 +240,40 @@ jobs:
               # packages while the rest of this source graph is restored.
               env -u CI dotnet restore "$project" -p:UseHexalithProjectReferences=true -p:HexalithConversationsFromSource=false
             fi
-          done < <(jq -r '.resolvedProjects[]' tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json)
+          done <<< "$restore_projects"
+      - name: Audit release G-6 inputs before fetching fixture images
+        env:
+          G6_SUCCESSOR_ADMISSION: ${{ vars.G6_RELEASE_ADMISSION }}
+          G6_SUCCESSOR_P1R_B64: ${{ vars.G6_RELEASE_P1R_B64 }}
+        run: >-
+          python3 tests/tools/run_g6_ci_gate.py --event "$GITHUB_EVENT_NAME" --execution-scope release
+          --phase audit --output "$G6_OUTPUT" --policy "$G6_POLICY" --successor-selection "$G6_SELECTION"
+      - name: Pull pinned G-6 PostgreSQL fixture image
+        run: docker pull postgres@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
       - name: Run fresh exact-source G-6 qualifier
+        env:
+          G6_SUCCESSOR_ADMISSION: ${{ vars.G6_RELEASE_ADMISSION }}
+          G6_SUCCESSOR_P1R_B64: ${{ vars.G6_RELEASE_P1R_B64 }}
         run: >-
           python3 tools/qualification/run_g6_current.py
-          --policy tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json
+          --policy "$G6_POLICY"
           --output "$G6_OUTPUT"
           --execution-scope release
+          --successor-selection "$G6_SELECTION"
       - name: Validate fresh exact-source G-6 evidence
         run: >-
           python3 references/Hexalith.Builds/Tools/g6_current.py validate
           --workspace .
-          --policy tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json
+          --policy "$G6_POLICY"
           --evidence "$G6_OUTPUT/result.json"
           --release
+      - name: Recheck release G-6 admission and retained evidence
+        env:
+          G6_SUCCESSOR_ADMISSION: ${{ vars.G6_RELEASE_ADMISSION }}
+          G6_SUCCESSOR_P1R_B64: ${{ vars.G6_RELEASE_P1R_B64 }}
+        run: >-
+          python3 tools/qualification/run_g6_current.py --validate-only --execution-scope release
+          --policy "$G6_POLICY" --output "$G6_OUTPUT" --successor-selection "$G6_SELECTION"
       - name: Upload exact-source G-6 evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

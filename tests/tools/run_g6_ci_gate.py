@@ -19,6 +19,7 @@ import g6_successor as successor
 from install_g6_current_tools import SUCCESSOR_PAIR
 
 POLICY = Path("tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json")
+AUDIT_POLICY = Path("tools/qualification/g6-current-policy-2026-12-24-dapr-runtime-1193.json")
 AUDITOR = Path("references/Hexalith.Builds/Tools/g6_current.py")
 RUNNER = Path("tools/qualification/run_g6_current.py")
 
@@ -71,6 +72,7 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--policy", type=Path)
     parser.add_argument("--successor-selection")
+    parser.add_argument("--execution-scope", choices=("ci", "release"), default="ci")
     parser.add_argument("--phase", choices=("prepare", "catalog", "audit", "qualify"), default="qualify")
     options = parser.parse_args(arguments)
     output = options.output.resolve()
@@ -78,12 +80,15 @@ def main(arguments: list[str] | None = None) -> int:
         parser.error("G-6 CI output must be under the Projects workspace")
     admission = None
     try:
+        if options.execution_scope == "release" and (
+                options.phase not in {"prepare", "catalog", "audit"} or not options.successor_selection):
+            raise RuntimeError("Release requires explicit admission and the dedicated live release runner")
         if options.successor_selection is not None or options.event == successor.EXECUTION_EVENT:
             from run_g6_current import CURRENT_API, SUCCESSOR_ERRORS
 
             try:
                 admission = successor.load_admission(
-                    ROOT, options.successor_selection, "ci", options.event, os.environ, CURRENT_API,
+                    ROOT, options.successor_selection, options.execution_scope, options.event, os.environ, CURRENT_API,
                     (ROOT / options.policy).resolve() if options.policy is not None else None)
             except SUCCESSOR_ERRORS as error:
                 raise RuntimeError(str(error)) from error
@@ -91,7 +96,7 @@ def main(arguments: list[str] | None = None) -> int:
         else:
             policy_path = ROOT / (options.policy or POLICY)
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
-            if policy.get("tuple", {}).get("daprRuntime") == SUCCESSOR_PAIR[1]:
+            if policy.get("tuple", {}).get("daprRuntime") == SUCCESSOR_PAIR[1] and options.policy != AUDIT_POLICY:
                 raise RuntimeError("Dapr 1.19.3 requires an explicit reviewed successor selection")
         output.mkdir(parents=True, exist_ok=True)
         if options.phase == "prepare":
@@ -110,7 +115,7 @@ def main(arguments: list[str] | None = None) -> int:
             successor.bind_preparation(ROOT, output, admission, create=options.phase == "catalog")
         if options.phase == "catalog":
             return 0
-        execution_pins = builds_execution_pins()
+        execution_pins = [admission.selection["buildsExecutionSha"]] if admission else builds_execution_pins()
         audit_path = output / "current-audit.json"
         command = [sys.executable, str(ROOT / AUDITOR), "audit", "--workspace", str(ROOT),
                    "--policy", str(policy_path), "--out", str(audit_path)]
@@ -125,7 +130,8 @@ def main(arguments: list[str] | None = None) -> int:
             required, reason = True, "explicit owner-approved successor qualification"
         else:
             required, reason = selection(options.event, options.base_sha, policy)
-        unselected_successor = not admission and audit.get("effectiveTuple", {}).get("daprRuntime") == SUCCESSOR_PAIR[1]
+        unselected_successor = not admission and (
+            options.policy == AUDIT_POLICY or audit.get("effectiveTuple", {}).get("daprRuntime") == SUCCESSOR_PAIR[1])
         if required and unselected_successor:
             raise RuntimeError("The live Dapr 1.19.3 tuple requires an explicit reviewed successor selection")
         if options.phase == "audit":

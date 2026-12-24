@@ -217,7 +217,8 @@ SUCCESSOR_ERRORS = (OSError, RuntimeError, ValueError, KeyError, TypeError, subp
 
 def validate_successor(output: Path, admission: successor.Admission) -> None:
     result_path = output / "result.json"
-    CURRENT_API.validate(ROOT, admission.policy_path, result_path, release=False)
+    CURRENT_API.validate(ROOT, admission.policy_path, result_path,
+                         release=admission.selection["executionScope"] == "release")
     result = successor.json_object(successor.file_bytes(output, "result.json"), "G-6 result")
     successor.validate_retained(ROOT, output, admission, result, historical.QUALIFIER,
                                 support_selectors(EVENTSTORE), CURRENT_API)

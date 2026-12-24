@@ -49,8 +49,14 @@ PLATFORM_GRAPH = f"{PLATFORM_GRAPH_ROOT}/{PLATFORM}/obj/project.assets.json"
 FIXTURE_RECEIPT = "fixture-observation-provenance.json"
 ADMISSION_ENV = "G6_SUCCESSOR_ADMISSION"
 P1R_ENV = "G6_SUCCESSOR_P1R_B64"
-EXECUTION_SCOPE = "ci"
 EXECUTION_EVENT = "workflow_dispatch"
+# The selection digest binds each reviewed execution to one hosted event.
+EXECUTION_JOBS = {
+    ("ci", EXECUTION_EVENT): "g6-current",
+    ("ci", "push"): "g6-current",
+    ("ci", "schedule"): "g6-current",
+    ("release", EXECUTION_EVENT): "release",
+}
 HOSTED_REF = "refs/heads/main"
 HOSTED_REPOSITORY = "Hexalith/Hexalith.Projects"
 ARTIFACT_NAME = "g6-current"
@@ -228,7 +234,7 @@ class Admission:
     def binding(self) -> dict:
         return {"selectionPath": self.selection_path, "selectionSha256": self.selection_sha,
                 "policyPath": self.selection["policy"]["path"], "policySha256": self.selection["policy"]["sha256"],
-                "source": self.source, "executionScope": EXECUTION_SCOPE,
+                "source": self.source, "executionScope": self.selection["executionScope"],
                 "buildsExecutionSha": self.selection["buildsExecutionSha"], "hosted": self.hosted}
 
     def write_inputs(self, output: Path) -> None:
@@ -274,15 +280,16 @@ def load_admission(root: Path, selection_path: str, scope: str, event: str, envi
                    supplied_policy: Path | None = None) -> Admission:
     """The reviewed commit cannot contain its own SHA or an exact-source P1R receipt."""
     require(matches(SELECTION_PATH, selection_path), "Unknown or invalid successor selection path")
-    require(scope == EXECUTION_SCOPE and event == EXECUTION_EVENT, "Unsupported successor execution scope or event")
+    job = EXECUTION_JOBS.get((scope, event))
+    require(job is not None, "Unsupported successor execution scope or event")
     hosted = {"repository": environment.get("GITHUB_REPOSITORY"), "runId": environment.get("GITHUB_RUN_ID"),
               "runAttempt": environment.get("GITHUB_RUN_ATTEMPT"), "job": environment.get("GITHUB_JOB")}
-    require(environment.get("GITHUB_ACTIONS") == "true" and environment.get("GITHUB_EVENT_NAME") == EXECUTION_EVENT
-            and hosted["repository"] == HOSTED_REPOSITORY and hosted["job"] == "g6-current"
+    require(environment.get("GITHUB_ACTIONS") == "true" and environment.get("GITHUB_EVENT_NAME") == event
+            and hosted["repository"] == HOSTED_REPOSITORY and hosted["job"] == job
             and environment.get("GITHUB_REF") == HOSTED_REF and environment.get("GITHUB_REF_PROTECTED") == "true"
-            and environment.get("GITHUB_WORKFLOW_REF") == f"{HOSTED_REPOSITORY}/.github/workflows/ci.yml@{HOSTED_REF}"
+            and environment.get("GITHUB_WORKFLOW_REF") == f"{HOSTED_REPOSITORY}/.github/workflows/{scope}.yml@{HOSTED_REF}"
             and all(matches(re.compile(r"[1-9][0-9]*"), hosted[key]) for key in ("runId", "runAttempt")),
-            "Successor selection requires the protected Projects CI workflow and exact hosted job")
+            "Successor selection requires the protected Projects workflow and exact hosted job")
     raw_admission = environment.get(ADMISSION_ENV, "").encode("utf-8")
     external = json_object(raw_admission, "externally approved execution")
     fields(external, {"schema", "sourceRevision", "selectionSha256", "p1rSha256", "executionScope", "decisions"},
@@ -302,10 +309,16 @@ def load_admission(root: Path, selection_path: str, scope: str, event: str, envi
     require(raw_selection == git_blob(root, head, selection_path)[0] and sha(raw_selection) == external["selectionSha256"],
             "Tracked successor selection differs from the owner-approved bytes")
     selection = json_object(raw_selection, "successor selection")
-    fields(selection, {"schema", "mode", "executionScope", "policy", "buildsExecutionSha", "catalogs",
-                       "archives", "controlPlaneBase"}, "successor selection")
-    require(selection["schema"] == "hexalith.projects.g6-successor-selection.v1"
-            and selection["mode"] == "governed" and selection["executionScope"] == scope,
+    keys = {"schema", "mode", "executionScope", "policy", "buildsExecutionSha", "catalogs",
+            "archives", "controlPlaneBase"}
+    if selection.get("schema") == "hexalith.projects.g6-successor-selection.v1":
+        require((scope, event) == ("ci", EXECUTION_EVENT), "V1 selections authorize manual CI only")
+    else:
+        keys.add("executionEvent")
+        require(selection.get("schema") == "hexalith.projects.g6-successor-selection.v2"
+                and selection.get("executionEvent") == event, "Unknown selection schema or execution event")
+    fields(selection, keys, "successor selection")
+    require(selection["mode"] == "governed" and selection["executionScope"] == scope,
             "Unknown successor mode or execution scope")
     fields(selection["policy"], {"path", "sha256"}, "policy identity")
     relative = selection["policy"]["path"]
@@ -365,7 +378,8 @@ def load_admission(root: Path, selection_path: str, scope: str, event: str, envi
             and p1r_references.isdisjoint(execution_references | {policy["approval"]["reference"],
                                                                   legacy["approval"]["reference"]}),
             "Accepted P1R does not match the frozen Projects source, policy, catalogs and runtime")
-    hosted["artifactName"] = f"{ARTIFACT_NAME}-{head}-{hosted['runId']}-{hosted['runAttempt']}"
+    prefix = "g6-release" if scope == "release" else ARTIFACT_NAME
+    hosted["artifactName"] = f"{prefix}-{head}-{hosted['runId']}-{hosted['runAttempt']}"
     return Admission(selection_path, sha(raw_selection), selection, policy_path, policy, source, hosted,
                      raw_admission, p1r)
 

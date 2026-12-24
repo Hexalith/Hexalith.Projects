@@ -200,7 +200,7 @@ if (-not (Test-Path $ciPath)) {
 }
 
 $ci = Get-Content -Path $ciPath -Raw
-$successorG6Policy = 'tools/qualification/g6-current-policy-2026-11-30-dapr-runtime-1192.json'
+$successorG6Policy = 'tools/qualification/g6-current-policy-2026-12-24-dapr-runtime-1193.json'
 $expectedDaprRuntime = '1.19.3'
 $daprRuntimePattern = [regex]::Escape($expectedDaprRuntime)
 if (-not (Get-ActiveWorkflowText -Text $ci).Contains($successorG6Policy)) {
@@ -569,9 +569,9 @@ $orderedReleaseSteps = @(
     'Verify npm dependency provenance and signatures',
     'Restore release solution',
     'Build release solution',
-    'Pull pinned G-6 PostgreSQL fixture image',
     'Resolve reviewed direct Platform revision',
     'Acquire reviewed G-6 catalog',
+    'Pull pinned G-6 PostgreSQL fixture image',
     'Run fresh exact-source G-6 qualifier',
     'Validate fresh exact-source G-6 evidence',
     'Upload exact-source G-6 evidence',
