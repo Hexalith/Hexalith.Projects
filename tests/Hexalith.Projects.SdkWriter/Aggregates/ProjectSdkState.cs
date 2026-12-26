@@ -124,7 +124,16 @@ public sealed class ProjectSdkState
     public void Apply(ProjectArchived archived)
     {
         ArgumentNullException.ThrowIfNull(archived);
+        if (archived.ExpectedProjectVersion is { } expected && expected != Version)
+        {
+            throw new InvalidOperationException("Archive event expected version does not match the stream position.");
+        }
+
         ApplyProjectEvent(archived);
+        if (!string.IsNullOrWhiteSpace(archived.TaskStepKey))
+        {
+            _appliedTaskSteps[archived.TaskStepKey] = archived.IdempotencyFingerprint;
+        }
     }
 
     /// <summary>Applies a <see cref="ProjectRestored"/> event.</summary>

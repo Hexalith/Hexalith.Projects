@@ -1,12 +1,10 @@
 #if SUPPORTED_PROJECT_READ_SOURCE
-namespace Hexalith.Projects.SdkWriter.Workflow;
-
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using Hexalith.EventStore.Client.Projections;
+using Hexalith.EventStore.Contracts.Events;
 using Hexalith.EventStore.DomainService.DurableTasks;
 using Hexalith.Projects.Aggregates.Project;
 using Hexalith.Projects.Contracts.Models;
@@ -17,14 +15,17 @@ using Hexalith.Projects.SdkWriter.Storage;
 using Hexalith.Projects.Server;
 using Hexalith.Projects.SetupCompletion;
 
+namespace Hexalith.Projects.SdkWriter.Workflow;
+
 /// <summary>Isolated SDK qualification of the task-only Setup update. It does not expose a production route.</summary>
 public sealed class ProjectSetupUpdateWorkflow
 {
     /// <summary>The versioned operation for Setup task idempotency.</summary>
     public const string AdmissionOperation = "projects.setup.update.v1";
 
-    internal const string AdmissionKeyPrefix = "durable-task-admission-v1-";
-    internal const string IntentProperty = "projectSetupIntent";
+    /// <summary>The explicit UTF-8 byte bound enforced on private Setup workflow intent at admission.</summary>
+    internal const int MaxPrivateIntentBytes = 256 * 1024;
+
     private const int MaxBodyBytes = 1024 * 1024;
     private static readonly JsonSerializerOptions StrictInput = new(JsonSerializerDefaults.Web)
     {
@@ -36,48 +37,67 @@ public sealed class ProjectSetupUpdateWorkflow
 
     private readonly IReadModelStore _store;
     private readonly string _storeName;
-    private readonly ReadModelBackedEventStore _streams;
     private readonly ProjectSdkAggregate _aggregate;
     private readonly IProjectSetupAuthority _authority;
     private readonly ProjectSetupReadConfirmation _read;
     private readonly TimeProvider _clock;
     private readonly DurableTaskAdmission _trustedTasks;
     private readonly DurableTaskExecution _execution;
-    private readonly ProjectSetupCommitFence _commitFence;
+    private readonly IDurableTaskStepCommitStore _commitStore;
     private readonly Func<CancellationToken, Task>? _afterAppend;
     private readonly Func<CancellationToken, Task>? _afterReadReceipt;
+    private readonly int _maxPrivateIntentBytes;
 
-    /// <summary>Builds the isolated writer against platform task storage and separately supplied authority and read seams.</summary>
-    /// <param name="store">The shared platform store.</param>
+    /// <summary>Builds the isolated writer against EventStore Durable Task primitives and separately supplied authority and read seams.</summary>
+    /// <param name="store">The shared EventStore conditional store.</param>
     /// <param name="storeName">The isolated state component.</param>
-    /// <param name="streams">The qualification stream store.</param>
     /// <param name="aggregate">The isolated SDK Project aggregate.</param>
     /// <param name="authority">The separate Setup-specific original-actor and owner checks.</param>
     /// <param name="read">The supported authorized Project read for completion.</param>
     /// <param name="clock">The UTC clock used for platform worker leases.</param>
-    /// <param name="afterAppend">An optional fixture interruption after CAS and before acknowledgement.</param>
+    /// <param name="afterAppend">An optional fixture interruption after step commit and before acknowledgement.</param>
     /// <param name="afterReadReceipt">An optional fixture interruption after the read receipt is persisted and before success.</param>
+    /// <param name="commitStore">An optional injected bounded step commit store for deterministic race tests.</param>
+    /// <param name="maxPrivateIntentBytes">The explicit UTF-8 byte limit enforced on private workflow intent.</param>
     internal ProjectSetupUpdateWorkflow(
-        IReadModelStore store, string storeName, ReadModelBackedEventStore streams, ProjectSdkAggregate aggregate,
-        IProjectSetupAuthority authority, ProjectSetupReadConfirmation read, TimeProvider clock,
-        Func<CancellationToken, Task>? afterAppend = null, Func<CancellationToken, Task>? afterReadReceipt = null)
+        IReadModelStore store,
+        string storeName,
+        ProjectSdkAggregate aggregate,
+        IProjectSetupAuthority authority,
+        ProjectSetupReadConfirmation read,
+        TimeProvider clock,
+        Func<CancellationToken, Task>? afterAppend = null,
+        Func<CancellationToken, Task>? afterReadReceipt = null,
+        IDurableTaskStepCommitStore? commitStore = null,
+        int maxPrivateIntentBytes = MaxPrivateIntentBytes)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         ArgumentException.ThrowIfNullOrWhiteSpace(storeName);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxPrivateIntentBytes);
         _storeName = storeName;
-        _streams = streams ?? throw new ArgumentNullException(nameof(streams));
         _aggregate = aggregate ?? throw new ArgumentNullException(nameof(aggregate));
         _authority = authority ?? throw new ArgumentNullException(nameof(authority));
         _read = read ?? throw new ArgumentNullException(nameof(read));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _afterAppend = afterAppend;
         _afterReadReceipt = afterReadReceipt;
+        _maxPrivateIntentBytes = maxPrivateIntentBytes;
         // Only the trusted worker sees this reader. New admissions always use a separate current-authority instance.
-        _trustedTasks = new(new ProjectSetupTaskStore(store), storeName, new ProjectSetupAdmissionAuthorizer(async (scope, digest, ct) =>
-            await ReadBindingAsync(scope, digest, ct).ConfigureAwait(false) is not null), clock);
+        _trustedTasks = new(
+            store,
+            storeName,
+            new ProjectSetupAdmissionAuthorizer(async (scope, digest, ct) =>
+                await ReadBindingAsync(scope, digest, ct).ConfigureAwait(false) is not null),
+            clock);
         _execution = new(_trustedTasks, clock, TimeSpan.FromSeconds(30), dependencyFailureBudget: 5);
-        _commitFence = new(store, storeName, clock);
+        _commitStore = commitStore ?? new DurableTaskStepCommitStore(store, storeName, _trustedTasks, clock);
     }
+
+    /// <summary>Gets the trusted admission instance backed by EventStore's Durable Task primitives.</summary>
+    internal DurableTaskAdmission TrustedTasks => _trustedTasks;
+
+    /// <summary>Gets the bounded O(1) step commit store backing Project streams for this workflow.</summary>
+    internal IDurableTaskStepCommitStore CommitStore => _commitStore;
 
     /// <summary>Admits one normalized task without Preview or Selection Evidence. The worker is scheduled separately.</summary>
     /// <param name="caller">The verified original actor and credential kind supplied by trusted ingress.</param>
@@ -111,8 +131,8 @@ public sealed class ProjectSetupUpdateWorkflow
                 return retry;
             }
 
-            (ProjectSdkState state, StoredEventStream stream) = await ReadStateAsync(
-                _streams, scope.TenantId, request.ProjectId, cancellationToken).ConfigureAwait(false);
+            (ProjectSdkState state, DurableTaskStreamHead head) = await ReadStateAsync(
+                _commitStore, scope.TenantId, request.ProjectId, cancellationToken).ConfigureAwait(false);
             if (state.DomainState is not { IsCreated: true, Lifecycle: ProjectLifecycle.Active,
                     ProjectFolder: { ReferenceState: ReferenceState.Included, FolderId: { } folderId } }
                 || state.DomainState.TenantId != scope.TenantId || state.DomainState.ProjectId != request.ProjectId)
@@ -127,13 +147,25 @@ public sealed class ProjectSetupUpdateWorkflow
                 return permission == ActorAuthorityStatus.Unavailable ? Unavailable() : Denied();
             }
 
-            if (stream.Version != request.ExpectedProjectVersion)
+            if (head.Version != request.ExpectedProjectVersion)
             {
                 return await FindRetryAsync(caller, scope, request, cancellationToken).ConfigureAwait(false) ?? Conflict("stale_project_version");
             }
 
             ProjectSetupTaskBinding binding = new(target, request.Setup, caller.CredentialKind, request.MetadataClassification,
                 ProjectSetupReadRequest.HashMetadataReference(state.DomainState.SetupMetadata));
+            DurableTaskPrivateIntent privateIntent = new(
+                JsonSerializer.Serialize(binding, JsonSerializerOptions.Web),
+                _maxPrivateIntentBytes);
+            try
+            {
+                privateIntent.Validate();
+            }
+            catch (ArgumentException)
+            {
+                return Invalid();
+            }
+
             ActorAuthorityStatus references = await CheckReferencesAsync(_authority, state, binding, cancellationToken).ConfigureAwait(false);
             if (references != ActorAuthorityStatus.Allowed)
             {
@@ -141,36 +173,44 @@ public sealed class ProjectSetupUpdateWorkflow
                     ?? (references == ActorAuthorityStatus.Unavailable ? Unavailable() : Invalid());
             }
 
-            // The admission CAS and its private descriptive intent are one row. The separately
-            // reserved platform index contains only the task ID and admission key.
+            // EventStore persists the admission CAS and bounded private workflow intent atomically in one row.
             string digest = BindingDigest(binding);
             ActorAuthorityStatus lastAuthority = ActorAuthorityStatus.Denied;
             bool versionChanged = false;
             ActorAuthorityStatus lastReferences = ActorAuthorityStatus.Allowed;
-            DurableTaskAdmission admission = new(new ProjectSetupTaskStore(_store, AdmissionKey(scope), binding),
-                _storeName, new ProjectSetupAdmissionAuthorizer(async (candidate, hash, ct) =>
-            {
-                if (candidate != scope || hash != digest)
+            DurableTaskAdmission admission = new(
+                _store,
+                _storeName,
+                new ProjectSetupAdmissionAuthorizer(async (candidate, hash, ct) =>
                 {
-                    return false;
-                }
+                    if (candidate != scope || hash != digest)
+                    {
+                        return false;
+                    }
 
-                (ProjectSdkState currentState, StoredEventStream current) = await ReadStateAsync(
-                    _streams, target.TenantId, target.ProjectId, ct).ConfigureAwait(false);
-                if (current.Version == target.ExpectedProjectVersion)
-                {
-                    lastReferences = MetadataMatches(currentState, binding)
-                        ? await CheckReferencesAsync(_authority, currentState, binding, ct).ConfigureAwait(false)
-                        : ActorAuthorityStatus.Denied;
-                }
+                    (ProjectSdkState currentState, DurableTaskStreamHead currentHead) = await ReadStateAsync(
+                        _commitStore, target.TenantId, target.ProjectId, ct).ConfigureAwait(false);
+                    if (currentHead.Version == target.ExpectedProjectVersion)
+                    {
+                        lastReferences = MetadataMatches(currentState, binding)
+                            ? await CheckReferencesAsync(_authority, currentState, binding, ct).ConfigureAwait(false)
+                            : ActorAuthorityStatus.Denied;
+                    }
 
-                lastAuthority = await _authority.CheckAdmissionAsync(caller, target, ct).ConfigureAwait(false);
-                StoredEventStream latest = await _streams.ReadStreamAsync(target.TenantId, ProjectSdkAggregate.DomainName,
-                    target.ProjectId, ct).ConfigureAwait(false);
-                versionChanged = latest.Version != target.ExpectedProjectVersion || current.Version != target.ExpectedProjectVersion;
-                return !versionChanged && lastAuthority == ActorAuthorityStatus.Allowed && lastReferences == ActorAuthorityStatus.Allowed;
-            }), _clock);
-            DurableTaskAdmissionResult result = await admission.AdmitAsync(scope, digest, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    lastAuthority = await _authority.CheckAdmissionAsync(caller, target, ct).ConfigureAwait(false);
+                    DurableTaskStreamHead latestHead = await _commitStore
+                        .ReadHeadAsync(TargetFor(target.TenantId, target.ProjectId), ct)
+                        .ConfigureAwait(false);
+                    versionChanged = latestHead.Version != target.ExpectedProjectVersion
+                        || currentHead.Version != target.ExpectedProjectVersion;
+                    return !versionChanged
+                        && lastAuthority == ActorAuthorityStatus.Allowed
+                        && lastReferences == ActorAuthorityStatus.Allowed;
+                }),
+                _clock);
+            DurableTaskAdmissionResult result = await admission
+                .AdmitAsync(scope, digest, privateIntent, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
             if (result.Task is not null && result.Outcome == DurableTaskAdmissionOutcome.Admitted)
             {
                 return await ResultAsync(result.Task.TaskId, cancellationToken).ConfigureAwait(false);
@@ -204,8 +244,12 @@ public sealed class ProjectSetupUpdateWorkflow
         ProjectSetupConfirmReadEffect? confirmation = null;
         try
         {
-            var retired = await _commitFence.RecoverExpiredBatchAsync(taskId, cancellationToken).ConfigureAwait(false);
-            DurableTaskSnapshot? snapshot = await ReadTrustedStatusAsync(taskId, cancellationToken).ConfigureAwait(false);
+            DurableTaskLease? lease = await _commitStore
+                .TakeOverWithBatchRecoveryAsync(_execution, taskId, cancellationToken)
+                .ConfigureAwait(false);
+            DurableTaskWorkerSnapshot? snapshot = await _trustedTasks
+                .ResolveWorkerSnapshotAsync(taskId, cancellationToken)
+                .ConfigureAwait(false);
             if (snapshot is null)
             {
                 return (Denied(), null);
@@ -216,27 +260,36 @@ public sealed class ProjectSetupUpdateWorkflow
                 return (Result(snapshot), null);
             }
 
-            ProjectSetupTaskBinding? binding = await ReadBindingAsync(snapshot.Task.Scope, snapshot.Task.RequestSha256, cancellationToken).ConfigureAwait(false);
+            ProjectSetupTaskBinding? binding = DeserializeBinding(
+                snapshot.PrivateIntent,
+                snapshot.Task.Scope,
+                snapshot.Task.RequestSha256);
             if (binding is null)
             {
                 return (Unavailable(), confirmation?.Outcome);
             }
 
-            DurableTaskLease? lease = await _execution.TryAcquireAsync(snapshot.Task, cancellationToken).ConfigureAwait(false);
             if (lease is not null)
             {
-                if (retired is { } closed)
-                {
-                    await _commitFence.ReleaseAfterTakeoverAsync(closed, lease, cancellationToken).ConfigureAwait(false);
-                }
-
-                ProjectSetupCommitEffect commit = new(_streams, _aggregate, _authority, binding, _commitFence, lease.Owner, _afterAppend);
+                ProjectSetupCommitEffect commit = new(
+                    _commitStore,
+                    _trustedTasks,
+                    _aggregate,
+                    _authority,
+                    binding,
+                    lease.Owner,
+                    _clock,
+                    _afterAppend);
                 long committedVersion = binding.Target.ExpectedProjectVersion + 1;
-                string? appendReceipt = await _execution.RunIrreversibleStepAsync(lease, 1, commit, cancellationToken).ConfigureAwait(false);
+                string? appendReceipt = await _execution
+                    .RunIrreversibleStepAsync(lease, 1, commit, cancellationToken)
+                    .ConfigureAwait(false);
                 if (appendReceipt is not null)
                 {
-                    confirmation = new(_read, binding, _commitFence, lease.Owner, _authority);
-                    string? receipt = await _execution.RunStepAsync(lease, 2, confirmation, cancellationToken).ConfigureAwait(false);
+                    confirmation = new(_read, binding, _trustedTasks, lease.Owner, _authority, _clock);
+                    string? receipt = await _execution
+                        .RunStepAsync(lease, 2, confirmation, cancellationToken)
+                        .ConfigureAwait(false);
                     if (receipt is not null)
                     {
                         if (appendReceipt != ProjectSetupCommitEffect.ReceiptFor(committedVersion)
@@ -261,7 +314,7 @@ public sealed class ProjectSetupUpdateWorkflow
         catch (Exception exception) when (IsDependencyFailure(exception, cancellationToken))
         {
             // The platform may have persisted a pending step. A later lease queries the authoritative
-            // stream before resubmitting. Never pass a raw dependency exception to the scheduler.
+            // step outcome before resubmitting. Never pass a raw dependency exception to the scheduler.
             try
             {
                 return (await ResultAsync(taskId, cancellationToken).ConfigureAwait(false), confirmation?.Outcome);
@@ -274,6 +327,10 @@ public sealed class ProjectSetupUpdateWorkflow
     }
 
     /// <summary>Returns safe status only after reauthorizing the original actor for the persisted target.</summary>
+    /// <param name="caller">The verified original actor polling task status.</param>
+    /// <param name="taskId">The committed task identifier.</param>
+    /// <param name="cancellationToken">The caller cancellation token.</param>
+    /// <returns>The safe task status result, omitting all private Setup intent.</returns>
     public async Task<ProjectSetupTaskResult> PollAsync(
         VerifiedProjectSetupCaller caller, string taskId, CancellationToken cancellationToken = default)
     {
@@ -286,10 +343,13 @@ public sealed class ProjectSetupUpdateWorkflow
 
         try
         {
-            DurableTaskSnapshot? snapshot = await ReadTrustedStatusAsync(taskId, cancellationToken).ConfigureAwait(false);
-            if (snapshot is null || caller.TenantId != snapshot.Task.Scope.TenantId
+            DurableTaskWorkerSnapshot? snapshot = await _trustedTasks
+                .ResolveWorkerSnapshotAsync(taskId, cancellationToken)
+                .ConfigureAwait(false);
+            if (snapshot is null
+                || caller.TenantId != snapshot.Task.Scope.TenantId
                 || caller.OriginalActorId != snapshot.Task.Scope.ActorId
-                || await ReadBindingAsync(snapshot.Task.Scope, snapshot.Task.RequestSha256, cancellationToken).ConfigureAwait(false) is not { } binding)
+                || DeserializeBinding(snapshot.PrivateIntent, snapshot.Task.Scope, snapshot.Task.RequestSha256) is not { } binding)
             {
                 return Denied();
             }
@@ -308,37 +368,55 @@ public sealed class ProjectSetupUpdateWorkflow
         }
     }
 
-    /// <summary>Reads the persisted outcome and safe receipts for the isolated worker and qualification harness.</summary>
+    /// <summary>Reads the persisted public outcome and safe receipts for the isolated worker and qualification harness.</summary>
     /// <param name="taskId">The task identity.</param>
     /// <param name="cancellationToken">The caller cancellation token.</param>
-    /// <returns>The committed task snapshot, if present in this workflow.</returns>
+    /// <returns>The committed public task snapshot (omitting private intent), if present in this workflow.</returns>
     public Task<DurableTaskSnapshot?> ReadTrustedStatusAsync(string taskId, CancellationToken cancellationToken = default)
         => _trustedTasks.GetStatusAsync(taskId, cancellationToken);
 
-    /// <summary>Rehydrates the authoritative Project stream using the same SDK fold as Story 7.1.</summary>
-    internal static async Task<(ProjectSdkState State, StoredEventStream Stream)> ReadStateAsync(
-        ReadModelBackedEventStore streams, string tenantId, string projectId, CancellationToken cancellationToken)
+    /// <summary>Builds the canonical EventStore aggregate target for a Project stream.</summary>
+    internal static DurableTaskAggregateTarget TargetFor(string tenantId, string projectId)
+        => new(tenantId, ProjectSdkAggregate.DomainName, projectId);
+
+    /// <summary>Rehydrates the authoritative Project stream from EventStore's bounded O(1) step commit store.</summary>
+    internal static async Task<(ProjectSdkState State, DurableTaskStreamHead Head)> ReadStateAsync(
+        IDurableTaskStepCommitStore commitStore, string tenantId, string projectId, CancellationToken cancellationToken)
     {
-        StoredEventStream stream = await streams.ReadStreamAsync(tenantId, ProjectSdkAggregate.DomainName, projectId, cancellationToken)
+        DurableTaskAggregateTarget target = TargetFor(tenantId, projectId);
+        DurableTaskStreamHead head = await commitStore.ReadHeadAsync(target, cancellationToken).ConfigureAwait(false);
+        if (head.Version == 0)
+        {
+            return (new ProjectSdkState(), head);
+        }
+
+        IReadOnlyList<DurableTaskStoredEvent> events = await commitStore
+            .ReadEventsAsync(target, 1, head.Version, cancellationToken)
             .ConfigureAwait(false);
-        return (FoldStream(stream), stream);
+        return (FoldEvents(head, events), head);
     }
 
-    /// <summary>Folds the exact stream snapshot used for the optimistic write.</summary>
-    internal static ProjectSdkState FoldStream(StoredEventStream stream)
+    /// <summary>Folds the exact persisted event range used for optimistic Setup validation and commit.</summary>
+    internal static ProjectSdkState FoldEvents(DurableTaskStreamHead head, IReadOnlyList<DurableTaskStoredEvent> events)
     {
         ProjectSdkState state = new();
-        foreach (StoredStreamEvent item in stream.Events)
+        foreach (DurableTaskStoredEvent item in events)
         {
-            if (item.SequenceNumber != state.Version + 1)
+            if (item.SequenceNumber != state.Version + 1
+                || !string.Equals(item.TenantId, head.TenantId, StringComparison.Ordinal)
+                || !string.Equals(item.Domain, head.Domain, StringComparison.Ordinal)
+                || !string.Equals(item.AggregateId, head.AggregateId, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException("Setup stream event does not match its stored position.");
             }
 
-            FolderFirstProjectCreationWorkflow.ApplyProjectSdkEvent(state, ReadModelBackedEventStore.DeserializeEvent(item));
+            IEventPayload payload = ReadModelBackedEventStore.DeserializeEvent(item.EventTypeName, item.Payload);
+            FolderFirstProjectCreationWorkflow.ApplyProjectSdkEvent(state, payload);
         }
 
-        return state.Version == stream.Version ? state : throw new InvalidOperationException("Setup stream version does not match its contents.");
+        return state.Version == head.Version
+            ? state
+            : throw new InvalidOperationException("Setup stream version does not match its contents.");
     }
 
     /// <summary>Checks the opaque, unchanged metadata reference against the value bound at admission.</summary>
@@ -371,22 +449,44 @@ public sealed class ProjectSetupUpdateWorkflow
         return ActorAuthorityStatus.Allowed;
     }
 
-    private async Task<ProjectSetupTaskResult?> FindRetryAsync(
-        VerifiedProjectSetupCaller caller, DurableTaskScope scope, ProjectSetupUpdateRequest input,
-        CancellationToken cancellationToken)
+    /// <summary>Deserializes and validates the committed private Setup intent bound to a Durable Task scope and digest.</summary>
+    internal static ProjectSetupTaskBinding? DeserializeBinding(string? privateIntent, DurableTaskScope scope, string digest)
     {
-        // The platform doesn't expose a trusted lookup by scope without the original request hash.
-        // Match the exact persisted scope first, then use its supported status reader.
-        ReadModelEntry<JsonObject> row = await _store.GetAsync<JsonObject>(_storeName,
-            AdmissionKey(scope), cancellationToken).ConfigureAwait(false);
-        if (row.Value?["task"] is not JsonObject node)
+        if (string.IsNullOrWhiteSpace(privateIntent))
         {
             return null;
         }
 
-        CommittedDurableTaskAdmission? task = node.Deserialize<CommittedDurableTaskAdmission>(JsonSerializerOptions.Web);
-        if (task is null || task.Scope != scope
-            || ReadBinding(row.Value, scope, task.RequestSha256) is not { } original)
+        try
+        {
+            ProjectSetupTaskBinding? binding = JsonSerializer.Deserialize<ProjectSetupTaskBinding>(privateIntent, JsonSerializerOptions.Web);
+            return binding is { MetadataReferenceSha256.Length: 64 }
+                && binding.Target.TenantId == scope.TenantId
+                && binding.Target.OriginalActorId == scope.ActorId
+                && BindingDigest(binding) == digest
+                    ? binding
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<ProjectSetupTaskResult?> FindRetryAsync(
+        VerifiedProjectSetupCaller caller, DurableTaskScope scope, ProjectSetupUpdateRequest input,
+        CancellationToken cancellationToken)
+    {
+        DurableTaskWorkerSnapshot? existing = await _trustedTasks
+            .ResolveWorkerSnapshotByScopeAsync(scope, cancellationToken)
+            .ConfigureAwait(false);
+        if (existing is null)
+        {
+            return null;
+        }
+
+        if (existing.Task.Scope != scope
+            || DeserializeBinding(existing.PrivateIntent, scope, existing.Task.RequestSha256) is not { } original)
         {
             return Unavailable();
         }
@@ -398,11 +498,12 @@ public sealed class ProjectSetupUpdateWorkflow
             return authority == ActorAuthorityStatus.Unavailable ? Unavailable() : Denied();
         }
 
-        return original.Target.ProjectId == input.ProjectId && original.Target.ExpectedProjectVersion == input.ExpectedProjectVersion
+        return original.Target.ProjectId == input.ProjectId
+            && original.Target.ExpectedProjectVersion == input.ExpectedProjectVersion
             && original.MetadataClassification == input.MetadataClassification
             && ProjectCommandValidator.SetupValuesEqual(original.Setup, input.Setup)
-            ? await ResultAsync(task.TaskId, cancellationToken).ConfigureAwait(false)
-            : Conflict();
+                ? await ResultAsync(existing.Task.TaskId, cancellationToken).ConfigureAwait(false)
+                : Conflict();
     }
 
     private async ValueTask<ProjectSetupTaskBinding?> ReadBindingAsync(
@@ -413,17 +514,14 @@ public sealed class ProjectSetupUpdateWorkflow
             return null;
         }
 
-        ReadModelEntry<JsonObject> entry = await _store.GetAsync<JsonObject>(
-            _storeName, AdmissionKey(scope), cancellationToken).ConfigureAwait(false);
-        return ReadBinding(entry.Value, scope, digest);
-    }
-
-    /// <summary>Validates ownership and intent of the isolated Stage 1 row.</summary>
-    internal static ProjectSetupTaskBinding? ReadBinding(JsonObject? row, DurableTaskScope scope, string digest)
-    {
-        ProjectSetupTaskBinding? binding = row?[IntentProperty]?.Deserialize<ProjectSetupTaskBinding>(JsonSerializerOptions.Web);
-        return binding is { MetadataReferenceSha256.Length: 64 } && binding.Target.TenantId == scope.TenantId && binding.Target.OriginalActorId == scope.ActorId
-            && BindingDigest(binding) == digest ? binding : null;
+        DurableTaskWorkerSnapshot? snapshot = await _trustedTasks
+            .ResolveWorkerSnapshotByScopeAsync(scope, cancellationToken)
+            .ConfigureAwait(false);
+        return snapshot is not null
+            && snapshot.Task.Scope == scope
+            && snapshot.Task.RequestSha256 == digest
+                ? DeserializeBinding(snapshot.PrivateIntent, scope, digest)
+                : null;
     }
 
     private async Task<(ProjectSetupTaskResult, ProjectSetupReadOutcome?)> FailInvalidReceiptAsync(
@@ -436,12 +534,15 @@ public sealed class ProjectSetupUpdateWorkflow
 
     private async Task<ProjectSetupTaskResult> ResultAsync(string taskId, CancellationToken cancellationToken)
         => await ReadTrustedStatusAsync(taskId, cancellationToken).ConfigureAwait(false) is { } snapshot
-            ? Result(snapshot)
+            ? Result(snapshot.Task, snapshot.Progress)
             : Unavailable();
 
-    private static ProjectSetupTaskResult Result(DurableTaskSnapshot snapshot)
-        => new(snapshot.Progress.Status == DurableTaskStatus.Succeeded ? 200 : 202, snapshot.Task.TaskId,
-            snapshot.Progress.Status, snapshot.Progress.Status switch
+    private static ProjectSetupTaskResult Result(DurableTaskWorkerSnapshot snapshot)
+        => Result(snapshot.Task, snapshot.Progress);
+
+    private static ProjectSetupTaskResult Result(CommittedDurableTaskAdmission task, DurableTaskProgress progress)
+        => new(progress.Status == DurableTaskStatus.Succeeded ? 200 : 202, task.TaskId,
+            progress.Status, progress.Status switch
             {
                 DurableTaskStatus.Rejected => "task_rejected",
                 DurableTaskStatus.WaitingForDependency => "dependency_unavailable",
@@ -479,13 +580,10 @@ public sealed class ProjectSetupUpdateWorkflow
         }
     }
 
-    /// <summary>Derives the exact isolated Stage 1 row key.</summary>
-    internal static string AdmissionKey(DurableTaskScope scope)
-        => AdmissionKeyPrefix + Digest(new[] { scope.TenantId, scope.ActorId, scope.Operation, scope.IdempotencyKey });
-
     private static string BindingDigest(ProjectSetupTaskBinding binding) => Digest(binding);
 
-    private static string Digest<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, JsonSerializerOptions.Web)));
+    private static string Digest<T>(T value)
+        => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, JsonSerializerOptions.Web)));
 
     private static bool IsDependencyFailure(Exception exception, CancellationToken cancellationToken)
         => exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested;

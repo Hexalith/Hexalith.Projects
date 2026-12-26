@@ -6,6 +6,7 @@
 namespace Hexalith.Projects.Contracts.Events;
 
 using System;
+using System.Text.Json.Serialization;
 
 using Hexalith.Projects.Contracts.Ui;
 
@@ -30,4 +31,13 @@ public sealed record ProjectArchived(
     string TaskId,
     string IdempotencyKey,
     string IdempotencyFingerprint,
-    DateTimeOffset OccurredAt) : IProjectEvent;
+    DateTimeOffset OccurredAt) : IProjectEvent
+{
+    /// <summary>Gets the deterministic task-step key, absent on historical archives.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TaskStepKey { get; init; }
+
+    /// <summary>Gets the expected pre-commit Project stream version, absent on historical archives.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ExpectedProjectVersion { get; init; }
+}

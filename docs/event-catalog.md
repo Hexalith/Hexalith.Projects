@@ -54,8 +54,8 @@ type; new fields must be optional and backward-compatibly deserializable (NFR-6,
 ### `ProjectArchived`
 
 - **Type:** `Hexalith.Projects.Contracts.Events.ProjectArchived` (`IProjectEvent` → `IEventPayload`)
-- **Purpose:** Records that a Project moved to `Archived` lifecycle (Story 1.8).
-- **Emitted by:** `ProjectAggregate.Handle(ArchiveProject)`.
+- **Purpose:** Records that a Project moved to `Archived` lifecycle (Story 1.8; evolved additively in Story 7.13 for Durable Task fencing).
+- **Emitted by:** `ProjectAggregate.Handle(ArchiveProject)` and Durable Task archive commit step 1 (`{taskId}/step/1`).
 - **Sensitivity class:** metadata-only.
 - **Fields:**
   - `TenantId` — managed tenant (envelope tenant).
@@ -63,7 +63,9 @@ type; new fields must be optional and backward-compatibly deserializable (NFR-6,
   - `Lifecycle` — shared `ProjectLifecycle` (`Archived`).
   - `ActorPrincipalId`, `CorrelationId`, `TaskId`, `IdempotencyKey`, `IdempotencyFingerprint` — envelope/idempotency metadata.
   - `OccurredAt` — wall-clock instant (pipeline `TimeProvider`).
-- **Consumers:** `ProjectListProjection`, `ProjectDetailProjection`, `ProjectAuditTimelineProjection`.
+  - `TaskStepKey` (optional, nullable; omitted when null) — deterministic Durable Task step key (`{taskId}/step/1`), absent on historical archives.
+  - `ExpectedProjectVersion` (optional, nullable; omitted when null) — expected pre-commit Project stream version (`sequence - 1`), absent on historical archives.
+- **Consumers:** `ProjectListProjection`, `ProjectDetailProjection` (retains Folder, File, and Memory references intact and auditable; enforces `ExpectedProjectVersion == sequence - 1` when present), `ProjectReadModelFolder` (enforces `ExpectedProjectVersion == sequence - 1` when present), `ProjectReferenceIndexProjection` (preserves all reference rows), and `ProjectAuditTimelineProjection` (deduplicates `project.archived` facts on `(TenantId, ProjectId, operationType, TaskStepKey)` when `TaskStepKey` is present).
 
 ### `ProjectRestored`
 

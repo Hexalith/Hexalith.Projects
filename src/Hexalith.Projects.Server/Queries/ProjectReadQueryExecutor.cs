@@ -10,6 +10,7 @@ using Hexalith.EventStore.Client.Queries;
 using Hexalith.EventStore.Contracts.Queries;
 using Hexalith.EventStore.Contracts.Identity;
 using Hexalith.Projects.Aggregates.Project;
+using Hexalith.Projects.ArchiveCompletion;
 using Hexalith.Projects.Authorization;
 using Hexalith.Projects.Contracts.Identifiers;
 using Hexalith.Projects.Context;
@@ -315,6 +316,156 @@ public sealed class ProjectReadQueryExecutor(
         }
     }
 
+    /// <summary>Confirms persisted Archive completion for an authorized, fenced task without an HTTP identity or public payload.</summary>
+    /// <param name="request">The private expected archive scope and structural reference digest recovered from committed admission.</param>
+    /// <param name="authorize">Rechecks active lease, scope, and current original-actor authority before and after reading persisted state; returns <see langword="null"/> or <see cref="ProjectArchiveReadOutcome.Confirmed"/> when allowed.</param>
+    /// <param name="cancellationToken">The worker cancellation token.</param>
+    /// <returns>The content-free confirmation outcome and observed version.</returns>
+    internal async Task<ProjectArchiveReadResult> GetArchiveConfirmationAsync(
+        ProjectArchiveReadRequest request,
+        Func<CancellationToken, ValueTask<ProjectArchiveReadOutcome?>> authorize,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(authorize);
+
+        ProjectArchiveReadScope scope = request.Scope;
+        if (!SafeIdentity(scope.TenantId, scope.ProjectId)
+            || string.IsNullOrWhiteSpace(scope.OriginalActorId)
+            || string.IsNullOrWhiteSpace(scope.FolderId)
+            || string.IsNullOrWhiteSpace(scope.TaskId)
+            || scope.ExpectedProjectVersion is < 1 or long.MaxValue
+            || scope.Fence <= 0
+            || scope.StepKey != scope.TaskId + "/step/3"
+            || !IsLowerSha256(scope.RequestSha256)
+            || !IsLowerSha256(request.ExpectedReferencesSha256))
+        {
+            return new(ProjectArchiveReadOutcome.WrongScope);
+        }
+
+        try
+        {
+            ProjectArchiveReadOutcome? firstAuthority = await authorize(cancellationToken).ConfigureAwait(false);
+            if (firstAuthority is { } firstRefusal && firstRefusal != ProjectArchiveReadOutcome.Confirmed)
+            {
+                return new(Enum.IsDefined(firstRefusal) ? firstRefusal : ProjectArchiveReadOutcome.Denied);
+            }
+
+            ReadModelEntry<ProjectReadModel> entry = await EntryAsync(scope.TenantId, scope.ProjectId, cancellationToken).ConfigureAwait(false);
+            if (entry.Value is not { } model || string.IsNullOrEmpty(entry.ETag))
+            {
+                return new(ProjectArchiveReadOutcome.Stale);
+            }
+
+            if (model.TenantId != scope.TenantId || model.ProjectId != scope.ProjectId
+                || model.Detail is { } scopedDetail
+                    && (scopedDetail.TenantId != scope.TenantId || scopedDetail.ProjectId != scope.ProjectId))
+            {
+                return new(ProjectArchiveReadOutcome.WrongScope, model.Sequence);
+            }
+
+            long version = scope.ExpectedProjectVersion + 1;
+            if (model.Freshness != EvidenceFreshnessState.Current || !ValidObservation(model)
+                || model.GlobalPosition <= 0 || model.Sequence < version)
+            {
+                return new(ProjectArchiveReadOutcome.Stale, model.Sequence);
+            }
+
+            if (model.Sequence > version)
+            {
+                return new(ProjectArchiveReadOutcome.LaterVersion, model.Sequence);
+            }
+
+            if (model.IsCreationAbandoned || model.Detail is not { } detail)
+            {
+                return new(ProjectArchiveReadOutcome.Stale, model.Sequence);
+            }
+
+            if (detail.Sequence > version)
+            {
+                return new(ProjectArchiveReadOutcome.LaterVersion, detail.Sequence);
+            }
+
+            if (detail.Sequence < version)
+            {
+                return new(ProjectArchiveReadOutcome.Stale, detail.Sequence);
+            }
+
+            if (detail.ProjectFolder is not { FolderId: { } folderId }
+                || !string.Equals(folderId, scope.FolderId, StringComparison.Ordinal))
+            {
+                return new(ProjectArchiveReadOutcome.WrongScope, model.Sequence);
+            }
+
+            ProjectArchiveReadOutcome? secondAuthority = await authorize(cancellationToken).ConfigureAwait(false);
+            if (secondAuthority is { } secondRefusal && secondRefusal != ProjectArchiveReadOutcome.Confirmed)
+            {
+                return new(Enum.IsDefined(secondRefusal) ? secondRefusal : ProjectArchiveReadOutcome.Denied);
+            }
+
+            ReadModelEntry<ProjectReadModel> after = await EntryAsync(scope.TenantId, scope.ProjectId, cancellationToken).ConfigureAwait(false);
+            if (entry.ETag != after.ETag || !SameModel(model, after.Value))
+            {
+                return new(ProjectArchiveReadOutcome.Stale, after.Value?.Sequence);
+            }
+
+            if (detail.Lifecycle != ProjectLifecycle.Archived)
+            {
+                return new(ProjectArchiveReadOutcome.NotArchived, model.Sequence);
+            }
+
+            if (!string.Equals(
+                ProjectArchiveReadRequest.HashReferences(detail.ProjectFolder, detail.FileReferences, detail.MemoryReferences),
+                request.ExpectedReferencesSha256,
+                StringComparison.Ordinal))
+            {
+                return new(ProjectArchiveReadOutcome.ReferencesMismatch, model.Sequence);
+            }
+
+            return ProjectPersistedDetailValidator.IsHeaderValid(detail) && AreArchiveReferencesValid(detail)
+                ? new(ProjectArchiveReadOutcome.Confirmed, version, scope)
+                : new(ProjectArchiveReadOutcome.Stale, model.Sequence);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new(ProjectArchiveReadOutcome.Unavailable);
+        }
+    }
+
+    private static bool AreArchiveReferencesValid(ProjectDetailItem detail)
+    {
+        foreach (ProjectFileReference? file in detail.FileReferences)
+        {
+            if (file is null
+                || !ProjectCommandValidator.IsSafePersistedReferenceIdentifier(file.FileReferenceId)
+                || !ProjectCommandValidator.IsSafePersistedReferenceIdentifier(file.FolderId)
+                || !ProjectCommandValidator.IsSafePersistedMetadata(file.DisplayName, ProjectCommandValidator.MaxNameLength)
+                || !ProjectCommandValidator.IsSafePersistedMetadata(file.ReasonCode, ProjectCommandValidator.MaxNameLength)
+                || !Enum.IsDefined(file.ReferenceState)
+                || file.ObservedAt < detail.CreatedAt
+                || file.ObservedAt > detail.UpdatedAt)
+            {
+                return false;
+            }
+        }
+
+        foreach (ProjectMemoryReference? memory in detail.MemoryReferences)
+        {
+            if (memory is null
+                || !ProjectCommandValidator.IsSafePersistedReferenceIdentifier(memory.MemoryReferenceId)
+                || !ProjectCommandValidator.IsSafePersistedMetadata(memory.DisplayName, ProjectCommandValidator.MaxNameLength)
+                || !ProjectCommandValidator.IsSafePersistedMetadata(memory.ReasonCode, ProjectCommandValidator.MaxNameLength)
+                || !Enum.IsDefined(memory.ReferenceState)
+                || memory.ObservedAt < detail.CreatedAt
+                || memory.ObservedAt > detail.UpdatedAt)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private async Task<QueryResult> GetCoreAsync(QueryEnvelope query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -582,6 +733,9 @@ public sealed class ProjectReadQueryExecutor(
         try { _ = new AggregateIdentity(tenant, ProjectsServerModule.DomainName, value); return true; }
         catch (ArgumentException) { return false; }
     }
+
+    private static bool IsLowerSha256(string? value)
+        => value is { Length: 64 } && value.All(static c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     private AdmissionSnapshot PageSnapshot(ProjectReadIndex index)
         => new(AdmissionResponseState.Complete, clock.GetUtcNow(), 0,

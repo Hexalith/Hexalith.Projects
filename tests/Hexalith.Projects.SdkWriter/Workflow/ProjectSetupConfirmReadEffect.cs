@@ -1,16 +1,20 @@
 #if SUPPORTED_PROJECT_READ_SOURCE
-namespace Hexalith.Projects.SdkWriter.Workflow;
-
 using System.Globalization;
 
 using Hexalith.EventStore.DomainService.DurableTasks;
 using Hexalith.Projects.Aggregates.Project;
 using Hexalith.Projects.SetupCompletion;
 
-/// <summary>Confirms the exact committed, authorized Project read under the current fenced attempt.</summary>
+namespace Hexalith.Projects.SdkWriter.Workflow;
+
+/// <summary>Confirms the exact committed, authorized Project read under EventStore's active step-execution and lease-expiry guards.</summary>
 internal sealed class ProjectSetupConfirmReadEffect(
-    ProjectSetupReadConfirmation read, ProjectSetupTaskBinding binding, ProjectSetupCommitFence fence,
-    string leaseOwner, IProjectSetupAuthority authority) : IDurableTaskEffect
+    ProjectSetupReadConfirmation read,
+    ProjectSetupTaskBinding binding,
+    DurableTaskAdmission admission,
+    string leaseOwner,
+    IProjectSetupAuthority authority,
+    TimeProvider clock) : IDurableTaskEffect
 {
     /// <summary>Content-free diagnostic for this attempt only, never projected into the public task response.</summary>
     internal ProjectSetupReadOutcome? Outcome { get; private set; }
@@ -23,7 +27,7 @@ internal sealed class ProjectSetupConfirmReadEffect(
         int authorizations = 0;
         ProjectSetupReadResult result = await read(request, async (candidate, token) =>
         {
-            if (!await fence.IsReadCurrentAsync(step, leaseOwner, candidate, token).ConfigureAwait(false))
+            if (!await IsReadCurrentAsync(step, candidate, token).ConfigureAwait(false))
             {
                 return ProjectSetupReadOutcome.WrongScope;
             }
@@ -31,7 +35,7 @@ internal sealed class ProjectSetupConfirmReadEffect(
             ProjectSetupReadScope scope = candidate.Scope;
             ActorAuthorityStatus permission = await authority.CheckReadAsync(
                 binding.Target, scope.TaskId, scope.StepKey, scope.Fence, scope.RequestSha256, token).ConfigureAwait(false);
-            if (!await fence.IsReadCurrentAsync(step, leaseOwner, candidate, token).ConfigureAwait(false))
+            if (!await IsReadCurrentAsync(step, candidate, token).ConfigureAwait(false))
             {
                 return ProjectSetupReadOutcome.WrongScope;
             }
@@ -47,7 +51,7 @@ internal sealed class ProjectSetupConfirmReadEffect(
         ProjectSetupReadOutcome outcome = result.Outcome;
         if (outcome == ProjectSetupReadOutcome.Confirmed
             && (result.ConfirmedScope != request.Scope || authorizations != 2
-                || !await fence.IsReadCurrentAsync(step, leaseOwner, request, cancellationToken).ConfigureAwait(false)))
+                || !await IsReadCurrentAsync(step, request, cancellationToken).ConfigureAwait(false)))
         {
             outcome = ProjectSetupReadOutcome.WrongScope;
         }
@@ -80,6 +84,56 @@ internal sealed class ProjectSetupConfirmReadEffect(
         return receipt.StartsWith(prefix, StringComparison.Ordinal)
             && long.TryParse(receipt.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out long fence)
             && fence > 0 && fence <= currentFence && receipt == Receipt(version, fence);
+    }
+
+    private async Task<bool> IsReadCurrentAsync(
+        DurableTaskEffectStep step, ProjectSetupReadRequest candidate, CancellationToken cancellationToken)
+    {
+        if (step.Number != 2
+            || !string.Equals(step.Key, DurableTaskEffectStep.KeyFor(step.Task.TaskId, 2), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!await admission.IsStepExecutionActiveAsync(step, leaseOwner, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        DurableTaskStepBinding? resolved = await admission
+            .ResolveStepAsync(step.Task.TaskId, step.Key, cancellationToken)
+            .ConfigureAwait(false);
+        if (resolved is null
+            || resolved.Number != 2
+            || resolved.Task != step.Task
+            || !string.Equals(resolved.Key, step.Key, StringComparison.Ordinal)
+            || !resolved.AcceptsExecution(step.Fence, clock.GetUtcNow()))
+        {
+            return false;
+        }
+
+        DurableTaskWorkerSnapshot? snapshot = await admission
+            .ResolveWorkerSnapshotAsync(step.Task.TaskId, cancellationToken)
+            .ConfigureAwait(false);
+        if (snapshot is null
+            || snapshot.Task != step.Task
+            || !string.Equals(resolved.PrivateIntent, snapshot.PrivateIntent, StringComparison.Ordinal)
+            || snapshot.Progress is not
+                { Status: DurableTaskStatus.Running, EffectPending: true, IrreversibleStep: 1, Attempts: > 0, Checkpoint: 1 })
+        {
+            return false;
+        }
+
+        ProjectSetupTaskBinding? storedBinding = ProjectSetupUpdateWorkflow.DeserializeBinding(
+            resolved.PrivateIntent,
+            step.Task.Scope,
+            step.Task.RequestSha256);
+        return storedBinding is not null
+            && string.Equals(
+                snapshot.Progress.Receipts[0],
+                ProjectSetupCommitEffect.ReceiptFor(storedBinding.Target.ExpectedProjectVersion + 1),
+                StringComparison.Ordinal)
+            && MatchesRequest(candidate, storedBinding, step);
     }
 
     private static ProjectSetupReadScope ScopeFor(ProjectSetupTaskBinding binding, DurableTaskEffectStep step)

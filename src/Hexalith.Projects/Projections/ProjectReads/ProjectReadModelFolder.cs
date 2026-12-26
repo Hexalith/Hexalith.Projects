@@ -278,6 +278,13 @@ public static class ProjectReadModelFolder
             return false;
         }
 
+        if (value is ProjectArchived archived
+            && (!ProjectCommandValidator.HasValidArchiveEventBinding(archived)
+                || archived.ExpectedProjectVersion is { } expectedArchive && expectedArchive != sequence - 1))
+        {
+            return false;
+        }
+
         if (value is ProjectCreationAbandoned abandoned)
         {
             return IsValidAbandonedContent(abandoned, tenant, aggregate);

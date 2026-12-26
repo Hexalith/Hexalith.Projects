@@ -23,6 +23,7 @@ using Hexalith.Projects.SdkWriter.Commands;
 #if SUPPORTED_PROJECT_READ_SOURCE
 using Hexalith.Projects.Contracts.Models;
 using Hexalith.Projects.SdkWriter.Workflow;
+using Hexalith.Projects.SdkWriter.Workflow.Archive;
 #endif
 
 using ContractArchiveProject = Hexalith.Projects.Contracts.Commands.ArchiveProject;
@@ -413,6 +414,60 @@ public sealed class ProjectSdkAggregate : EventStoreAggregate<ProjectSdkState>
             ProjectContextSourceKind.Conversation => true,
             _ => false,
         }) != false;
+
+    /// <summary>Qualifies a task-only Archive commit without admitting a discoverable legacy command.</summary>
+    /// <param name="binding">The private archive binding recovered from committed admission.</param>
+    /// <param name="state">The current folded SDK state.</param>
+    /// <param name="taskId">The committed Durable Task identifier.</param>
+    /// <param name="taskStepKey">The canonical step-1 key (<c>{taskId}/step/1</c>).</param>
+    /// <param name="requestDigest">The canonical lowercase SHA-256 request digest.</param>
+    /// <returns>A single additive <see cref="ProjectArchived"/> event on success, or <see cref="DomainResult.NoOp"/> when refused.</returns>
+    internal DomainResult CommitTaskArchive(
+        ProjectArchiveTaskBinding binding,
+        ProjectSdkState state,
+        string taskId,
+        string taskStepKey,
+        string requestDigest)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        ArgumentNullException.ThrowIfNull(state);
+
+        ProjectArchiveTaskTarget target = binding.Target;
+        ProjectState current = state.DomainState;
+        if (current.TenantId != target.TenantId || current.ProjectId != target.ProjectId)
+        {
+            return DomainResult.NoOp();
+        }
+
+        string fingerprint = "sha256:" + requestDigest;
+        if (state.AppliedTaskSteps.ContainsKey(taskStepKey)
+            || state.Version != target.ExpectedProjectVersion
+            || current is not { IsCreated: true, IsCreationAbandoned: false, Lifecycle: ProjectLifecycle.Active }
+            || current.ProjectFolder is not { ReferenceState: ReferenceState.Included } folder
+            || !string.Equals(folder.FolderId, target.FolderId, StringComparison.Ordinal)
+            || current.FolderClaimGeneration != target.FolderClaimGeneration)
+        {
+            return DomainResult.NoOp();
+        }
+
+        return DomainResult.Success(
+        [
+            new ProjectArchived(
+                target.TenantId,
+                target.ProjectId,
+                ProjectLifecycle.Archived,
+                target.OriginalActorId,
+                taskId,
+                taskId,
+                taskStepKey,
+                fingerprint,
+                _timeProvider.GetUtcNow())
+            {
+                TaskStepKey = taskStepKey,
+                ExpectedProjectVersion = target.ExpectedProjectVersion,
+            },
+        ]);
+    }
 
 #endif
 

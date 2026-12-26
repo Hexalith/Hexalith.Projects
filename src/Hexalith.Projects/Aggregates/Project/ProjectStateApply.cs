@@ -52,6 +52,11 @@ public static class ProjectStateApply
             throw new InvalidOperationException("Invalid Setup event task binding.");
         }
 
+        if (projectEvent is ProjectArchived archivedEvent && !ProjectCommandValidator.HasValidArchiveEventBinding(archivedEvent))
+        {
+            throw new InvalidOperationException("Invalid Archive event task binding.");
+        }
+
         // Dedupe identical replays: if the same idempotency key and fingerprint are already recorded,
         // the event has already been applied; skipping prevents silent reapplication of state mutations.
         if (!string.IsNullOrWhiteSpace(projectEvent.IdempotencyKey)

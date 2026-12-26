@@ -814,6 +814,26 @@ public static class ProjectCommandValidator
             && SetupValuesEqual(setup, NormalizeTaskSetup(setup));
     }
 
+    /// <summary>Distinguishes unchanged historical archive events from fully bound Durable Task archive commits.</summary>
+    /// <param name="archived">The persisted archive event.</param>
+    /// <returns><see langword="true"/> when historical fields are absent or when all Durable Task bindings are valid.</returns>
+    internal static bool HasValidArchiveEventBinding(ProjectArchived archived)
+    {
+        if (archived.TaskStepKey is null && archived.ExpectedProjectVersion is null)
+        {
+            return true;
+        }
+
+        return archived.ExpectedProjectVersion is >= 1 and < long.MaxValue
+            && IsSafePersistedEnvelopeIdentifier(archived.TaskId)
+            && IsSafePersistedEnvelopeIdentifier(archived.ActorPrincipalId)
+            && archived.TaskStepKey == archived.TaskId + "/step/1"
+            && archived.IdempotencyKey == archived.TaskStepKey
+            && archived.IdempotencyFingerprint is { Length: 71 } hash
+            && hash.StartsWith("sha256:", StringComparison.Ordinal)
+            && hash.Skip(7).All(static character => char.IsAsciiHexDigitLower(character));
+    }
+
     /// <summary>Validates persisted Setup with the canonical command-boundary rules.</summary>
     /// <param name="setup">The persisted Setup to validate.</param>
     /// <returns><see langword="true"/> when every bounded text and enum value is valid.</returns>

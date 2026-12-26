@@ -68,6 +68,11 @@ Notes:
   structured safe fields plus a short safe explanation, but idempotency keys, raw ProblemDetails,
   command bodies, exception text, hidden descriptor metadata, client-derived tenant authority, and
   sibling payload/denial details remain forbidden.
+- Story 7.13 durable archive evolution adds two optional, nullable Safe Metadata fields to
+  `ProjectArchived`: `TaskStepKey` (`OpaqueId`, deterministic `{taskId}/step/{number}`) and
+  `ExpectedProjectVersion` (`Version`). Preview body text, Project names/descriptions, single-use
+  Confirmation Artifacts, credentials, and private workflow intents are never emitted into events,
+  task receipts, conflict responses, logs, or audit rows.
 
 ## Forbidden sibling-owned content (NEVER on the wire)
 

@@ -74,8 +74,13 @@ public sealed record ProjectAuditTimelineProjection
                 continue;
             }
 
+            if (envelope.Event is ProjectArchived archived && !ProjectCommandValidator.HasValidArchiveEventBinding(archived))
+            {
+                continue;
+            }
+
             ProjectAuditTimelineItem item = ToTimelineItem(envelope);
-            if (envelope.Event is ProjectSetupUpdated { TaskStepKey: not null })
+            if (envelope.Event is ProjectSetupUpdated { TaskStepKey: not null } or ProjectArchived { TaskStepKey: not null })
             {
                 _ = rows.TryAdd(item.AuditEventId, item);
             }
@@ -155,7 +160,8 @@ public sealed record ProjectAuditTimelineProjection
     {
         ArgumentNullException.ThrowIfNull(envelope);
         return envelope.Event is ProjectSetupUpdated setup && !ProjectCommandValidator.HasValidSetupEventBinding(setup)
-            ? null : ToSupportedFact(ToTimelineItem(envelope));
+            || envelope.Event is ProjectArchived archived && !ProjectCommandValidator.HasValidArchiveEventBinding(archived)
+                ? null : ToSupportedFact(ToTimelineItem(envelope));
     }
 
     private static ProjectAuditTimelineItem ToTimelineItem(ProjectProjectionEnvelope envelope)
@@ -240,10 +246,16 @@ public sealed record ProjectAuditTimelineProjection
         string? referenceKind,
         string? referenceId)
     {
-        if (envelope.Event is ProjectSetupUpdated { TaskStepKey: { } stepKey })
+        if (envelope.Event is ProjectSetupUpdated { TaskStepKey: { } setupStepKey })
         {
             return "audit_" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-                new[] { envelope.TenantId, envelope.Event.ProjectId, operationType, stepKey })));
+                new[] { envelope.TenantId, envelope.Event.ProjectId, operationType, setupStepKey })));
+        }
+
+        if (envelope.Event is ProjectArchived { TaskStepKey: { } archiveStepKey })
+        {
+            return "audit_" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                new[] { envelope.TenantId, envelope.Event.ProjectId, operationType, archiveStepKey })));
         }
 
         string material = string.Join(

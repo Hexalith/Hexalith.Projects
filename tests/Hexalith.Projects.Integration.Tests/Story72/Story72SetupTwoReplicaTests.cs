@@ -1,6 +1,5 @@
 #if SUPPORTED_PROJECT_READ_SOURCE
-namespace Hexalith.Projects.Integration.Tests.Story72;
-
+using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -20,6 +19,7 @@ using Hexalith.Projects.Contracts.Queries;
 using Hexalith.Projects.Contracts.Ui;
 using Hexalith.Projects.Integration.Tests.Story71;
 using Hexalith.Projects.Projections.ProjectAuditTimeline;
+using Hexalith.Projects.Projections.ProjectDetail;
 using Hexalith.Projects.Projections.ProjectList;
 using Hexalith.Projects.Projections.ProjectReads;
 using Hexalith.Projects.Projections.TenantAccess;
@@ -39,7 +39,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 
 using Shouldly;
+
 using Xunit;
+
+namespace Hexalith.Projects.Integration.Tests.Story72;
 
 public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture fixture) : IClassFixture<DockerDaprRedisTwoReplicaFixture>
 {
@@ -58,8 +61,10 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         string tenant = NewTenant();
         Story72Clock clock = new(Start);
         Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
-        await ProjectAsync(fixture.ReplicaAStore, baseline, "baseline", ct);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, IReadOnlyList<DurableTaskStoredEvent> baselineEvents) =
+            await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        await ProjectAsync(fixture.ReplicaAStore, target, baselineEvents, "baseline", ct);
 
         ProjectSetupUpdateWorkflow replicaA = Workflow(fixture.ReplicaAStore, authority, clock,
             afterAppend: _ => Task.FromException(new IOException("Injected lost response")));
@@ -79,8 +84,8 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
             setup with { Goals = ["  Conduct sprint planning  "], ReferencePolicy = setup.ReferencePolicy.Reverse().ToArray() },
         ];
         ProjectSetupTaskResult[] outcomes = await Task.WhenAll(
-            replicaA.AdmitAsync(delegated, "update-race", Body(baseline.Version, equivalents[0]), ct),
-            replicaB.AdmitAsync(delegated, "update-race", Body(baseline.Version, equivalents[1]), ct));
+            replicaA.AdmitAsync(delegated, "update-race", Body(baselineHead.Version, equivalents[0]), ct),
+            replicaB.AdmitAsync(delegated, "update-race", Body(baselineHead.Version, equivalents[1]), ct));
         string taskId = outcomes[0].TaskId.ShouldNotBeNull();
         outcomes.Select(static result => result.TaskId).ShouldBe([taskId, taskId]);
         outcomes.All(static result => result.Status == DurableTaskStatus.Pending).ShouldBeTrue();
@@ -90,35 +95,35 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         interrupted.Progress.Receipts.ShouldBeEmpty();
         interrupted.Progress.EffectPending.ShouldBeTrue();
 
-        ReadModelBackedEventStore streams = Streams(fixture.ReplicaBStore, clock);
-        StoredEventStream appended = await streams.ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        appended.Version.ShouldBe(baseline.Version + 1);
-        ProjectSetupUpdated update = ReadModelBackedEventStore.DeserializeEvent(appended.Events[^1]).ShouldBeOfType<ProjectSetupUpdated>();
+        DurableTaskStreamHead appendedHead = await replicaB.CommitStore.ReadHeadAsync(target, ct);
+        IReadOnlyList<DurableTaskStoredEvent> appendedEvents = await replicaB.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        appendedHead.Version.ShouldBe(baselineHead.Version + 1);
+        ProjectSetupUpdated update = DeserializeEvent(appendedEvents[^1]).ShouldBeOfType<ProjectSetupUpdated>();
         update.TaskStepKey.ShouldBe(taskId + "/step/1");
         update.CredentialKind.ShouldBe(ProjectSetupCredentialKind.Delegated);
         update.ActorPrincipalId.ShouldBe(Actor);
-        update.ExpectedProjectVersion.ShouldBe(baseline.Version);
+        update.ExpectedProjectVersion.ShouldBe(baselineHead.Version);
         authority.CommitChecks.ShouldBe(1);
 
         // Recover the durable append, but wait for the real supported authorized read to catch up.
         clock.ExpireLease();
         DaprReadModelStore restartedB = fixture.CreateFreshReplicaBStore();
         ProjectSetupUpdateWorkflow freshB = Workflow(restartedB, authority, clock);
-        (var laggingTask, var laggingRead) = await freshB.RunWorkerWithReadOutcomeAsync(taskId, ct);
+        (ProjectSetupTaskResult laggingTask, ProjectSetupReadOutcome? laggingRead) = await freshB.RunWorkerWithReadOutcomeAsync(taskId, ct);
         laggingTask.Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
         laggingRead.ShouldBe(ProjectSetupReadOutcome.Stale);
         DurableTaskSnapshot lag = (await freshB.ReadTrustedStatusAsync(taskId, ct)).ShouldNotBeNull();
-        lag.Progress.Receipts.ShouldBe([$"setup-committed:v{appended.Version}"]);
+        lag.Progress.Receipts.ShouldBe([$"setup-committed:v{appendedHead.Version}"]);
         GetProjectResponse before = (await ReadAsync(restartedB, clock, true,
-            new(tenant, Actor, ProjectId, FolderId, baseline.Version), taskId, ct)).ShouldNotBeNull();
-        before.Snapshot.ProjectVersion.ShouldBe(baseline.Version);
+            new(tenant, Actor, ProjectId, FolderId, baselineHead.Version), taskId, ct)).ShouldNotBeNull();
+        before.Snapshot.ProjectVersion.ShouldBe(baselineHead.Version);
         before.Setup!.Goals.ShouldBe(["Prior setup"]);
 
         // Project exactly the committed stream, then prove a read denier cannot complete the task.
-        await ProjectAsync(restartedB, appended, "setup-projection", ct);
+        await ProjectAsync(restartedB, target, appendedEvents, "setup-projection", ct);
         clock.ExpireLease();
         ProjectSetupUpdateWorkflow deniedRead = Workflow(fixture.ReplicaAStore, new Story72SetupAuthority(tenant, ProjectId, FolderId, Actor) { CanRead = false }, clock);
-        (var deniedTask, var deniedDisposition) = await deniedRead.RunWorkerWithReadOutcomeAsync(taskId, ct);
+        (ProjectSetupTaskResult deniedTask, ProjectSetupReadOutcome? deniedDisposition) = await deniedRead.RunWorkerWithReadOutcomeAsync(taskId, ct);
         deniedTask.Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
         deniedDisposition.ShouldBe(ProjectSetupReadOutcome.Denied);
         (await freshB.ReadTrustedStatusAsync(taskId, ct)).ShouldNotBeNull().Progress.Checkpoint.ShouldBe(1);
@@ -130,40 +135,41 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
             persistedBeforeSuccess = await freshB.ReadTrustedStatusAsync(taskId, token).ConfigureAwait(false);
             throw new IOException("Injected interruption before terminal CAS.");
         });
-        (var interruptedTask, var confirmed) = await freshA.RunWorkerWithReadOutcomeAsync(taskId, ct);
+        (ProjectSetupTaskResult interruptedTask, ProjectSetupReadOutcome? confirmed) = await freshA.RunWorkerWithReadOutcomeAsync(taskId, ct);
         interruptedTask.Status.ShouldBe(DurableTaskStatus.Running);
         confirmed.ShouldBe(ProjectSetupReadOutcome.Confirmed);
         DurableTaskProgress checkpoint = persistedBeforeSuccess.ShouldNotBeNull().Progress;
         checkpoint.Status.ShouldBe(DurableTaskStatus.Running);
         checkpoint.EffectPending.ShouldBeFalse();
-        checkpoint.Receipts.ShouldBe([$"setup-committed:v{appended.Version}", $"setup-read-confirmed:v{appended.Version}:f4"]);
-        authority.ReadChecks[^1].ShouldBe((new(tenant, Actor, ProjectId, FolderId, baseline.Version),
+        checkpoint.Receipts.ShouldBe([$"setup-committed:v{appendedHead.Version}", $"setup-read-confirmed:v{appendedHead.Version}:f4"]);
+        authority.ReadChecks[^1].ShouldBe((new(tenant, Actor, ProjectId, FolderId, baselineHead.Version),
             taskId, taskId + "/step/2", 4L, lag.Task.RequestSha256));
 
         clock.ExpireLease();
-        (var completedTask, var repeatedRead) = await deniedRead.RunWorkerWithReadOutcomeAsync(taskId, ct);
+        (ProjectSetupTaskResult completedTask, ProjectSetupReadOutcome? repeatedRead) = await deniedRead.RunWorkerWithReadOutcomeAsync(taskId, ct);
         completedTask.Status.ShouldBe(DurableTaskStatus.Succeeded);
         repeatedRead.ShouldBeNull();
         (await freshA.AdmitAsync(delegated with { CredentialKind = ProjectSetupCredentialKind.Interactive },
-            "update-race", Body(baseline.Version, equivalents[1]), ct)).TaskId.ShouldBe(taskId);
-        ProjectSetupTaskResult changed = await freshA.AdmitAsync(delegated, "update-race", Body(baseline.Version, NewSetup("New intent")), ct);
+            "update-race", Body(baselineHead.Version, equivalents[1]), ct)).TaskId.ShouldBe(taskId);
+        ProjectSetupTaskResult changed = await freshA.AdmitAsync(delegated, "update-race", Body(baselineHead.Version, NewSetup("New intent")), ct);
         changed.ShouldBe(new ProjectSetupTaskResult(409, ReasonCode: "idempotency_conflict"));
-        (await freshA.AdmitAsync(delegated, "update-race", Body(baseline.Version + 1, setup), ct)).ShouldBe(changed);
-        (await freshA.AdmitAsync(delegated, "update-race", Body(baseline.Version, setup, "different-project"), ct)).ShouldBe(changed);
-        (await freshA.AdmitAsync(delegated, "stale-new", Body(baseline.Version, setup), ct)).ReasonCode.ShouldBe("stale_project_version");
+        (await freshA.AdmitAsync(delegated, "update-race", Body(baselineHead.Version + 1, setup), ct)).ShouldBe(changed);
+        (await freshA.AdmitAsync(delegated, "update-race", Body(baselineHead.Version, setup, "different-project"), ct)).ShouldBe(changed);
+        (await freshA.AdmitAsync(delegated, "stale-new", Body(baselineHead.Version, setup), ct)).ReasonCode.ShouldBe("stale_project_version");
 
-        StoredEventStream end = await streams.ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        end.Version.ShouldBe(baseline.Version + 1);
-        end.Events.Count(item => ReadModelBackedEventStore.DeserializeEvent(item) is ProjectSetupUpdated { TaskStepKey: not null }).ShouldBe(1);
+        DurableTaskStreamHead endHead = await replicaB.CommitStore.ReadHeadAsync(target, ct);
+        IReadOnlyList<DurableTaskStoredEvent> endEvents = await replicaB.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        endHead.Version.ShouldBe(baselineHead.Version + 1);
+        endEvents.Count(item => DeserializeEvent(item) is ProjectSetupUpdated { TaskStepKey: not null }).ShouldBe(1);
         authority.CommitChecks.ShouldBe(1);
         authority.NativeChecks.ShouldBeGreaterThanOrEqualTo(2);
 
-        ProjectProjectionEnvelope[] envelopes = end.Events.Select(item => new ProjectProjectionEnvelope(
-            tenant, item.SequenceNumber, (IProjectEvent)ReadModelBackedEventStore.DeserializeEvent(item))).ToArray();
-        ProjectProjectionEnvelope duplicateAtDifferentSequence = envelopes[^1] with { Sequence = end.Version + 17 };
+        ProjectProjectionEnvelope[] envelopes = endEvents.Select(item => new ProjectProjectionEnvelope(
+            tenant, item.SequenceNumber, (IProjectEvent)DeserializeEvent(item))).ToArray();
+        ProjectProjectionEnvelope duplicateAtDifferentSequence = envelopes[^1] with { Sequence = endHead.Version + 17 };
         ProjectAuditTimelineItem row = ProjectAuditTimelineProjection.Empty.Apply(envelopes).Apply([duplicateAtDifferentSequence])
             .List(tenant, ProjectId, null).Where(item => item.TaskId == taskId).ShouldHaveSingleItem();
-        row.Sequence.ShouldBe(end.Version);
+        row.Sequence.ShouldBe(endHead.Version);
         ProjectAuditTimelineProjection.ToSupportedFact(duplicateAtDifferentSequence)!.AuditEventId
             .ShouldBe(ProjectAuditTimelineProjection.ToSupportedFact(envelopes[^1])!.AuditEventId);
         row.CredentialKind.ShouldBe(ProjectSetupCredentialKind.Delegated);
@@ -171,12 +177,12 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         fact.CredentialKind.ShouldBe(ProjectSetupCredentialKind.Delegated);
         JsonSerializer.Serialize(row).ShouldNotContain("Conduct sprint planning");
         DurableTaskSnapshot durable = (await freshB.ReadTrustedStatusAsync(taskId, ct)).ShouldNotBeNull();
-        durable.Progress.Receipts.ShouldBe([$"setup-committed:v{end.Version}", $"setup-read-confirmed:v{end.Version}:f4"]);
+        durable.Progress.Receipts.ShouldBe([$"setup-committed:v{endHead.Version}", $"setup-read-confirmed:v{endHead.Version}:f4"]);
         JsonSerializer.Serialize(durable).ShouldNotContain("Conduct sprint planning");
 
         GetProjectResponse ordinary = (await ReadAsync(fixture.ReplicaBStore, clock, true,
-            new(tenant, Actor, ProjectId, FolderId, baseline.Version), taskId, ct)).ShouldNotBeNull();
-        ordinary.Snapshot.ProjectVersion.ShouldBe(end.Version);
+            new(tenant, Actor, ProjectId, FolderId, baselineHead.Version), taskId, ct)).ShouldNotBeNull();
+        ordinary.Snapshot.ProjectVersion.ShouldBe(endHead.Version);
         ordinary.Setup!.Goals.ShouldBe(setup.Goals);
         ordinary.Setup.ReferencePolicy.ShouldBeNull();
         ordinary.SetupMetadata.ShouldBe(MetadataReference);
@@ -187,7 +193,7 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
             .ShouldBe(new ProjectSetupTaskResult(404, ReasonCode: "setup_unavailable"));
         authority.CanManage = false;
         (await freshA.PollAsync(delegated, taskId, ct)).ShouldBe(new ProjectSetupTaskResult(404, ReasonCode: "setup_unavailable"));
-        (await freshA.AdmitAsync(delegated, "update-race", Body(baseline.Version, setup), ct)).TaskId.ShouldBeNull();
+        (await freshA.AdmitAsync(delegated, "update-race", Body(baselineHead.Version, setup), ct)).TaskId.ShouldBeNull();
     }
 
     [Fact]
@@ -198,33 +204,37 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         string tenant = NewTenant();
         Story72Clock clock = new(Start);
         Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
         VerifiedProjectSetupCaller caller = new(tenant, Actor, ProjectSetupCredentialKind.Interactive);
         ProjectSetupUpdateWorkflow replicaA = Workflow(fixture.ReplicaAStore, authority, clock);
         ProjectSetupUpdateWorkflow replicaB = Workflow(fixture.ReplicaBStore, authority, clock);
 
         authority.CanManage = false;
-        (await replicaA.AdmitAsync(caller, "read-only", Body(baseline.Version, NewSetup("Safe")), ct)).HttpStatusCode.ShouldBe(404);
+        (await replicaA.AdmitAsync(caller, "read-only", Body(baselineHead.Version, NewSetup("Safe")), ct)).HttpStatusCode.ShouldBe(404);
         authority.CanManage = true;
-        string revoked = (await replicaA.AdmitAsync(caller, "revoke", Body(baseline.Version, NewSetup("Safe")), ct)).TaskId.ShouldNotBeNull();
+        string revoked = (await replicaA.AdmitAsync(caller, "revoke", Body(baselineHead.Version, NewSetup("Safe")), ct)).TaskId.ShouldNotBeNull();
         authority.CanManage = false;
         (await replicaB.RunWorkerAsync(revoked, ct)).Status.ShouldBe(DurableTaskStatus.Rejected);
-        ReadModelBackedEventStore streams = Streams(fixture.ReplicaBStore, clock);
-        (await streams.ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct)).Version.ShouldBe(baseline.Version);
+        (await replicaB.CommitStore.ReadHeadAsync(target, ct)).Version.ShouldBe(baselineHead.Version);
         authority.CanManage = true;
 
-        string stale = (await replicaA.AdmitAsync(caller, "version-race", Body(baseline.Version, NewSetup("Safe")), ct)).TaskId.ShouldNotBeNull();
+        string stale = (await replicaA.AdmitAsync(caller, "version-race", Body(baselineHead.Version, NewSetup("Safe")), ct)).TaskId.ShouldNotBeNull();
         authority.BeforeCommitDecision = async token =>
         {
-            StoredEventStreamAppendResult otherWrite = await streams.TryAppendAsync(
-                tenant, ProjectSdkAggregate.DomainName, ProjectId, baseline.Version,
-                [new ProjectFolderSet(tenant, ProjectId, FolderId, new("Changed folder label"), Actor, "legacy", "legacy", "race", "race", Start)],
-                Actor, "legacy", "race", token).ConfigureAwait(false);
-            otherWrite.Succeeded.ShouldBeTrue();
+            long advancedVersion = await replicaB.CommitStore.AppendNonTaskEventsAsync(
+                target,
+                baselineHead.Version,
+                [ToStepEvent(new ProjectFolderSet(tenant, ProjectId, FolderId, new("Changed folder label"), Actor, "legacy", "legacy", "race", "race", Start), Start)],
+                Actor,
+                "legacy",
+                "race",
+                token).ConfigureAwait(false);
+            advancedVersion.ShouldBe(baselineHead.Version + 1);
         };
         (await replicaB.RunWorkerAsync(stale, ct)).Status.ShouldBe(DurableTaskStatus.Rejected);
-        StoredEventStream end = await streams.ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        end.Events.Select(ReadModelBackedEventStore.DeserializeEvent).OfType<ProjectSetupUpdated>().ShouldHaveSingleItem().TaskStepKey.ShouldBeNull();
+        IReadOnlyList<DurableTaskStoredEvent> endEvents = await replicaB.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        endEvents.Select(DeserializeEvent).OfType<ProjectSetupUpdated>().ShouldHaveSingleItem().TaskStepKey.ShouldBeNull();
     }
 
     [Theory]
@@ -239,7 +249,8 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         Story72Clock clock = new(Start);
         Story72SetupAuthority originalAuthority = new(tenant, ProjectId, FolderId, Actor);
         Story72SetupAuthority revokedAuthority = new(tenant, ProjectId, FolderId, Actor) { CanManage = false };
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
 
         TaskCompletionSource stalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -249,28 +260,36 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
             await release.Task.WaitAsync(token).ConfigureAwait(false);
         }
 
-        IReadModelStore store = fixture.ReplicaAStore;
+        IReadModelStore replicaAStore = fixture.ReplicaAStore;
         if (suspendAfterOwnerCheck)
         {
-            // The first worker already observed the old task ETag. Competing terminal progress
-            // must still win when the actual batch tries to claim that row.
-            store = new Story72BlockingBatchStore(fixture.ReplicaAStore, PauseAsync, stageBeforePause);
+            // Pause inside real IReadModelBatchStore.ExecuteAsync AFTER DurableTaskStepCommitStore passed
+            // EnsureLeaseUnexpired and captured the admission ETag (and when stageBeforePause is true,
+            // after StageAsync installed genuine uncommitted batch envelopes in live Dapr/Redis).
+            replicaAStore = new Story72BlockingDaprStore(fixture.ReplicaAStore, beforeBatch: PauseAsync, stageBeforePause: stageBeforePause);
         }
         else
         {
             originalAuthority.BeforeCommitDecision = PauseAsync;
         }
 
-        ProjectSetupUpdateWorkflow replicaA = new(store, StoreName, new ReadModelBackedEventStore(store, StoreName, clock),
-            new ProjectSdkAggregate(clock), originalAuthority, (_, _, _) => Task.FromResult(new ProjectSetupReadResult(ProjectSetupReadOutcome.Unavailable)), clock);
-        ProjectSetupUpdateWorkflow replicaB = Workflow(fixture.ReplicaBStore, revokedAuthority, clock);
+        Story72BlockingDaprStore replicaBStore = new(fixture.ReplicaBStore);
+        ProjectSetupUpdateWorkflow replicaA = new(
+            replicaAStore,
+            StoreName,
+            new ProjectSdkAggregate(clock),
+            originalAuthority,
+            (_, _, _) => Task.FromResult(new ProjectSetupReadResult(ProjectSetupReadOutcome.Unavailable)),
+            clock);
+        ProjectSetupUpdateWorkflow replicaB = Workflow(replicaBStore, revokedAuthority, clock);
         string task = (await replicaA.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
-            "takeover", Body(baseline.Version, NewSetup("Stalled setup")), ct)).TaskId.ShouldNotBeNull();
+            "takeover", Body(baselineHead.Version, NewSetup("Stalled setup")), ct)).TaskId.ShouldNotBeNull();
         Task<ProjectSetupTaskResult> original = replicaA.RunWorkerAsync(task, ct);
         try
         {
             await stalled.Task.WaitAsync(TimeSpan.FromSeconds(15), ct).ConfigureAwait(true);
             clock.ExpireLease();
+
             (await replicaB.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.Rejected);
         }
         finally
@@ -280,13 +299,21 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         }
 
         (await original.ConfigureAwait(true)).Status.ShouldBe(DurableTaskStatus.Rejected);
+        if (stageBeforePause)
+        {
+            replicaBStore.RecoveredRetirements.ShouldBeGreaterThanOrEqualTo(1);
+        }
+
         DurableTaskSnapshot final = (await replicaB.ReadTrustedStatusAsync(task, ct)).ShouldNotBeNull();
         final.Progress.Receipts.ShouldBeEmpty();
         final.Progress.IrreversibleStep.ShouldBe(1);
-        StoredEventStream end = await Streams(fixture.ReplicaBStore, clock)
-            .ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        end.Version.ShouldBe(baseline.Version);
-        end.Events.Select(ReadModelBackedEventStore.DeserializeEvent).OfType<ProjectSetupUpdated>().ShouldHaveSingleItem()
+        DurableTaskEffectStep step1 = new(final.Task, 1, DurableTaskEffectStep.KeyFor(task, 1), 2);
+        (await replicaB.CommitStore.LookupStepAsync(target, step1, baselineHead.Version, ct)).Outcome
+            .ShouldBe(DurableTaskEffectLookup.Rejected);
+        DurableTaskStreamHead endHead = await replicaB.CommitStore.ReadHeadAsync(target, ct);
+        IReadOnlyList<DurableTaskStoredEvent> endEvents = await replicaB.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        endHead.Version.ShouldBe(baselineHead.Version);
+        endEvents.Select(DeserializeEvent).OfType<ProjectSetupUpdated>().ShouldHaveSingleItem()
             .TaskStepKey.ShouldBeNull();
     }
 
@@ -297,32 +324,52 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         CancellationToken ct = TestContext.Current.CancellationToken;
         string tenant = NewTenant();
         Story72Clock clock = new(Start);
-        var originalAuthority = new Story72SetupAuthority(tenant, ProjectId, FolderId, Actor);
-        var revokedAuthority = new Story72SetupAuthority(tenant, ProjectId, FolderId, Actor) { CanManage = false };
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        Story72SetupAuthority originalAuthority = new(tenant, ProjectId, FolderId, Actor);
+        Story72SetupAuthority revokedAuthority = new(tenant, ProjectId, FolderId, Actor) { CanManage = false };
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
 
         TaskCompletionSource aAtDispatch = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource resumeA = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource bAfterRetirement = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource resumeB = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var aStore = new Story72BlockingBatchStore(fixture.ReplicaAStore, async token =>
-        {
-            aAtDispatch.TrySetResult();
-            await resumeA.Task.WaitAsync(token).ConfigureAwait(false);
-        }, stageBeforePause: false);
-        var bStore = new Story72BlockingBatchStore(fixture.ReplicaBStore, _ => Task.CompletedTask, stageBeforePause: false,
-            beforeFirstReadAfterRetire: async token =>
+
+        // L1-BH-1 proof against live Dapr/Redis:
+        // Worker A pauses inside IReadModelBatchStore.ExecuteAsync AFTER EnsureLeaseUnexpired already passed
+        // and the Fence-1 admission ETag was captured. Worker B retires Fence 1's recovery scope and pauses
+        // BEFORE TryAcquireAsync advances the task row ETag. Worker A resumes first and MUST NOT enroll or
+        // commit while the retired Fence-1 scope stays closed; Worker B then acquires Fence 2 cleanly.
+        Story72BlockingDaprStore aStore = new(
+            fixture.ReplicaAStore,
+            beforeBatch: async token =>
+            {
+                aAtDispatch.TrySetResult();
+                await resumeA.Task.WaitAsync(token).ConfigureAwait(false);
+            });
+        Story72BlockingDaprStore bStore = new(
+            fixture.ReplicaBStore,
+            afterRetireBeforeNextRead: async token =>
             {
                 bAfterRetirement.TrySetResult();
                 await resumeB.Task.WaitAsync(token).ConfigureAwait(false);
             });
-        ProjectSetupUpdateWorkflow replicaA = new(aStore, StoreName, new ReadModelBackedEventStore(aStore, StoreName, clock),
-            new ProjectSdkAggregate(clock), originalAuthority, (_, _, _) => Task.FromResult(new ProjectSetupReadResult(ProjectSetupReadOutcome.Unavailable)), clock);
-        ProjectSetupUpdateWorkflow replicaB = new(bStore, StoreName, new ReadModelBackedEventStore(bStore, StoreName, clock),
-            new ProjectSdkAggregate(clock), revokedAuthority, (_, _, _) => Task.FromResult(new ProjectSetupReadResult(ProjectSetupReadOutcome.Unavailable)), clock);
+        ProjectSetupUpdateWorkflow replicaA = new(
+            aStore,
+            StoreName,
+            new ProjectSdkAggregate(clock),
+            originalAuthority,
+            (_, _, _) => Task.FromResult(new ProjectSetupReadResult(ProjectSetupReadOutcome.Unavailable)),
+            clock);
+        ProjectSetupUpdateWorkflow replicaB = new(
+            bStore,
+            StoreName,
+            new ProjectSdkAggregate(clock),
+            revokedAuthority,
+            (_, _, _) => Task.FromResult(new ProjectSetupReadResult(ProjectSetupReadOutcome.Unavailable)),
+            clock);
 
         string task = (await replicaA.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
-            "retirement-gap", Body(baseline.Version, NewSetup("Retirement race")), ct)).TaskId.ShouldNotBeNull();
+            "retirement-gap", Body(baselineHead.Version, NewSetup("Retirement race")), ct)).TaskId.ShouldNotBeNull();
         Task<ProjectSetupTaskResult> firstWorker = replicaA.RunWorkerAsync(task, ct);
         Task<ProjectSetupTaskResult>? replacement = null;
         try
@@ -352,12 +399,295 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
 
         async Task AssertUnchangedStreamAsync()
         {
-            StoredEventStream persisted = await Streams(fixture.ReplicaBStore, clock)
-                .ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct).ConfigureAwait(false);
-            persisted.Version.ShouldBe(baseline.Version);
-            persisted.Events.Select(ReadModelBackedEventStore.DeserializeEvent).OfType<ProjectSetupUpdated>()
+            DurableTaskStreamHead persistedHead = await replicaB.CommitStore.ReadHeadAsync(target, ct).ConfigureAwait(false);
+            IReadOnlyList<DurableTaskStoredEvent> persistedEvents = await replicaB.CommitStore
+                .ReadEventsAsync(target, cancellationToken: ct)
+                .ConfigureAwait(false);
+            persistedHead.Version.ShouldBe(baselineHead.Version);
+            persistedEvents.Select(DeserializeEvent).OfType<ProjectSetupUpdated>()
                 .ShouldHaveSingleItem().TaskStepKey.ShouldBeNull();
         }
+    }
+
+    [Fact]
+    [Trait("Story", "7.2")]
+    public async Task ExpiredLeaseBeforeTakeoverRefusesStepLookupAndCommitWithZeroEvents()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string tenant = NewTenant();
+        Story72Clock clock = new(Start);
+        Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+
+        TaskCompletionSource stalledAtSubmit = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releaseStalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Story72BlockingCommitStore blockingStore = new(
+            CreateCommitStore(fixture.ReplicaAStore, clock),
+            beforeSubmit: async token =>
+            {
+                stalledAtSubmit.TrySetResult();
+                await releaseStalled.Task.WaitAsync(token).ConfigureAwait(false);
+            });
+        ProjectSetupUpdateWorkflow replicaA = Workflow(fixture.ReplicaAStore, authority, clock, commitStore: blockingStore);
+        ProjectSetupUpdateWorkflow replicaB = Workflow(fixture.ReplicaBStore, authority, clock);
+
+        string taskId = (await replicaA.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
+            "pre-takeover-expiry", Body(baselineHead.Version, NewSetup("Must not commit after expiry")), ct)).TaskId.ShouldNotBeNull();
+        Task<ProjectSetupTaskResult> stalledWorker = replicaA.RunWorkerAsync(taskId, ct);
+        try
+        {
+            await stalledAtSubmit.Task.WaitAsync(TimeSpan.FromSeconds(15), ct).ConfigureAwait(true);
+
+            // Expire the lease with NO replacement worker acquiring yet.
+            clock.ExpireLease();
+
+            string step1Key = DurableTaskEffectStep.KeyFor(taskId, 1);
+            DurableTaskStepBinding expiredBinding = (await replicaB.TrustedTasks.ResolveStepAsync(taskId, step1Key, ct)).ShouldNotBeNull();
+            expiredBinding.Fence.ShouldBe(1);
+            expiredBinding.LeaseExpiresAt.ShouldNotBeNull();
+            expiredBinding.LeaseExpiresAt.Value.ShouldBeLessThanOrEqualTo(clock.GetUtcNow());
+            expiredBinding.AcceptsExecution(1, clock.GetUtcNow()).ShouldBeFalse();
+            expiredBinding.AcceptsExecution(1).ShouldBeFalse();
+
+            // Release stalled worker to invoke real SubmitStepAsync with NO takeover having happened.
+            releaseStalled.TrySetResult();
+            _ = await stalledWorker.ConfigureAwait(true);
+
+            // Zero ProjectSetupUpdated event appended and step outcome stays Absent for clean takeover.
+            (await replicaB.CommitStore.ReadHeadAsync(target, ct)).Version.ShouldBe(baselineHead.Version);
+            (await replicaB.CommitStore.ReadEventsAsync(target, cancellationToken: ct))
+                .Select(DeserializeEvent).OfType<ProjectSetupUpdated>().ShouldHaveSingleItem().TaskStepKey.ShouldBeNull();
+            DurableTaskEffectStep probeStep = new(expiredBinding.Task, 1, step1Key, 1);
+            (await replicaB.CommitStore.LookupStepAsync(target, probeStep, baselineHead.Version, ct)).Outcome
+                .ShouldBe(DurableTaskEffectLookup.Absent);
+        }
+        finally
+        {
+            releaseStalled.TrySetResult();
+            _ = await stalledWorker.ConfigureAwait(true);
+        }
+
+        // Now a fresh replacement worker takes over on fence 2, commits once, projects, and succeeds.
+        ProjectSetupUpdateWorkflow freshB = Workflow(fixture.CreateFreshReplicaBStore(), authority, clock);
+        (await freshB.RunWorkerAsync(taskId, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
+        DurableTaskStreamHead committedHead = await freshB.CommitStore.ReadHeadAsync(target, ct);
+        IReadOnlyList<DurableTaskStoredEvent> committedEvents = await freshB.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        committedHead.Version.ShouldBe(baselineHead.Version + 1);
+        await ProjectAsync(fixture.ReplicaBStore, target, committedEvents, "post-expiry-takeover", ct);
+        clock.ExpireLease();
+        (await freshB.RunWorkerAsync(taskId, ct)).Status.ShouldBe(DurableTaskStatus.Succeeded);
+    }
+
+    [Fact]
+    [Trait("Story", "7.2")]
+    public async Task PrivateIntentRemainsConfidentialOnPublicTaskSurfacesAndSurvivesRestartAndTakeover()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string tenant = NewTenant();
+        Story72Clock clock = new(Start);
+        Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor) { CommitUnavailable = true };
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+
+        const string privateGoal = "Confidential quarterly roadmap objective 88421";
+        VerifiedProjectSetupCaller caller = new(tenant, Actor, ProjectSetupCredentialKind.Interactive);
+        ProjectSetupUpdateWorkflow replicaA = Workflow(fixture.ReplicaAStore, authority, clock);
+
+        // Over-limit private intent maps to safe 400 without leaking intent text or admitting a task.
+        ProjectSetupUpdateWorkflow tightBoundWorkflow = Workflow(fixture.ReplicaAStore, authority, clock, maxPrivateIntentBytes: 32);
+        ProjectSetupTaskResult oversized = await tightBoundWorkflow.AdmitAsync(
+            caller, "private-intent-oversized", Body(baselineHead.Version, NewSetup(privateGoal)), ct);
+        oversized.ShouldBe(new ProjectSetupTaskResult(400, ReasonCode: "invalid_setup"));
+        JsonSerializer.Serialize(oversized).ShouldNotContain(privateGoal);
+        DurableTaskScope oversizedScope = new(tenant, Actor, ProjectSetupUpdateWorkflow.AdmissionOperation, "private-intent-oversized");
+        (await tightBoundWorkflow.TrustedTasks.ResolveWorkerSnapshotByScopeAsync(oversizedScope, ct)).ShouldBeNull();
+
+        ProjectSetupTaskResult admitted = await replicaA.AdmitAsync(
+            caller, "private-intent-main", Body(baselineHead.Version, NewSetup(privateGoal)), ct);
+        string taskId = admitted.TaskId.ShouldNotBeNull();
+        admitted.Status.ShouldBe(DurableTaskStatus.Pending);
+
+        ProjectSetupTaskResult conflict = await replicaA.AdmitAsync(
+            caller, "private-intent-main", Body(baselineHead.Version, NewSetup("Different setup goal")), ct);
+        conflict.ShouldBe(new ProjectSetupTaskResult(409, ReasonCode: "idempotency_conflict"));
+
+        ProjectSetupTaskResult cancellable = await replicaA.AdmitAsync(
+            caller, "private-intent-cancel", Body(baselineHead.Version, NewSetup(privateGoal)), ct);
+        string cancelTaskId = cancellable.TaskId.ShouldNotBeNull();
+
+        DurableTaskSnapshot publicStatus = (await replicaA.TrustedTasks.GetStatusAsync(taskId, ct)).ShouldNotBeNull();
+        DurableTaskProgress publicProgress = (await replicaA.TrustedTasks.GetProgressAsync(
+            publicStatus.Task.Scope, publicStatus.Task.RequestSha256, ct)).ShouldNotBeNull();
+        DurableTaskAdmission directConflictAdmission = new(
+            fixture.ReplicaAStore,
+            StoreName,
+            new ProjectSetupAdmissionAuthorizer((_, _, _) => ValueTask.FromResult(true)),
+            clock);
+        DurableTaskAdmissionResult directConflict = await directConflictAdmission.AdmitAsync(
+            publicStatus.Task.Scope, new string('f', 64), cancellationToken: ct);
+        directConflict.Outcome.ShouldBe(DurableTaskAdmissionOutcome.Conflict);
+        DurableTaskCancellationResult cancelResult = await replicaA.TrustedTasks.CancelAsync(cancelTaskId, ct);
+        cancelResult.Outcome.ShouldBe(DurableTaskCancellationOutcome.Cancelled);
+        ProjectSetupTaskResult pollResult = await replicaA.PollAsync(caller, taskId, ct);
+
+        // Public status, progress, cancellation, conflict, and poll surfaces MUST omit private Setup text.
+        JsonSerializer.Serialize(admitted).ShouldNotContain(privateGoal);
+        JsonSerializer.Serialize(conflict).ShouldNotContain(privateGoal);
+        JsonSerializer.Serialize(directConflict).ShouldNotContain(privateGoal);
+        JsonSerializer.Serialize(publicStatus).ShouldNotContain(privateGoal);
+        JsonSerializer.Serialize(publicProgress).ShouldNotContain(privateGoal);
+        JsonSerializer.Serialize(cancelResult).ShouldNotContain(privateGoal);
+        JsonSerializer.Serialize(pollResult).ShouldNotContain(privateGoal);
+
+        // Leave step 1 pending due to dependency outage so ResolveStepAsync exposes the pending step binding.
+        (await replicaA.RunWorkerAsync(taskId, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
+
+        // Restart onto a fresh Replica B client and verify trusted worker/step lookups preserve PrivateIntent.
+        DaprReadModelStore restartedB = fixture.CreateFreshReplicaBStore();
+        ProjectSetupUpdateWorkflow freshB = Workflow(restartedB, authority, clock);
+        DurableTaskWorkerSnapshot workerById = (await freshB.TrustedTasks.ResolveWorkerSnapshotAsync(taskId, ct)).ShouldNotBeNull();
+        DurableTaskWorkerSnapshot workerByScope = (await freshB.TrustedTasks.ResolveWorkerSnapshotByScopeAsync(publicStatus.Task.Scope, ct)).ShouldNotBeNull();
+        workerByScope.ShouldBe(workerById);
+        workerById.PrivateIntent.ShouldNotBeNull().ShouldContain(privateGoal);
+        workerById.ToString().ShouldNotContain(privateGoal);
+
+        string step1Key = DurableTaskEffectStep.KeyFor(taskId, 1);
+        DurableTaskStepBinding pendingStep = (await freshB.TrustedTasks.ResolveStepAsync(taskId, step1Key, ct)).ShouldNotBeNull();
+        pendingStep.PrivateIntent.ShouldBe(workerById.PrivateIntent);
+        pendingStep.ToString().ShouldNotContain(privateGoal);
+
+        // Complete via lease takeover on restarted Replica B and verify PrivateIntent survives terminal completion while public reads still omit it.
+        clock.ExpireLease();
+        authority.CommitUnavailable = false;
+        (await freshB.RunWorkerAsync(taskId, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
+        IReadOnlyList<DurableTaskStoredEvent> committedEvents = await freshB.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        await ProjectAsync(restartedB, target, committedEvents, "private-intent-confirmed", ct);
+        clock.ExpireLease();
+        ProjectSetupUpdateWorkflow freshA = Workflow(fixture.CreateFreshReplicaAStore(), authority, clock);
+        (await freshA.RunWorkerAsync(taskId, ct)).Status.ShouldBe(DurableTaskStatus.Succeeded);
+
+        DurableTaskSnapshot finalPublicStatus = (await freshA.TrustedTasks.GetStatusAsync(taskId, ct)).ShouldNotBeNull();
+        DurableTaskProgress finalPublicProgress = (await freshA.TrustedTasks.GetProgressAsync(
+            finalPublicStatus.Task.Scope, finalPublicStatus.Task.RequestSha256, ct)).ShouldNotBeNull();
+        JsonSerializer.Serialize(finalPublicStatus).ShouldNotContain(privateGoal);
+        JsonSerializer.Serialize(finalPublicProgress).ShouldNotContain(privateGoal);
+
+        DurableTaskWorkerSnapshot finalWorkerSnapshot = (await freshA.TrustedTasks.ResolveWorkerSnapshotAsync(taskId, ct)).ShouldNotBeNull();
+        finalWorkerSnapshot.Progress.Status.ShouldBe(DurableTaskStatus.Succeeded);
+        finalWorkerSnapshot.PrivateIntent.ShouldBe(workerById.PrivateIntent);
+        DurableTaskStepBinding committedStep = (await freshA.TrustedTasks.ResolveStepAsync(taskId, step1Key, ct)).ShouldNotBeNull();
+        committedStep.PrivateIntent.ShouldBe(workerById.PrivateIntent);
+    }
+
+    [Fact]
+    [Trait("Story", "7.2")]
+    public async Task StepCommitIsBoundedO1WithoutWholeStreamRewritesAndLookupDistinguishesAllFourStates()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string tenant = NewTenant();
+        Story72Clock clock = new(Start);
+        Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, IReadOnlyList<DurableTaskStoredEvent> baselineEvents) =
+            await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        baselineHead.Version.ShouldBe(4);
+        baselineEvents.Count.ShouldBe(4);
+
+        // Prove zero legacy story71:streams: keys exist for this Setup tenant.
+        (await fixture.ExecRedisCliAsync($"KEYS *story71:streams*{tenant}*", ct)).Trim().ShouldBeEmpty();
+
+        // Snapshot exact ETags and payloads of baseline event keys 1..4 before step 1 commits.
+        Dictionary<long, (string ETag, DurableTaskStoredEvent Value)> priorEntries = [];
+        for (long sequence = 1; sequence <= baselineHead.Version; sequence++)
+        {
+            ReadModelEntry<DurableTaskStoredEvent> entry = await fixture.ReplicaBStore
+                .GetAsync<DurableTaskStoredEvent>(StoreName, EventKey(target, sequence), ct);
+            entry.Value.ShouldNotBeNull();
+            entry.ETag.ShouldNotBeNullOrWhiteSpace();
+            priorEntries[sequence] = (entry.ETag, entry.Value);
+        }
+
+        ProjectSetupUpdateWorkflow replicaA = Workflow(fixture.ReplicaAStore, authority, clock);
+        ProjectSetupUpdateWorkflow replicaB = Workflow(fixture.ReplicaBStore, authority, clock);
+        VerifiedProjectSetupCaller caller = new(tenant, Actor, ProjectSetupCredentialKind.Interactive);
+
+        // 1. Absent lookup before step 1 runs.
+        string commitTaskId = (await replicaA.AdmitAsync(
+            caller, "o1-commit", Body(baselineHead.Version, NewSetup("O(1) bounded update")), ct)).TaskId.ShouldNotBeNull();
+        DurableTaskSnapshot admittedSnapshot = (await replicaB.ReadTrustedStatusAsync(commitTaskId, ct)).ShouldNotBeNull();
+        DurableTaskEffectStep commitStep1 = new(admittedSnapshot.Task, 1, DurableTaskEffectStep.KeyFor(commitTaskId, 1), 1);
+        (await replicaB.CommitStore.LookupStepAsync(target, commitStep1, baselineHead.Version, ct)).Outcome
+            .ShouldBe(DurableTaskEffectLookup.Absent);
+
+        // 2. Committed lookup after step 1 commits, with prior event keys 1..4 completely untouched (O(1) per-event storage).
+        (await replicaA.RunWorkerAsync(commitTaskId, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
+        DurableTaskStepCommitResult committedLookup = await replicaB.CommitStore.LookupStepAsync(target, commitStep1, baselineHead.Version, ct);
+        committedLookup.Outcome.ShouldBe(DurableTaskEffectLookup.Committed);
+        committedLookup.CommittedVersion.ShouldBe(5);
+        committedLookup.EventCount.ShouldBe(1);
+        committedLookup.Receipt.ShouldBe("setup-committed:v5");
+
+        for (long sequence = 1; sequence <= baselineHead.Version; sequence++)
+        {
+            ReadModelEntry<DurableTaskStoredEvent> after = await fixture.ReplicaBStore
+                .GetAsync<DurableTaskStoredEvent>(StoreName, EventKey(target, sequence), ct);
+            after.ETag.ShouldBe(priorEntries[sequence].ETag);
+            DurableTaskStoredEvent persisted = after.Value.ShouldNotBeNull();
+            persisted.Payload.ShouldBe(priorEntries[sequence].Value.Payload);
+            (persisted with { Payload = priorEntries[sequence].Value.Payload }).ShouldBe(priorEntries[sequence].Value);
+        }
+
+        DurableTaskStoredEvent event5 = (await replicaB.CommitStore.ReadEventAsync(target, 5, ct)).ShouldNotBeNull();
+        event5.SequenceNumber.ShouldBe(5);
+        event5.TaskId.ShouldBe(commitTaskId);
+        event5.StepKey.ShouldBe(commitStep1.Key);
+        (await fixture.ExecRedisCliAsync($"KEYS *story71:streams*{tenant}*", ct)).Trim().ShouldBeEmpty();
+
+        // 3. Unresolved lookup: (a) binding mismatch on committed outcome, and (b) partial event slot without step outcome.
+        (await replicaB.CommitStore.LookupStepAsync(target, commitStep1, baselineHead.Version + 1, ct)).Outcome
+            .ShouldBe(DurableTaskEffectLookup.Unresolved);
+
+        string partialTaskId = (await replicaA.AdmitAsync(
+            caller, "o1-partial-unresolved", Body(5, NewSetup("Partial step probe")), ct)).TaskId.ShouldNotBeNull();
+        DurableTaskSnapshot partialSnapshot = (await replicaB.ReadTrustedStatusAsync(partialTaskId, ct)).ShouldNotBeNull();
+        string partialStepKey = DurableTaskEffectStep.KeyFor(partialTaskId, 1);
+        DurableTaskEffectStep partialStep = new(partialSnapshot.Task, 1, partialStepKey, 1);
+        DurableTaskStoredEvent orphanEvent = new(
+            tenant,
+            ProjectSdkAggregate.DomainName,
+            ProjectId,
+            6,
+            99,
+            typeof(ProjectSetupUpdated).FullName!,
+            ReadModelBackedEventStore.SerializeEvent(new ProjectSetupUpdated(
+                tenant, ProjectId, NewSetup("Partial step probe"), Actor, partialTaskId, partialTaskId, partialStepKey,
+                "sha256:" + partialSnapshot.Task.RequestSha256, Start)
+            {
+                TaskStepKey = partialStepKey,
+                ExpectedProjectVersion = 5,
+                CredentialKind = ProjectSetupCredentialKind.Interactive,
+            }),
+            Start,
+            Actor,
+            partialTaskId,
+            partialStepKey,
+            partialSnapshot.Task.RequestSha256);
+        (await fixture.ReplicaAStore.TrySaveAsync(StoreName, EventKey(target, 6), orphanEvent, string.Empty, ct)).ShouldBeTrue();
+        DurableTaskStepCommitResult partialLookup = await replicaB.CommitStore.LookupStepAsync(target, partialStep, 5, ct);
+        partialLookup.Outcome.ShouldBe(DurableTaskEffectLookup.Unresolved);
+        partialLookup.FailureReason.ShouldBe("partial_step_event_without_outcome");
+
+        // 4. Rejected lookup: authority revoked before commit records authoritative Rejected outcome with zero appended event.
+        string rejectedTaskId = (await replicaA.AdmitAsync(
+            caller, "o1-rejected", Body(5, NewSetup("Will be rejected before commit")), ct)).TaskId.ShouldNotBeNull();
+        DurableTaskSnapshot rejectedSnapshot = (await replicaB.ReadTrustedStatusAsync(rejectedTaskId, ct)).ShouldNotBeNull();
+        authority.CanManage = false;
+        (await replicaB.RunWorkerAsync(rejectedTaskId, ct)).Status.ShouldBe(DurableTaskStatus.Rejected);
+        DurableTaskEffectStep rejectedStep = new(rejectedSnapshot.Task, 1, DurableTaskEffectStep.KeyFor(rejectedTaskId, 1), 1);
+        DurableTaskStepCommitResult rejectedLookup = await replicaB.CommitStore.LookupStepAsync(target, rejectedStep, 5, ct);
+        rejectedLookup.Outcome.ShouldBe(DurableTaskEffectLookup.Rejected);
+        (await replicaB.CommitStore.ReadHeadAsync(target, ct)).Version.ShouldBe(5);
     }
 
     [Fact]
@@ -368,26 +698,27 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         string tenant = NewTenant();
         Story72Clock clock = new(Start);
         Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor) { CommitUnavailable = true };
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
-        var replicaA = Workflow(fixture.ReplicaAStore, authority, clock);
-        var replicaB = Workflow(fixture.ReplicaBStore, authority, clock);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        ProjectSetupUpdateWorkflow replicaA = Workflow(fixture.ReplicaAStore, authority, clock);
+        ProjectSetupUpdateWorkflow replicaB = Workflow(fixture.ReplicaBStore, authority, clock);
         string task = (await replicaA.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
-            "owner-unavailable", Body(baseline.Version, NewSetup("Retry after owner outage")), ct)).TaskId.ShouldNotBeNull();
+            "owner-unavailable", Body(baselineHead.Version, NewSetup("Retry after owner outage")), ct)).TaskId.ShouldNotBeNull();
 
         (await replicaA.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
         (await replicaB.ReadTrustedStatusAsync(task, ct)).ShouldNotBeNull().Progress.Receipts.ShouldBeEmpty();
-        var streams = Streams(fixture.ReplicaBStore, clock);
-        (await streams.ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct)).Version.ShouldBe(baseline.Version);
+        (await replicaB.CommitStore.ReadHeadAsync(target, ct)).Version.ShouldBe(baselineHead.Version);
         authority.CommitUnavailable = false;
         clock.ExpireLease();
         (await replicaB.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
-        var committed = await streams.ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        committed.Version.ShouldBe(baseline.Version + 1);
-        await ProjectAsync(fixture.ReplicaBStore, committed, "owner-restored", ct);
+        DurableTaskStreamHead committedHead = await replicaB.CommitStore.ReadHeadAsync(target, ct);
+        IReadOnlyList<DurableTaskStoredEvent> committedEvents = await replicaB.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        committedHead.Version.ShouldBe(baselineHead.Version + 1);
+        await ProjectAsync(fixture.ReplicaBStore, target, committedEvents, "owner-restored", ct);
         clock.ExpireLease();
         (await replicaA.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.Succeeded);
         (await replicaA.ReadTrustedStatusAsync(task, ct)).ShouldNotBeNull().Progress.Receipts
-            .ShouldBe([$"setup-committed:v{committed.Version}", $"setup-read-confirmed:v{committed.Version}:f3"]);
+            .ShouldBe([$"setup-committed:v{committedHead.Version}", $"setup-read-confirmed:v{committedHead.Version}:f3"]);
         authority.CommitChecks.ShouldBe(2);
     }
 
@@ -399,11 +730,12 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         string tenant = NewTenant();
         Story72Clock clock = new(Start);
         Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
         ProjectSetupUpdateWorkflow replicaA = Workflow(fixture.ReplicaAStore, authority, clock);
         ProjectSetupUpdateWorkflow replicaB = Workflow(fixture.ReplicaBStore, authority, clock);
         VerifiedProjectSetupCaller caller = new(tenant, Actor, ProjectSetupCredentialKind.Interactive);
-        byte[] body = Body(baseline.Version, NewSetup("Native scope") with
+        byte[] body = Body(baselineHead.Version, NewSetup("Native scope") with
         {
             ReferencePolicy =
             [
@@ -423,9 +755,7 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         authority.ConversationIsMember = false;
         (await replicaB.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.Rejected);
         authority.NativeChecks.ShouldBe(checkedBeforeCommit + 1);
-        StoredEventStream persisted = await Streams(fixture.ReplicaAStore, clock)
-            .ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        persisted.Version.ShouldBe(baseline.Version);
+        (await replicaA.CommitStore.ReadHeadAsync(target, ct)).Version.ShouldBe(baselineHead.Version);
     }
 
     [Fact]
@@ -436,36 +766,38 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         string tenant = NewTenant();
         Story72Clock clock = new(Start);
         Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
         ProjectSetup setup = NewSetup("Expected goal") with { UserInstructions = ["Expected instructions"] };
         ProjectSetupUpdateWorkflow replicaA = Workflow(fixture.ReplicaAStore, authority, clock);
         ProjectSetupUpdateWorkflow replicaB = Workflow(fixture.ReplicaBStore, authority, clock);
         string task = (await replicaA.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
-            "wrong-values", Body(baseline.Version, setup), ct)).TaskId.ShouldNotBeNull();
+            "wrong-values", Body(baselineHead.Version, setup), ct)).TaskId.ShouldNotBeNull();
         (await replicaA.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
 
-        StoredEventStream committed = await Streams(fixture.ReplicaBStore, clock)
-            .ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        StoredStreamEvent last = committed.Events[^1];
-        ProjectSetupUpdated update = ReadModelBackedEventStore.DeserializeEvent(last).ShouldBeOfType<ProjectSetupUpdated>();
+        DurableTaskStreamHead committedHead = await replicaB.CommitStore.ReadHeadAsync(target, ct);
+        IReadOnlyList<DurableTaskStoredEvent> committedEvents = await replicaB.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        DurableTaskStoredEvent last = committedEvents[^1];
+        ProjectSetupUpdated update = DeserializeEvent(last).ShouldBeOfType<ProjectSetupUpdated>();
         ProjectSetupUpdated wrong = update with { Setup = setup with { UserInstructions = ["Wrong projected instructions"] } };
-        await ProjectAsync(fixture.ReplicaBStore, committed with
-        {
-            Events = [.. committed.Events.Take(committed.Events.Count - 1), last with
-            { Payload = JsonSerializer.SerializeToUtf8Bytes(wrong, JsonSerializerOptions.Web) }],
-        }, "exact-wrong-projection", ct);
+        DurableTaskStoredEvent[] tamperedEvents =
+        [
+            .. committedEvents.Take(committedEvents.Count - 1),
+            last with { Payload = ReadModelBackedEventStore.SerializeEvent(wrong) },
+        ];
+        await ProjectAsync(fixture.ReplicaBStore, target, tamperedEvents, "exact-wrong-projection", ct);
 
         GetProjectResponse visible = (await ReadAsync(fixture.ReplicaBStore, clock, true,
-            new(tenant, Actor, ProjectId, FolderId, baseline.Version), task, ct)).ShouldNotBeNull();
-        visible.Snapshot.ProjectVersion.ShouldBe(committed.Version);
+            new(tenant, Actor, ProjectId, FolderId, baselineHead.Version), task, ct)).ShouldNotBeNull();
+        visible.Snapshot.ProjectVersion.ShouldBe(committedHead.Version);
         visible.Setup!.Goals.ShouldBe(setup.Goals);
         visible.Setup.UserInstructions.ShouldBe(["Wrong projected instructions"]);
         clock.ExpireLease();
-        (var result, var readOutcome) = await replicaB.RunWorkerWithReadOutcomeAsync(task, ct);
+        (ProjectSetupTaskResult result, ProjectSetupReadOutcome? readOutcome) = await replicaB.RunWorkerWithReadOutcomeAsync(task, ct);
         result.Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
         readOutcome.ShouldBe(ProjectSetupReadOutcome.SetupMismatch);
         (await replicaB.ReadTrustedStatusAsync(task, ct)).ShouldNotBeNull().Progress.Receipts
-            .ShouldBe([$"setup-committed:v{committed.Version}"]);
+            .ShouldBe([$"setup-committed:v{committedHead.Version}"]);
     }
 
     [Theory]
@@ -480,38 +812,43 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         CancellationToken ct = TestContext.Current.CancellationToken;
         string tenant = NewTenant();
         Story72Clock clock = new(Start);
-        var authority = new Story72SetupAuthority(tenant, ProjectId, FolderId, Actor);
-        var worker = Workflow(fixture.ReplicaAStore, authority, clock);
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        ProjectSetupUpdateWorkflow worker = Workflow(fixture.ReplicaAStore, authority, clock);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
         ProjectSetup setup = NewSetup("Expected Setup") with
         {
             ReferencePolicy = [new(ProjectContextSourceKind.FileReference, "native-file", ProjectSetupReferenceDisposition.Exclude)],
         };
         string task = (await worker.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
-            "mismatch", Body(baseline.Version, setup), ct)).TaskId.ShouldNotBeNull();
+            "mismatch", Body(baselineHead.Version, setup), ct)).TaskId.ShouldNotBeNull();
         (await worker.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
 
-        var store = fixture.CreateFreshReplicaBStore();
-        StoredEventStream committed = await Streams(store, clock).ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        await ProjectAsync(store, committed, "mismatched-read", ct);
+        DaprReadModelStore store = fixture.CreateFreshReplicaBStore();
+        ProjectSetupUpdateWorkflow replacement = Workflow(store, authority, clock);
+        DurableTaskStreamHead committedHead = await replacement.CommitStore.ReadHeadAsync(target, ct);
+        IReadOnlyList<DurableTaskStoredEvent> committedEvents = await replacement.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        await ProjectAsync(store, target, committedEvents, "mismatched-read", ct);
         string key = ProjectReadModelKeys.Detail(tenant, ProjectId);
         ReadModelEntry<ProjectReadModel> entry = await store.GetAsync<ProjectReadModel>(ProjectReadModelKeys.StoreName, key, ct);
         ProjectReadModel model = entry.Value.ShouldNotBeNull();
-        var detail = model.Detail.ShouldNotBeNull();
-        model = model with { Detail = mismatch switch
+        ProjectDetailItem detail = model.Detail.ShouldNotBeNull();
+        model = model with
         {
-            "metadata" => detail with { SetupMetadata = null },
-            "policy" => detail with { Setup = setup with { ReferencePolicy = null } },
-            "tenant" => detail with { TenantId = NewTenant() },
-            "project" => detail with { ProjectId = "different-project" },
-            "folder" => detail with { ProjectFolder = detail.ProjectFolder.ShouldNotBeNull() with { FolderId = "different-folder" } },
-            _ => throw new ArgumentOutOfRangeException(nameof(mismatch)),
-        } };
+            Detail = mismatch switch
+            {
+                "metadata" => detail with { SetupMetadata = null },
+                "policy" => detail with { Setup = setup with { ReferencePolicy = null } },
+                "tenant" => detail with { TenantId = NewTenant() },
+                "project" => detail with { ProjectId = "different-project" },
+                "folder" => detail with { ProjectFolder = detail.ProjectFolder.ShouldNotBeNull() with { FolderId = "different-folder" } },
+                _ => throw new ArgumentOutOfRangeException(nameof(mismatch)),
+            },
+        };
         (await store.TrySaveAsync(ProjectReadModelKeys.StoreName, key, model, entry.ETag.ShouldNotBeNull(), ct)).ShouldBeTrue();
         clock.ExpireLease();
 
-        var replacement = Workflow(store, authority, clock);
-        (var result, var readOutcome) = await replacement.RunWorkerWithReadOutcomeAsync(task, ct);
+        (ProjectSetupTaskResult result, ProjectSetupReadOutcome? readOutcome) = await replacement.RunWorkerWithReadOutcomeAsync(task, ct);
         result.Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
         readOutcome.ShouldBe(mismatch switch
         {
@@ -520,7 +857,7 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
             _ => ProjectSetupReadOutcome.WrongScope,
         });
         (await replacement.ReadTrustedStatusAsync(task, ct)).ShouldNotBeNull().Progress.Receipts
-            .ShouldBe([$"setup-committed:v{committed.Version}"]);
+            .ShouldBe([$"setup-committed:v{committedHead.Version}"]);
     }
 
     [Fact]
@@ -529,34 +866,36 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         string tenant = NewTenant();
-        var clock = new Story72Clock(Start);
-        var authority = new Story72SetupAuthority(tenant, ProjectId, FolderId, Actor);
-        var worker = Workflow(fixture.ReplicaAStore, authority, clock,
+        Story72Clock clock = new(Start);
+        Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        ProjectSetupUpdateWorkflow worker = Workflow(fixture.ReplicaAStore, authority, clock,
             afterReadReceipt: _ => Task.FromException(new IOException("Interrupted before terminal CAS.")));
-        var store = fixture.CreateFreshReplicaBStore();
-        var replacement = Workflow(store, authority, clock);
-        StoredEventStream baseline = await SeedAsync(store, tenant, clock, ct);
+        DaprReadModelStore store = fixture.CreateFreshReplicaBStore();
+        ProjectSetupUpdateWorkflow replacement = Workflow(store, authority, clock);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(store, tenant, clock, ct);
         string task = (await worker.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
-            "old-receipt", Body(baseline.Version, NewSetup("Expected Setup")), ct)).TaskId.ShouldNotBeNull();
+            "old-receipt", Body(baselineHead.Version, NewSetup("Expected Setup")), ct)).TaskId.ShouldNotBeNull();
         (await worker.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
-        StoredEventStream committed = await Streams(store, clock).ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        await ProjectAsync(store, committed, "receipt-format", ct);
+        DurableTaskStreamHead committedHead = await replacement.CommitStore.ReadHeadAsync(target, ct);
+        IReadOnlyList<DurableTaskStoredEvent> committedEvents = await replacement.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        await ProjectAsync(store, target, committedEvents, "receipt-format", ct);
 
         clock.ExpireLease();
         (await worker.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.Running);
         DurableTaskSnapshot checkpoint = (await replacement.ReadTrustedStatusAsync(task, ct)).ShouldNotBeNull();
         checkpoint.Progress.Checkpoint.ShouldBe(2);
 
-        string key = ProjectSetupUpdateWorkflow.AdmissionKey(checkpoint.Task.Scope);
+        string key = AdmissionKey(checkpoint.Task.Scope);
         ReadModelEntry<JsonObject> entry = await store.GetAsync<JsonObject>(StoreName, key, ct);
         JsonObject row = entry.Value.ShouldNotBeNull();
-        row["execution"]!["progress"]!["receipts"]![1] = $"setup-read-confirmed:v{committed.Version}";
+        row["execution"]!["progress"]!["receipts"]![1] = $"setup-read-confirmed:v{committedHead.Version}";
         (await store.TrySaveAsync(StoreName, key, row, entry.ETag.ShouldNotBeNull(), ct)).ShouldBeTrue();
 
         clock.ExpireLease();
-        var invalid = await replacement.RunWorkerWithReadOutcomeAsync(task, ct);
-        invalid.ReadOutcome.ShouldBe(ProjectSetupReadOutcome.WrongScope);
-        invalid.Result.Status.ShouldBe(DurableTaskStatus.Failed);
+        (ProjectSetupTaskResult result, ProjectSetupReadOutcome? readOutcome) = await replacement.RunWorkerWithReadOutcomeAsync(task, ct);
+        readOutcome.ShouldBe(ProjectSetupReadOutcome.WrongScope);
+        result.Status.ShouldBe(DurableTaskStatus.Failed);
         (await replacement.ReadTrustedStatusAsync(task, ct)).ShouldNotBeNull().Progress.Status.ShouldBe(DurableTaskStatus.Failed);
     }
 
@@ -568,19 +907,20 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         string tenant = NewTenant();
-        var clock = new Story72Clock(Start);
-        var originalAuthority = new Story72SetupAuthority(tenant, ProjectId, FolderId, Actor);
-        var replacementAuthority = new Story72SetupAuthority(tenant, ProjectId, FolderId, Actor);
-        var worker = Workflow(fixture.ReplicaAStore, originalAuthority, clock);
-        var replacement = Workflow(fixture.CreateFreshReplicaBStore(), replacementAuthority, clock);
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        Story72Clock clock = new(Start);
+        Story72SetupAuthority originalAuthority = new(tenant, ProjectId, FolderId, Actor);
+        Story72SetupAuthority replacementAuthority = new(tenant, ProjectId, FolderId, Actor);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        ProjectSetupUpdateWorkflow worker = Workflow(fixture.ReplicaAStore, originalAuthority, clock);
+        ProjectSetupUpdateWorkflow replacement = Workflow(fixture.CreateFreshReplicaBStore(), replacementAuthority, clock);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
         string task = (await worker.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
-            "read-takeover", Body(baseline.Version, NewSetup("Fenced completion")), ct)).TaskId.ShouldNotBeNull();
+            "read-takeover", Body(baselineHead.Version, NewSetup("Fenced completion")), ct)).TaskId.ShouldNotBeNull();
         (await worker.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
 
-        StoredEventStream committed = await Streams(fixture.ReplicaBStore, clock)
-            .ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        await ProjectAsync(fixture.ReplicaBStore, committed, "fenced-read", ct);
+        DurableTaskStreamHead committedHead = await replacement.CommitStore.ReadHeadAsync(target, ct);
+        IReadOnlyList<DurableTaskStoredEvent> committedEvents = await replacement.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        await ProjectAsync(fixture.ReplicaBStore, target, committedEvents, "fenced-read", ct);
 
         TaskCompletionSource suspended = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -606,21 +946,21 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
             await suspended.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
             (await replacement.ReadTrustedStatusAsync(task, ct)).ShouldNotBeNull().Progress.Checkpoint.ShouldBe(1);
             clock.ExpireLease();
-            var winner = await replacement.RunWorkerWithReadOutcomeAsync(task, ct);
-            winner.Result.Status.ShouldBe(DurableTaskStatus.Succeeded);
-            winner.ReadOutcome.ShouldBe(ProjectSetupReadOutcome.Confirmed);
+            (ProjectSetupTaskResult winnerResult, ProjectSetupReadOutcome? winnerOutcome) = await replacement.RunWorkerWithReadOutcomeAsync(task, ct);
+            winnerResult.Status.ShouldBe(DurableTaskStatus.Succeeded);
+            winnerOutcome.ShouldBe(ProjectSetupReadOutcome.Confirmed);
         }
         finally
         {
             release.TrySetResult();
             // Always join the stalled replica before the test releases its store fixture.
-            await oldRead.ConfigureAwait(true);
+            _ = await oldRead.ConfigureAwait(true);
         }
 
         (await oldRead.ConfigureAwait(true)).ReadOutcome.ShouldBe(
             suspendAtReceiptCas ? ProjectSetupReadOutcome.Confirmed : ProjectSetupReadOutcome.WrongScope);
         (await replacement.ReadTrustedStatusAsync(task, ct)).ShouldNotBeNull().Progress.Receipts
-            .ShouldBe([$"setup-committed:v{committed.Version}", $"setup-read-confirmed:v{committed.Version}:f3"]);
+            .ShouldBe([$"setup-committed:v{committedHead.Version}", $"setup-read-confirmed:v{committedHead.Version}:f3"]);
     }
 
     [Theory]
@@ -639,8 +979,8 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         CancellationToken ct = TestContext.Current.CancellationToken;
         string tenant = NewTenant();
         Story72Clock clock = new(Start);
-        var authority = new Story72SetupAuthority(tenant, ProjectId, FolderId, Actor);
-        var worker = Workflow(fixture.ReplicaAStore, authority, clock, transformRead: request => change switch
+        Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
+        ProjectSetupUpdateWorkflow worker = Workflow(fixture.ReplicaAStore, authority, clock, transformRead: request => change switch
         {
             "actor" => request with { Scope = request.Scope with { OriginalActorId = "other-actor" } },
             "task" => request with { Scope = request.Scope with { TaskId = "other-task", StepKey = "other-task/step/2" } },
@@ -652,11 +992,11 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
             "metadata-digest" => request with { MetadataReferenceSha256 = ProjectSetupReadRequest.HashMetadataReference(null) },
             _ => throw new ArgumentOutOfRangeException(nameof(change)),
         }, skipReadAuthority: change == "unverified-proof");
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
         string task = (await worker.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
-            "scope", Body(baseline.Version, NewSetup("Expected request")), ct)).TaskId.ShouldNotBeNull();
+            "scope", Body(baselineHead.Version, NewSetup("Expected request")), ct)).TaskId.ShouldNotBeNull();
 
-        (var result, var readOutcome) = await worker.RunWorkerWithReadOutcomeAsync(task, ct);
+        (ProjectSetupTaskResult result, ProjectSetupReadOutcome? readOutcome) = await worker.RunWorkerWithReadOutcomeAsync(task, ct);
         result.Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
         readOutcome.ShouldBe(ProjectSetupReadOutcome.WrongScope);
         authority.ReadChecks.ShouldBeEmpty();
@@ -671,43 +1011,47 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
         string tenant = NewTenant();
-        var clock = new Story72Clock(Start);
-        var authority = new Story72SetupAuthority(tenant, ProjectId, FolderId, Actor);
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
-        StoredEventStream corrupt;
+        Story72Clock clock = new(Start);
+        Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, IReadOnlyList<DurableTaskStoredEvent> baselineEvents) =
+            await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
         if (locationMismatch)
         {
-            corrupt = baseline with { AggregateId = "wrong-location" };
+            string headKey = HeadKey(target);
+            ReadModelEntry<JsonObject> headEntry = await fixture.ReplicaAStore.GetAsync<JsonObject>(StoreName, headKey, ct);
+            JsonObject headRow = headEntry.Value.ShouldNotBeNull();
+            headRow["aggregateId"] = "wrong-location";
+            (await fixture.ReplicaAStore.TrySaveAsync(StoreName, headKey, headRow, headEntry.ETag.ShouldNotBeNull(), ct)).ShouldBeTrue();
         }
         else
         {
-            StoredStreamEvent last = baseline.Events[^1];
-            ProjectSetupUpdated historical = ReadModelBackedEventStore.DeserializeEvent(last).ShouldBeOfType<ProjectSetupUpdated>();
+            DurableTaskStoredEvent last = baselineEvents[^1];
+            ProjectSetupUpdated historical = DeserializeEvent(last).ShouldBeOfType<ProjectSetupUpdated>();
             ProjectSetupUpdated wrong = historical with
             {
                 TaskStepKey = historical.TaskId + "/step/1",
                 IdempotencyKey = historical.TaskId + "/step/1",
-                ExpectedProjectVersion = baseline.Version,
+                ExpectedProjectVersion = baselineHead.Version,
                 IdempotencyFingerprint = "sha256:" + new string('a', 64),
                 CredentialKind = ProjectSetupCredentialKind.Interactive,
             };
-            corrupt = baseline with
+            string eventKey = EventKey(target, baselineHead.Version);
+            ReadModelEntry<DurableTaskStoredEvent> eventEntry = await fixture.ReplicaAStore.GetAsync<DurableTaskStoredEvent>(StoreName, eventKey, ct);
+            DurableTaskStoredEvent corruptEvent = eventEntry.Value.ShouldNotBeNull() with
             {
-                Events = [.. baseline.Events.Take(baseline.Events.Count - 1), last with
-                { Payload = JsonSerializer.SerializeToUtf8Bytes(wrong, JsonSerializerOptions.Web) }],
+                Payload = ReadModelBackedEventStore.SerializeEvent(wrong),
             };
+            (await fixture.ReplicaAStore.TrySaveAsync(StoreName, eventKey, corruptEvent, eventEntry.ETag.ShouldNotBeNull(), ct)).ShouldBeTrue();
         }
 
-        string key = ReadModelBackedEventStore.StreamKey(tenant, ProjectSdkAggregate.DomainName, ProjectId);
-        ReadModelEntry<StoredEventStream> stored = await fixture.ReplicaAStore.GetAsync<StoredEventStream>(StoreName, key, ct);
-        (await fixture.ReplicaAStore.TrySaveAsync(StoreName, key, corrupt, stored.ETag.ShouldNotBeNull(), ct)).ShouldBeTrue();
-        var workflow = Workflow(fixture.ReplicaBStore, authority, clock);
+        ProjectSetupUpdateWorkflow workflow = Workflow(fixture.ReplicaBStore, authority, clock);
         (await workflow.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
-            "corrupt", Body(baseline.Version, NewSetup("Read only genuine event stream")), ct))
+            "corrupt", Body(baselineHead.Version, NewSetup("Read only genuine event stream")), ct))
             .ShouldBe(new(503, ReasonCode: "dependency_unavailable"));
         authority.AdmissionChecks.ShouldBe(0);
-        (await fixture.ReplicaBStore.GetAsync<StoredEventStream>(StoreName, key, ct)).Value.ShouldNotBeNull().Version
-            .ShouldBe(baseline.Version);
+        ReadModelEntry<JsonObject> persistedHead = await fixture.ReplicaBStore.GetAsync<JsonObject>(StoreName, HeadKey(target), ct);
+        persistedHead.Value.ShouldNotBeNull()["version"]!.GetValue<long>().ShouldBe(baselineHead.Version);
     }
 
     [Fact]
@@ -718,31 +1062,37 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         string tenant = NewTenant();
         Story72Clock clock = new(Start);
         Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor);
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
         ProjectSetupUpdateWorkflow replicaA = Workflow(fixture.ReplicaAStore, authority, clock);
         ProjectSetupUpdateWorkflow replicaB = Workflow(fixture.ReplicaBStore, authority, clock);
         string task = (await replicaA.AdmitAsync(new(tenant, Actor, ProjectSetupCredentialKind.Interactive),
-            "later", Body(baseline.Version, NewSetup("Same at the later version")), ct)).TaskId.ShouldNotBeNull();
+            "later", Body(baselineHead.Version, NewSetup("Same at the later version")), ct)).TaskId.ShouldNotBeNull();
         (await replicaA.RunWorkerAsync(task, ct)).Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
 
-        ReadModelBackedEventStore streams = Streams(fixture.ReplicaBStore, clock);
-        StoredEventStreamAppendResult advanced = await streams.TryAppendAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, baseline.Version + 1,
-            [new ProjectFolderSet(tenant, ProjectId, FolderId, new("Later folder observation"), Actor, "legacy", "legacy", "later", "later", Start)],
-            Actor, "legacy", "later", ct);
-        advanced.Succeeded.ShouldBeTrue();
-        await ProjectAsync(fixture.ReplicaBStore, advanced.Stream, "later-version", ct);
+        long advancedVersion = await replicaB.CommitStore.AppendNonTaskEventsAsync(
+            target,
+            baselineHead.Version + 1,
+            [ToStepEvent(new ProjectFolderSet(tenant, ProjectId, FolderId, new("Later folder observation"), Actor, "legacy", "legacy", "later", "later", Start), Start)],
+            Actor,
+            "legacy",
+            "later",
+            ct);
+        advancedVersion.ShouldBe(baselineHead.Version + 2);
+        IReadOnlyList<DurableTaskStoredEvent> advancedEvents = await replicaB.CommitStore.ReadEventsAsync(target, cancellationToken: ct);
+        await ProjectAsync(fixture.ReplicaBStore, target, advancedEvents, "later-version", ct);
         GetProjectResponse read = (await ReadAsync(fixture.ReplicaBStore, clock, true,
-            new(tenant, Actor, ProjectId, FolderId, baseline.Version), task, ct)).ShouldNotBeNull();
+            new(tenant, Actor, ProjectId, FolderId, baselineHead.Version), task, ct)).ShouldNotBeNull();
         read.Setup!.Goals.ShouldBe(["Same at the later version"]);
-        read.Snapshot.ProjectVersion.ShouldBe(baseline.Version + 2);
+        read.Snapshot.ProjectVersion.ShouldBe(baselineHead.Version + 2);
 
         clock.ExpireLease();
-        (var result, var readOutcome) = await replicaB.RunWorkerWithReadOutcomeAsync(task, ct);
+        (ProjectSetupTaskResult result, ProjectSetupReadOutcome? readOutcome) = await replicaB.RunWorkerWithReadOutcomeAsync(task, ct);
         result.Status.ShouldBe(DurableTaskStatus.WaitingForDependency);
         readOutcome.ShouldBe(ProjectSetupReadOutcome.LaterVersion);
         DurableTaskSnapshot snapshot = (await replicaB.ReadTrustedStatusAsync(task, ct)).ShouldNotBeNull();
         snapshot.Progress.Receipts.ShouldHaveSingleItem();
-        ReadModelBackedEventStore.DeserializeEvent(advanced.Stream.Events[^2]).ShouldBeOfType<ProjectSetupUpdated>()
+        DeserializeEvent(advancedEvents[^2]).ShouldBeOfType<ProjectSetupUpdated>()
             .CredentialKind.ShouldBe(ProjectSetupCredentialKind.Interactive);
     }
 
@@ -753,11 +1103,12 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         CancellationToken ct = TestContext.Current.CancellationToken;
         string tenant = NewTenant();
         Story72Clock clock = new(Start);
-        StoredEventStream baseline = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        (DurableTaskStreamHead baselineHead, _) = await SeedAsync(fixture.ReplicaAStore, tenant, clock, ct);
         Story72SetupAuthority authority = new(tenant, ProjectId, FolderId, Actor) { CanDelegate = false, ConversationIsMember = false };
         ProjectSetupUpdateWorkflow workflow = Workflow(fixture.ReplicaAStore, authority, clock);
         VerifiedProjectSetupCaller caller = new(tenant, Actor, ProjectSetupCredentialKind.Interactive);
-        byte[] valid = Body(baseline.Version, NewSetup("Safe fields"));
+        byte[] valid = Body(baselineHead.Version, NewSetup("Safe fields"));
         (await workflow.AdmitAsync(caller with { TenantId = NewTenant() }, "cross", valid, ct)).TaskId.ShouldBeNull();
         (await workflow.AdmitAsync(caller with { CredentialKind = ProjectSetupCredentialKind.Delegated }, "unscoped", valid, ct))
             .HttpStatusCode.ShouldBe(404);
@@ -775,9 +1126,9 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
             json.Replace("Safe fields", "/etc/private", StringComparison.Ordinal),
             json.Replace("\"goals\":", "\"referencePolicy\":[{\"referenceId\":\"native-conversation\",\"disposition\":\"include\"}],\"goals\":", StringComparison.Ordinal),
             json.Replace("\"goals\":", "\"referencePolicy\":[{\"kind\":\"conversation\",\"referenceId\":\"native-conversation\",\"disposition\":1}],\"goals\":", StringComparison.Ordinal),
-            Encoding.UTF8.GetString(Body(baseline.Version, ProjectSetup.Empty with
+            Encoding.UTF8.GetString(Body(baselineHead.Version, ProjectSetup.Empty with
             { ReferencePolicy = [new(ProjectContextSourceKind.FileReference, "foreign-file", ProjectSetupReferenceDisposition.Required)] })),
-            Encoding.UTF8.GetString(Body(baseline.Version, ProjectSetup.Empty with
+            Encoding.UTF8.GetString(Body(baselineHead.Version, ProjectSetup.Empty with
             { ReferencePolicy = [new(ProjectContextSourceKind.Conversation, "native-conversation", ProjectSetupReferenceDisposition.Include)] })),
         ];
         foreach (string input in invalid)
@@ -787,8 +1138,7 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         }
 
         authority.NativeChecks.ShouldBe(1);
-        StoredEventStream end = await Streams(fixture.ReplicaBStore, clock).ReadStreamAsync(tenant, ProjectSdkAggregate.DomainName, ProjectId, ct);
-        end.Version.ShouldBe(baseline.Version);
+        (await CreateCommitStore(fixture.ReplicaBStore, clock).ReadHeadAsync(target, ct)).Version.ShouldBe(baselineHead.Version);
         int previouslyChecked = authority.AdmissionChecks;
         authority.AdmissionOverride = calls => calls == previouslyChecked + 1
             ? ActorAuthorityStatus.Allowed : ActorAuthorityStatus.Denied;
@@ -803,13 +1153,13 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         // A subsequent different intent on this scope can be admitted, because the refused call
         // never wrote either a task or the initial descriptive intent.
         ProjectSetupTaskResult fresh = await workflow.AdmitAsync(caller, "in-flight-admission",
-            Body(baseline.Version, NewSetup("Replacement goal")), ct);
+            Body(baselineHead.Version, NewSetup("Replacement goal")), ct);
         fresh.Status.ShouldBe(DurableTaskStatus.Pending);
         (await workflow.AdmitAsync(caller, "invalid", valid, ct)).Status.ShouldBe(DurableTaskStatus.Pending);
 
         byte[] classified = Encoding.UTF8.GetBytes(json.Replace("\"setup\":",
             "\"metadataClassification\":\"tenant_sensitive\",\"setup\":", StringComparison.Ordinal));
-        var acceptedClassification = await workflow.AdmitAsync(caller, "classified", classified, ct);
+        ProjectSetupTaskResult acceptedClassification = await workflow.AdmitAsync(caller, "classified", classified, ct);
         acceptedClassification.Status.ShouldBe(DurableTaskStatus.Pending);
         (await workflow.AdmitAsync(caller, "classified", classified, ct)).TaskId.ShouldBe(acceptedClassification.TaskId);
         (await workflow.AdmitAsync(caller, "classified", valid, ct)).ShouldBe(new(409, ReasonCode: "idempotency_conflict"));
@@ -817,17 +1167,54 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
 
     private static string NewTenant() => "setup-" + Guid.NewGuid().ToString("N")[..16];
 
+    private static DurableTaskAggregateTarget TargetFor(string tenant, string projectId = ProjectId)
+        => ProjectSetupUpdateWorkflow.TargetFor(tenant, projectId);
+
     private static ProjectSetup NewSetup(string goal) => ProjectSetup.Empty with { Goals = [goal] };
 
     private static byte[] Body(long version, ProjectSetup setup, string projectId = ProjectId)
         => JsonSerializer.SerializeToUtf8Bytes(new { projectId, expectedProjectVersion = version, setup }, JsonSerializerOptions.Web);
 
-    private static ReadModelBackedEventStore Streams(IReadModelStore store, TimeProvider clock) => new(store, StoreName, clock);
+    private static DurableTaskStepEvent ToStepEvent(IEventPayload payload, DateTimeOffset occurredAt)
+        => new(payload.GetType().FullName!, ReadModelBackedEventStore.SerializeEvent(payload), occurredAt);
 
-    private static ProjectSetupUpdateWorkflow Workflow(IReadModelStore store, IProjectSetupAuthority authority,
-        TimeProvider clock, Func<CancellationToken, Task>? afterAppend = null,
+    private static IEventPayload DeserializeEvent(DurableTaskStoredEvent stored)
+        => ReadModelBackedEventStore.DeserializeEvent(stored.EventTypeName, stored.Payload);
+
+    private static DurableTaskStepCommitStore CreateCommitStore(IReadModelStore store, TimeProvider clock)
+    {
+        DurableTaskAdmission admission = new(
+            store,
+            StoreName,
+            new ProjectSetupAdmissionAuthorizer((_, _, _) => ValueTask.FromResult(false)),
+            clock);
+        return new DurableTaskStepCommitStore(store, StoreName, admission, clock);
+    }
+
+    private static string AdmissionKey(DurableTaskScope scope)
+        => "durable-task-admission-v1-" + Convert.ToHexStringLower(SHA256.HashData(
+            JsonSerializer.SerializeToUtf8Bytes(new[] { scope.TenantId, scope.ActorId, scope.Operation, scope.IdempotencyKey })));
+
+    private static string TargetHash(DurableTaskAggregateTarget target)
+        => Convert.ToHexStringLower(SHA256.HashData(
+            JsonSerializer.SerializeToUtf8Bytes(new[] { target.TenantId, target.Domain, target.AggregateId })));
+
+    private static string HeadKey(DurableTaskAggregateTarget target)
+        => "durable-task-stream-head-v1-" + TargetHash(target);
+
+    private static string EventKey(DurableTaskAggregateTarget target, long sequence)
+        => string.Create(CultureInfo.InvariantCulture, $"durable-task-stream-event-v1-{TargetHash(target)}-{sequence}");
+
+    private static ProjectSetupUpdateWorkflow Workflow(
+        IReadModelStore store,
+        IProjectSetupAuthority authority,
+        TimeProvider clock,
+        Func<CancellationToken, Task>? afterAppend = null,
         Func<CancellationToken, Task>? afterReadReceipt = null,
-        Func<ProjectSetupReadRequest, ProjectSetupReadRequest>? transformRead = null, bool skipReadAuthority = false)
+        Func<ProjectSetupReadRequest, ProjectSetupReadRequest>? transformRead = null,
+        bool skipReadAuthority = false,
+        IDurableTaskStepCommitStore? commitStore = null,
+        int maxPrivateIntentBytes = ProjectSetupUpdateWorkflow.MaxPrivateIntentBytes)
     {
         IHostEnvironment environment = WebApplication.CreateSlimBuilder().Environment;
         HttpContextAccessor accessor = new();
@@ -836,44 +1223,61 @@ public sealed class Story72SetupTwoReplicaTests(DockerDaprRedisTwoReplicaFixture
         ProjectReadQueryExecutor executor = new(store, TestGate(new(), clock), binding,
             new Story72ReadFolderDirectory(ProjectId, FolderId, allowsRead: false),
             new QueryCursorCodec(new EphemeralDataProtectionProvider(), "story72"), new ProjectReadAudit(store, clock), clock);
-        return new(store, StoreName, Streams(store, clock), new ProjectSdkAggregate(clock), authority,
+        return new(store, StoreName, new ProjectSdkAggregate(clock), authority,
             (request, authorize, ct) =>
             {
                 accessor.HttpContext.ShouldBeNull();
                 return skipReadAuthority
                     ? Task.FromResult(new ProjectSetupReadResult(ProjectSetupReadOutcome.Confirmed, request.Scope))
                     : executor.GetSetupConfirmationAsync(transformRead?.Invoke(request) ?? request, authorize, ct);
-            }, clock, afterAppend, afterReadReceipt);
+            }, clock, afterAppend, afterReadReceipt, commitStore, maxPrivateIntentBytes);
     }
 
     private static ProjectAuthorizationGate TestGate(InMemoryProjectTenantAccessProjectionStore tenants, TimeProvider clock)
         => new(new TenantAccessAuthorizer(tenants, new FixedUtcClock(clock.GetUtcNow()), new TenantAccessOptions()),
             new AllowingProjectEventStoreAuthorizationValidator(), new AllowingProjectDaprPolicyEvidenceProvider(), new InMemoryProjectDetailReadModel());
 
-    private static async Task<StoredEventStream> SeedAsync(DaprReadModelStore store, string tenant, TimeProvider clock, CancellationToken ct)
+    private static async Task<(DurableTaskStreamHead Head, IReadOnlyList<DurableTaskStoredEvent> Events)> SeedAsync(
+        DaprReadModelStore store, string tenant, TimeProvider clock, CancellationToken ct)
     {
-        IEventPayload[] events =
+        DurableTaskAggregateTarget target = TargetFor(tenant);
+        DurableTaskStepEvent[] events =
         [
-            new ProjectCreated(tenant, ProjectId, "Project for setup", null, MetadataReference, ProjectLifecycle.Active,
-                Actor, "legacy", "legacy", "legacy-create", "legacy-create", Start),
-            new ProjectFolderSet(tenant, ProjectId, FolderId, new("Setup Folder"), Actor, "legacy", "legacy", "legacy-folder", "legacy-folder", Start),
-            new FileReferenceLinked(tenant, ProjectId, "native-file", FolderId, new("A brief"), Actor,
-                "legacy", "legacy", "legacy-file", "legacy-file", Start),
-            new ProjectSetupUpdated(tenant, ProjectId, NewSetup("Prior setup"), Actor, "legacy", "legacy", "legacy-setup", "legacy-setup", Start),
+            ToStepEvent(new ProjectCreated(tenant, ProjectId, "Project for setup", null, MetadataReference, ProjectLifecycle.Active,
+                Actor, "legacy", "legacy", "legacy-create", "legacy-create", Start), Start),
+            ToStepEvent(new ProjectFolderSet(tenant, ProjectId, FolderId, new("Setup Folder"), Actor, "legacy", "legacy", "legacy-folder", "legacy-folder", Start), Start),
+            ToStepEvent(new FileReferenceLinked(tenant, ProjectId, "native-file", FolderId, new("A brief"), Actor,
+                "legacy", "legacy", "legacy-file", "legacy-file", Start), Start),
+            ToStepEvent(new ProjectSetupUpdated(tenant, ProjectId, NewSetup("Prior setup"), Actor, "legacy", "legacy", "legacy-setup", "legacy-setup", Start), Start),
         ];
-        StoredEventStreamAppendResult result = await Streams(store, clock).TryAppendAsync(
-            tenant, ProjectSdkAggregate.DomainName, ProjectId, 0, events, Actor, "legacy", "legacy", ct).ConfigureAwait(false);
-        result.Succeeded.ShouldBeTrue();
-        return result.Stream;
+        DurableTaskStepCommitStore commitStore = CreateCommitStore(store, clock);
+        long version = await commitStore.AppendNonTaskEventsAsync(
+            target, 0, events, Actor, "legacy", "legacy", ct).ConfigureAwait(false);
+        version.ShouldBe(4);
+        DurableTaskStreamHead head = await commitStore.ReadHeadAsync(target, ct).ConfigureAwait(false);
+        IReadOnlyList<DurableTaskStoredEvent> persisted = await commitStore.ReadEventsAsync(target, cancellationToken: ct).ConfigureAwait(false);
+        return (head, persisted);
     }
 
-    private static async Task ProjectAsync(DaprReadModelStore store, StoredEventStream stream, string dispatch, CancellationToken ct)
+    private static async Task ProjectAsync(
+        DaprReadModelStore store,
+        DurableTaskAggregateTarget target,
+        IReadOnlyList<DurableTaskStoredEvent> events,
+        string dispatch,
+        CancellationToken ct)
     {
-        ProjectionEventDto[] events = stream.Events.Select(item => new ProjectionEventDto(
-            item.EventTypeName, item.Payload, "json", item.SequenceNumber, item.Timestamp, "projects",
-            item.CorrelationId, item.ActorId, item.GlobalPosition)).ToArray();
+        ProjectionEventDto[] projected = events.Select(item => new ProjectionEventDto(
+            item.EventTypeName,
+            item.Payload,
+            "json",
+            item.SequenceNumber,
+            item.OccurredAt,
+            "projects",
+            string.IsNullOrWhiteSpace(item.CorrelationId) ? item.TaskId : item.CorrelationId,
+            item.ActorId,
+            item.GlobalPosition)).ToArray();
         await new ProjectReadProjectionHandler(store, store).ProjectAsync(
-            new ProjectionRequest(stream.TenantId, ProjectSdkAggregate.DomainName, stream.AggregateId, events), dispatch, ct).ConfigureAwait(false);
+            new ProjectionRequest(target.TenantId, target.Domain, target.AggregateId, projected), dispatch, ct).ConfigureAwait(false);
     }
 
     private static async Task<GetProjectResponse?> ReadAsync(

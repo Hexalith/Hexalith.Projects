@@ -1,71 +1,87 @@
 #if SUPPORTED_PROJECT_READ_SOURCE
-namespace Hexalith.Projects.SdkWriter.Workflow;
-
 using System.Globalization;
 
-using Hexalith.EventStore.Client.Projections;
+using Hexalith.EventStore.Contracts.Events;
 using Hexalith.EventStore.Contracts.Results;
 using Hexalith.EventStore.DomainService.DurableTasks;
-using Hexalith.Projects.Aggregates.Project;
 using Hexalith.Projects.Contracts.Events;
 using Hexalith.Projects.SdkWriter.Aggregates;
 using Hexalith.Projects.SdkWriter.Storage;
 
-/// <summary>Commits or reconciles one Setup mutation using the authoritative CAS stream and stable task-step identity.</summary>
+namespace Hexalith.Projects.SdkWriter.Workflow;
+
+/// <summary>Commits or reconciles one Setup mutation using EventStore's bounded O(1) step commit store and lease-expiry fencing.</summary>
 internal sealed class ProjectSetupCommitEffect(
-    ReadModelBackedEventStore streams, ProjectSdkAggregate aggregate, IProjectSetupAuthority authority,
-    ProjectSetupTaskBinding binding, ProjectSetupCommitFence fence, string leaseOwner, Func<CancellationToken, Task>? afterAppend) : IDurableTaskEffect
+    IDurableTaskStepCommitStore commitStore,
+    DurableTaskAdmission admission,
+    ProjectSdkAggregate aggregate,
+    IProjectSetupAuthority authority,
+    ProjectSetupTaskBinding binding,
+    string leaseOwner,
+    TimeProvider clock,
+    Func<CancellationToken, Task>? afterAppend) : IDurableTaskEffect
 {
+    private DurableTaskAggregateTarget Target => ProjectSetupUpdateWorkflow.TargetFor(
+        binding.Target.TenantId,
+        binding.Target.ProjectId);
+
     /// <inheritdoc />
     public async Task<(DurableTaskEffectLookup Outcome, string? Receipt)> LookupAsync(
         DurableTaskEffectStep step, CancellationToken cancellationToken)
     {
-        StoredEventStream stream = await streams.ReadStreamAsync(binding.Target.TenantId, ProjectSdkAggregate.DomainName,
-            binding.Target.ProjectId, cancellationToken).ConfigureAwait(false);
-        return Verify(step, stream);
+        DurableTaskStepCommitResult result = await commitStore
+            .LookupStepAsync(Target, step, binding.Target.ExpectedProjectVersion, cancellationToken)
+            .ConfigureAwait(false);
+        return ToEffectOutcome(result);
     }
 
     /// <inheritdoc />
     public async Task<(DurableTaskEffectLookup Outcome, string? Receipt)> ExecuteAsync(
         DurableTaskEffectStep step, CancellationToken cancellationToken)
     {
-        ProjectSetupTaskTarget target = binding.Target;
-        ReadModelEntry<StoredEventStream> stored = await streams.ReadSetupStreamAsync(
-            target.TenantId, ProjectSdkAggregate.DomainName, target.ProjectId, cancellationToken).ConfigureAwait(false);
-        if (stored.Value is not { } stream)
-        {
-            return (DurableTaskEffectLookup.Rejected, null);
-        }
-
-        (DurableTaskEffectLookup outcome, string? receipt) = Verify(step, stream);
+        (DurableTaskEffectLookup outcome, string? receipt) = await LookupAsync(step, cancellationToken).ConfigureAwait(false);
         if (outcome != DurableTaskEffectLookup.Absent)
         {
             return (outcome, receipt);
         }
 
-        ProjectSdkState state = ProjectSetupUpdateWorkflow.FoldStream(stream);
+        DurableTaskAggregateTarget target = Target;
+        long expectedVersion = binding.Target.ExpectedProjectVersion;
+        DurableTaskStreamHead head = await commitStore.ReadHeadAsync(target, cancellationToken).ConfigureAwait(false);
+        if (head.Version != expectedVersion)
+        {
+            DurableTaskStepCommitResult stale = await commitStore
+                .RecordRejectionAsync(target, step, leaseOwner, expectedVersion, "stale_project_version", cancellationToken)
+                .ConfigureAwait(false);
+            return ToEffectOutcome(stale);
+        }
+
+        IReadOnlyList<DurableTaskStoredEvent> events = head.Version == 0
+            ? []
+            : await commitStore.ReadEventsAsync(target, 1, head.Version, cancellationToken).ConfigureAwait(false);
+        ProjectSdkState state = ProjectSetupUpdateWorkflow.FoldEvents(head, events);
         if (!ProjectSetupUpdateWorkflow.MetadataMatches(state, binding))
         {
-            return (DurableTaskEffectLookup.Rejected, null);
+            DurableTaskStepCommitResult metadataRejected = await commitStore
+                .RecordRejectionAsync(target, step, leaseOwner, expectedVersion, "metadata_mismatch", cancellationToken)
+                .ConfigureAwait(false);
+            return ToEffectOutcome(metadataRejected);
         }
 
         DomainResult result = aggregate.CommitTaskSetup(binding, state, step.Task.TaskId, step.Key, step.Task.RequestSha256);
         if (!result.IsSuccess || result.Events.Count != 1)
         {
-            return (DurableTaskEffectLookup.Rejected, null);
+            DurableTaskStepCommitResult domainRejected = await commitStore
+                .RecordRejectionAsync(target, step, leaseOwner, expectedVersion, "domain_rejected", cancellationToken)
+                .ConfigureAwait(false);
+            return ToEffectOutcome(domainRejected);
         }
 
-        if (string.IsNullOrEmpty(stored.ETag))
-        {
-            throw new IOException("Setup stream ETag is unavailable.");
-        }
-
-        ReadModelBatchOperation append = await streams.PrepareSetupAppendAsync(
-            stream, stored.ETag, result.Events, target.OriginalActorId, step.Task.TaskId, step.Key, cancellationToken)
+        ActorAuthorityStatus references = await ProjectSetupUpdateWorkflow
+            .CheckReferencesAsync(authority, state, binding, cancellationToken)
             .ConfigureAwait(false);
-        ActorAuthorityStatus references = await ProjectSetupUpdateWorkflow.CheckReferencesAsync(authority, state, binding, cancellationToken)
-            .ConfigureAwait(false);
-        ActorAuthorityStatus permission = await authority.CheckCommitAsync(target, step.Task.TaskId, step.Key, cancellationToken)
+        ActorAuthorityStatus permission = await authority
+            .CheckCommitAsync(binding.Target, step.Task.TaskId, step.Key, cancellationToken)
             .ConfigureAwait(false);
         if (references == ActorAuthorityStatus.Unavailable || permission == ActorAuthorityStatus.Unavailable)
         {
@@ -74,53 +90,56 @@ internal sealed class ProjectSetupCommitEffect(
 
         if (references != ActorAuthorityStatus.Allowed || permission != ActorAuthorityStatus.Allowed)
         {
-            return (DurableTaskEffectLookup.Rejected, null);
+            DurableTaskStepCommitResult denied = await commitStore
+                .RecordRejectionAsync(target, step, leaseOwner, expectedVersion, "authority_denied", cancellationToken)
+                .ConfigureAwait(false);
+            return ToEffectOutcome(denied);
         }
 
-        ReadModelBatchOperation? guard = await fence.ReadGuardAsync(step, leaseOwner, cancellationToken).ConfigureAwait(false);
-        if (guard is null)
+        DurableTaskStepBinding? stepBinding = await admission
+            .ResolveStepAsync(step.Task.TaskId, step.Key, cancellationToken)
+            .ConfigureAwait(false);
+        if (stepBinding is null
+            || stepBinding.Number != 1
+            || stepBinding.Task != step.Task
+            || !string.Equals(stepBinding.Key, step.Key, StringComparison.Ordinal)
+            || !stepBinding.AcceptsExecution(step.Fence, clock.GetUtcNow()))
         {
             throw new IOException("Setup task lease no longer permits an append.");
         }
 
-        if (await fence.TryCommitAsync(step, leaseOwner, guard, append, cancellationToken).ConfigureAwait(false) && afterAppend is not null)
+        IEventPayload committedEvent = result.Events[0];
+        DateTimeOffset occurredAt = committedEvent is ProjectSetupUpdated updated
+            ? updated.OccurredAt
+            : clock.GetUtcNow();
+        DurableTaskStepEvent stepEvent = new(
+            committedEvent.GetType().FullName!,
+            ReadModelBackedEventStore.SerializeEvent(committedEvent),
+            occurredAt);
+        DurableTaskStepCommitRequest commitRequest = new(
+            target,
+            step,
+            leaseOwner,
+            expectedVersion,
+            [stepEvent],
+            ReceiptFor(expectedVersion + 1));
+
+        DurableTaskStepCommitResult commitResult = await commitStore
+            .SubmitStepAsync(commitRequest, cancellationToken)
+            .ConfigureAwait(false);
+        if (commitResult.Outcome == DurableTaskEffectLookup.Committed && afterAppend is not null)
         {
             await afterAppend(cancellationToken).ConfigureAwait(false);
         }
 
-        (outcome, receipt) = await LookupAsync(step, cancellationToken).ConfigureAwait(false);
-        return outcome == DurableTaskEffectLookup.Absent
-            ? throw new IOException("Setup append not yet confirmed.")
-            : (outcome, receipt);
+        return ToEffectOutcome(commitResult);
     }
 
     /// <summary>Formats the content-free append receipt for the exact committed version.</summary>
     internal static string ReceiptFor(long version)
         => "setup-committed:v" + version.ToString(CultureInfo.InvariantCulture);
 
-    private (DurableTaskEffectLookup, string?) Verify(DurableTaskEffectStep step, StoredEventStream stream)
-    {
-        ProjectSetupTaskTarget target = binding.Target;
-        StoredStreamEvent[] matching = stream.Events.Where(item =>
-            item.EventTypeName == typeof(ProjectSetupUpdated).FullName
-            && ReadModelBackedEventStore.DeserializeEvent(item) is ProjectSetupUpdated update
-            && update.TaskStepKey == step.Key).ToArray();
-        if (matching.Length == 0)
-        {
-            return stream.Version == target.ExpectedProjectVersion
-                ? (DurableTaskEffectLookup.Absent, null)
-                : (DurableTaskEffectLookup.Rejected, null);
-        }
-
-        return matching is [{ } item] && ReadModelBackedEventStore.DeserializeEvent(item) is ProjectSetupUpdated committed
-            && item.SequenceNumber == target.ExpectedProjectVersion + 1
-            && committed.TenantId == target.TenantId && committed.ProjectId == target.ProjectId
-            && committed.ActorPrincipalId == target.OriginalActorId && committed.TaskId == step.Task.TaskId
-            && committed.ExpectedProjectVersion == target.ExpectedProjectVersion && committed.CredentialKind == binding.CredentialKind
-            && committed.IdempotencyKey == step.Key && committed.IdempotencyFingerprint == "sha256:" + step.Task.RequestSha256
-            && ProjectCommandValidator.SetupValuesEqual(committed.Setup, binding.Setup)
-            ? (DurableTaskEffectLookup.Committed, ReceiptFor(item.SequenceNumber))
-            : (DurableTaskEffectLookup.Unresolved, null);
-    }
+    private static (DurableTaskEffectLookup Outcome, string? Receipt) ToEffectOutcome(DurableTaskStepCommitResult result)
+        => (result.Outcome, result.Outcome == DurableTaskEffectLookup.Committed ? result.Receipt : null);
 }
 #endif

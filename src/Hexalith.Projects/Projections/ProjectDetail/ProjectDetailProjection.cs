@@ -279,6 +279,12 @@ public sealed record ProjectDetailProjection
                     break;
 
                 case ProjectArchived archived:
+                    if (!ProjectCommandValidator.HasValidArchiveEventBinding(archived)
+                        || archived.ExpectedProjectVersion is { } expectedArchiveVersion && expectedArchiveVersion != envelope.Sequence - 1)
+                    {
+                        throw new InvalidOperationException("Invalid Archive projection event binding.");
+                    }
+
                     if (projects.TryGetValue(key, out ProjectDetailItem? archivedDetail))
                     {
                         projects[key] = archivedDetail with

@@ -145,28 +145,14 @@ public sealed class ReadModelBackedEventStore
         return new StoredEventStreamAppendResult(false, true, refreshed);
     }
 
-#if SUPPORTED_PROJECT_READ_SOURCE
-    /// <summary>Reads the exact existing stream and its logical ETag for a guarded Setup mutation.</summary>
-    internal async Task<ReadModelEntry<StoredEventStream>> ReadSetupStreamAsync(
-        string tenantId, string domain, string aggregateId, CancellationToken cancellationToken)
+    /// <summary>Serializes a domain event payload using the shared canonical JSON options.</summary>
+    /// <param name="payload">The event payload to serialize.</param>
+    /// <returns>The UTF-8 JSON payload bytes.</returns>
+    public static byte[] SerializeEvent(IEventPayload payload)
     {
-        ReadModelEntry<StoredEventStream> entry = await _store.GetAsync<StoredEventStream>(
-            _storeName, StreamKey(tenantId, domain, aggregateId), cancellationToken).ConfigureAwait(false);
-        _ = ValidateStreamIdentity(entry.Value, tenantId, domain, aggregateId);
-        return entry;
+        ArgumentNullException.ThrowIfNull(payload);
+        return JsonSerializer.SerializeToUtf8Bytes(payload, payload.GetType(), JsonOptions);
     }
-
-    /// <summary>Builds a versioned stream write that can only execute as a participant in a guarded batch.</summary>
-    internal async Task<ReadModelBatchOperation> PrepareSetupAppendAsync(
-        StoredEventStream stream, string etag, IReadOnlyList<IEventPayload> events,
-        string actorId, string taskId, string stepKey, CancellationToken cancellationToken)
-    {
-        StoredEventStream next = await BuildNextAsync(stream, events, actorId, taskId, stepKey, cancellationToken)
-            .ConfigureAwait(false);
-        return ReadModelBatchOperation.Write(StreamKey(stream.TenantId, stream.Domain, stream.AggregateId),
-            next, ReadModelBatchConcurrency.Match(etag));
-    }
-#endif
 
     /// <summary>Deserializes a persisted <see cref="StoredStreamEvent"/> back to its concrete CLR event payload.</summary>
     /// <param name="stored">The stored event envelope.</param>
@@ -174,13 +160,24 @@ public sealed class ReadModelBackedEventStore
     public static IEventPayload DeserializeEvent(StoredStreamEvent stored)
     {
         ArgumentNullException.ThrowIfNull(stored);
-        if (!KnownEventTypes.TryGetValue(stored.EventTypeName, out Type? eventType))
+        return DeserializeEvent(stored.EventTypeName, stored.Payload);
+    }
+
+    /// <summary>Deserializes a persisted event payload back to its concrete CLR event payload.</summary>
+    /// <param name="eventTypeName">The canonical event type name.</param>
+    /// <param name="payload">The UTF-8 JSON payload bytes.</param>
+    /// <returns>The deserialized event payload.</returns>
+    public static IEventPayload DeserializeEvent(string eventTypeName, byte[] payload)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(eventTypeName);
+        ArgumentNullException.ThrowIfNull(payload);
+        if (!KnownEventTypes.TryGetValue(eventTypeName, out Type? eventType))
         {
-            throw new InvalidOperationException($"Unknown persisted event type '{stored.EventTypeName}'.");
+            throw new InvalidOperationException($"Unknown persisted event type '{eventTypeName}'.");
         }
 
-        return JsonSerializer.Deserialize(stored.Payload, eventType, JsonOptions) as IEventPayload
-            ?? throw new InvalidOperationException($"Failed to deserialize persisted event '{stored.EventTypeName}'.");
+        return JsonSerializer.Deserialize(payload, eventType, JsonOptions) as IEventPayload
+            ?? throw new InvalidOperationException($"Failed to deserialize persisted event '{eventTypeName}'.");
     }
 
     private static StoredEventStream? ValidateStreamIdentity(StoredEventStream? stream, string tenantId, string domain, string aggregateId)
