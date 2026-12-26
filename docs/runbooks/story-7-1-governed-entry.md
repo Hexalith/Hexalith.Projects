@@ -1,5 +1,7 @@
 # Story 7.1 governed entry for the Folder-first merge
 
+26 December 2026 · **Historical / Completed for `ea27e0ac`** — Sections 1–5 completed on 2026-12-20 in commit `3bd8401a` (owner-accepted [G-6 run 50646958446](../../_bmad-output/implementation-artifacts/evidence/epic7/7.1-g6-sign-off-50646958446.json) and [source-only P1R](../../_bmad-output/implementation-artifacts/evidence/epic7/7.1-p1r-source-only-ea27e0ac.json) for `ea27e0ac`, preserving `d29c3433` and `5a42aabc`). Section 6 Q-4 and Q-6 fixes landed in commit `50ce40b0` and were reconciled in [deferred-work.md](../../_bmad-output/initiative-projects/deferred-work.md). On 2026-12-26, Story 7.1 closed for the bounded non-shipped SDK-writer source slice ([7.1-source-closure-receipt.json](../../_bmad-output/implementation-artifacts/evidence/epic7/7.1-source-closure-receipt.json)); G-4 persisted TRX rows (`6.1-P0`/Epic 8), live Story 7.16 FR-25 selection integration, Story 7.17 writer cutover, Story 7.2 upstream owner contracts, `NOT_READY`, and Story 8.11 release remain separate open gates. The original 19 December 2026 runbook text is preserved below for reference.
+
 19 December 2026 · **Blocked** · Entry only. The next task is to prepare the persisted source fixture for review. No execution, owner acceptance or authority change follows from this runbook.
 
 ## What changed

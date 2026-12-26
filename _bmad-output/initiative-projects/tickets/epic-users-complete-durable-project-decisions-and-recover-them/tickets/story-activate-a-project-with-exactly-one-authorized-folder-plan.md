@@ -1,9 +1,10 @@
 ---
 ticket: 1
 type: "feature"
-status: "ready-for-dev"
+status: "done"
 title: "Activate a Project with exactly one authorized Folder"
 v6_key: "7-1-activate-a-project-with-exactly-one-authorized-folder"
+baseline_revision: "4ff81cd349336304bfd438cb5fd2a918f3affbc3"
 ---
 
 # 7.1 · Activate a Project with exactly one authorized Folder
@@ -12,7 +13,7 @@ v6_key: "7-1-activate-a-project-with-exactly-one-authorized-folder"
 
 ## Status
 
-At cutover, the final v6 index recorded **ready-for-dev**. Ready for isolated SDK-writer entry only. Governed entry remains gated by matching G-6. Preserve the exact accepted P1R scope, 7.1-P1/P2 and DW-63 evidence, and separate G-4 and 7.16 closure gates. Do not turn 7.16 into an entry dependency on the whole story.
+Closed on **2026-12-26** for the **bounded non-shipped SDK-writer source slice** only ([7.1-source-closure-receipt.json](../../../../implementation-artifacts/evidence/epic7/7.1-source-closure-receipt.json)), covering the accepted isolated capability (`540f3f65`), governed Folder-first hardening merge (`ea27e0ac`, G-6 run `50646958446` + source-only P1R), Q-4/Q-6 fixes (`50ce40b0`), and fresh verification on `4ff81cd3` (`736/736` Release, `751/751` Debug source, `6/6` two-replica Docker Dapr `1.19.3` + Redis). Preserves exact-SHA governed-entry records (`ea27e0ac`, `d29c3433`, `5a42aabc`) without extending exact-SHA G-6 qualification to later commits. G-4 persisted durable TRX rows (`fr-1`, `fr-19` via `6.1-P0`/Epic 8), live positive supplied-Folder FR-25 selection integration (Story 7.16 / `8.8-P3-H`), deployed writer cutover (Story 7.17), overall readiness (`NOT_READY`), and production release acceptance (Story 8.11) remain separate open gates.
 
 ## Requirement trace
 
@@ -26,6 +27,9 @@ The full original acceptance criteria, history and review findings remain in the
 
 ## References
 
+- [Bounded source-closure receipt](../../../../implementation-artifacts/evidence/epic7/7.1-source-closure-receipt.json) — accepted 2026-12-26 (`bounded-sdk-writer-source-slice`).
+- [Governed hardening plan](../../../plan-7-1-governed-folder-first-activation.md) — `built` on `d29c3433`, merged in `ea27e0ac`; deferred Q-4/Q-6 closed in `50ce40b0`.
+- [Hosted G-6 sign-off for ea27e0ac](../../../../implementation-artifacts/evidence/epic7/7.1-g6-sign-off-50646958446.json) · [Source-only P1R for ea27e0ac](../../../../implementation-artifacts/evidence/epic7/7.1-p1r-source-only-ea27e0ac.json)
 - [Original acceptance criteria](../../../../planning-artifacts/epics.md#story-71-activate-a-project-with-exactly-one-authorized-folder)
 - [Final v6 sprint index (historical)](../../../../implementation-artifacts/sprint-status.yaml)
 - [7-1-p2-owner-scope-proposals.md](../../../../implementation-artifacts/7-1-p2-owner-scope-proposals.md)

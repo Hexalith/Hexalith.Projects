@@ -1,0 +1,99 @@
+{
+  "schema": "hexalith.projects.7-1-source-closure.v1",
+  "story": "7.1",
+  "title": "Activate a Project with exactly one authorized Folder",
+  "scope": "bounded-sdk-writer-source-slice",
+  "recordedAtUtc": "2026-12-26T15:00:00Z",
+  "source": {
+    "projectsRevision": "4ff81cd349336304bfd438cb5fd2a918f3affbc3",
+    "isolatedCapabilityRevision": "540f3f65ecbd43b561e429fbb48ec6aac5d35833",
+    "governedHardeningMergeRevision": "ea27e0acf6fcee24c57e565d8c129f3187e80843",
+    "q4Q6ResolutionRevision": "50ce40b042d33a2179b19525bc55d51036068785"
+  },
+  "preservedEvidence": {
+    "entryAcceptance": {
+      "path": "evidence/epic7/7.1-entry-acceptance.json",
+      "sha256": "c44e138b36a89d1aa9773b757c403246ba6acaacf35bf2efbc451d4c1b3629f0"
+    },
+    "isolatedWriterCapability": {
+      "path": "evidence/epic7/7.1-folder-first-writer-capability.json",
+      "sha256": "d8912fd8d02952fb976437c84cadf2246b62acd0ed4bdd15c9cc0ea9ab8852ee"
+    },
+    "governedMergeG6SignOff": {
+      "path": "evidence/epic7/7.1-g6-sign-off-50646958446.json",
+      "sha256": "16af93c50f8e45b2b26d726a946233eac7e11f20e1b2e487875b172c262a5354"
+    },
+    "governedMergeP1r": {
+      "path": "evidence/epic7/7.1-p1r-source-only-ea27e0ac.json",
+      "sha256": "74cc944acf4f26cfc45154217304ed74db0ab8a6a47cc7d32289f744d85d1fb8"
+    }
+  },
+  "verification": {
+    "sdkVersion": "11.0.101",
+    "sdkWriterReleaseBuild": {
+      "command": "CI=true dotnet build tests/Hexalith.Projects.SdkWriter/Hexalith.Projects.SdkWriter.csproj -c Release -p:UseHexalithProjectReferences=false -m:1 --nologo",
+      "result": "passed",
+      "warnings": 0,
+      "errors": 0
+    },
+    "projectsTestsRelease": {
+      "command": "CI=true dotnet build tests/Hexalith.Projects.Tests/Hexalith.Projects.Tests.csproj -c Release -p:UseHexalithProjectReferences=false -m:1 --nologo && dotnet tests/Hexalith.Projects.Tests/bin/Release/net11.0/Hexalith.Projects.Tests.dll -noColor -failSkips",
+      "result": "passed",
+      "total": 736,
+      "failed": 0,
+      "skipped": 0,
+      "warnings": 0,
+      "errors": 0
+    },
+    "projectsTestsDebugSource": {
+      "command": "source scripts/prepare-projects-source.sh && projects_prepare_source \"$PWD\" \"$WORK_TMP/projects-mapping\" && dotnet build tests/Hexalith.Projects.Tests/Hexalith.Projects.Tests.csproj -c Debug -m:1 --nologo && dotnet tests/Hexalith.Projects.Tests/bin/Debug/net11.0/Hexalith.Projects.Tests.dll -noColor -failSkips",
+      "result": "passed",
+      "total": 751,
+      "failed": 0,
+      "skipped": 0,
+      "warnings": 0,
+      "errors": 0
+    },
+    "twoReplicaDapr1193Redis": {
+      "command": "dotnet build tests/Hexalith.Projects.Integration.Tests/Hexalith.Projects.Integration.Tests.csproj -c Debug -m:1 --nologo && dotnet tests/Hexalith.Projects.Integration.Tests/bin/Debug/net11.0/Hexalith.Projects.Integration.Tests.dll -noColor -failSkips -class Hexalith.Projects.Integration.Tests.Story71.Story71FolderFirstTwoReplicaTests -class Hexalith.Projects.Integration.Tests.Story71.DockerDaprRedisTwoReplicaFixtureTests",
+      "result": "passed",
+      "total": 6,
+      "failed": 0,
+      "skipped": 0,
+      "warnings": 0,
+      "errors": 0,
+      "leakedContainers": 0,
+      "leakedNetworks": 0
+    },
+    "ciSolutionRelease": {
+      "command": "CI=true dotnet build Hexalith.Projects.CI.slnx -c Release -p:UseHexalithProjectReferences=false -p:HexalithEventStoreVersion=7.6.0 -m:1 --nologo",
+      "result": "passed",
+      "warnings": 0,
+      "errors": 0,
+      "bareCatalogNote": "Bare invocation hits pre-existing NU1109 (Hexalith.Tenants.Client 8.2.6 requires EventStore >= 7.6.0 vs Directory.Packages.props standalone default 7.5.1 after Builds v6.24.3 sync in 4d1a9fbf); invocation-only -p:HexalithEventStoreVersion=7.6.0 matches the pinned Builds catalog without changing dependency pins."
+    },
+    "ciWorkflowGates": {
+      "command": "pwsh -NoProfile -File ./tests/tools/run-ci-workflow-gates.ps1",
+      "result": "passed"
+    }
+  },
+  "deferredClosureBoundaries": [
+    "G-4 persisted durable TRX evidence (fr-1 evidence/epic7/7.1-create.trx and fr-19 evidence/epic7/7.1-metadata-classification.trx) remains owned by 6.1-P0 / Epic 8 (Stories 8.7 and 8.11).",
+    "Live positive actor-selected supplied-Folder FR-25 integration remains owned by Story 7.16 (fr-25, externally gated on 8.8-P3-H).",
+    "Deployed single-writer cutover remains owned by Story 7.17; Hexalith.Projects.Server.Domain.ProjectsDomainProcessor remains the deployed writer.",
+    "Overall implementation readiness remains NOT_READY and terminal production release acceptance remains Story 8.11.",
+    "Governed exact-SHA G-6/P1R qualification is not extended to 4ff81cd3; accepted governed-entry candidates remain ea27e0ac, d29c3433, and 5a42aabc."
+  ],
+  "decision": {
+    "status": "accepted",
+    "approver": "Jérôme Piquot",
+    "roles": [
+      "Projects Owner",
+      "Product Owner",
+      "Solution Architect",
+      "Test Architect"
+    ],
+    "approvedAtUtc": "2026-12-26T15:00:00Z",
+    "reference": "Owner approval in conversation on 2026-12-26 ('apply Pragmatic Final Recommendation') closing Story 7.1 for the bounded non-shipped SDK-writer source slice while preserving all external G-4, Story 7.16, Story 7.17, and Epic 8 gates."
+  }
+}

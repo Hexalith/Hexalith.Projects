@@ -1816,6 +1816,13 @@ class V7ProductionAuthorityTests(unittest.TestCase):
     def index(self) -> dict[str, Any]:
         return GUARD._load_v7_index(self.workspace)
 
+    def ready_7_1_index(self) -> dict[str, Any]:
+        index = self.index()
+        index.pop("story_7_1_source_closure", None)
+        index["development_status"][GUARD.STORY_7_1_KEY] = "ready-for-dev"
+        index["development_status"]["epic-7"] = "backlog"
+        return index
+
     def test_v7_keeps_historical_status_and_order_immutable(self) -> None:
         entries = GUARD.parse_development_status(self.index())
         history = [pair for pair in entries if GUARD.tracking_key_epic(pair[0]) in GUARD.HISTORICAL_EPICS]
@@ -1916,7 +1923,7 @@ class V7ProductionAuthorityTests(unittest.TestCase):
             self.index()
 
     def test_start_rejects_backlog_blocked_and_done_without_changing_membership(self) -> None:
-        for story, status in (("7.2", "backlog"), ("8.1", "blocked"), ("8.8", "blocked"),
+        for story, status in (("7.1", "done"), ("7.2", "backlog"), ("8.1", "blocked"), ("8.8", "blocked"),
                               ("8.11", "blocked"), ("6.7", "done")):
             with self.subTest(story=story):
                 self.assertEqual(GUARD.requested_story_parts(story), GUARD.validate_story_request(story))
@@ -1924,7 +1931,7 @@ class V7ProductionAuthorityTests(unittest.TestCase):
                     GUARD.validate_story_start(story)
 
     def test_story_7_1_pending_g6_allows_only_isolated_scope(self) -> None:
-        index = self.index()
+        index = self.ready_7_1_index()
         index["story_7_1_governed"] = {
             "status": "gated",
             "matching_g6": "pending",
@@ -1938,59 +1945,93 @@ class V7ProductionAuthorityTests(unittest.TestCase):
             self.assertEqual((7, 1), GUARD.validate_story_start("7.1", GUARD.ISOLATED_ENTRY_SCOPE))
 
     def test_story_7_1_governed_acceptance_does_not_open_other_scopes(self) -> None:
-        self.assertEqual((7, 1), GUARD.validate_story_start("7.1", GUARD.ISOLATED_ENTRY_SCOPE))
-        for story, scope in (("7.1", GUARD.ISOLATED_ENTRY_SCOPE), ("7.2", "governed")):
-            with self.subTest(story=story, scope=scope), self.assertRaisesRegex(
-                GUARD.GuardViolation, "only supported for the governed Story 7.1"
-            ):
-                GUARD.validate_story_start(story, scope, source_checkout=self.workspace)
+        with mock.patch.object(GUARD, "_load_v7_index", return_value=self.ready_7_1_index()):
+            self.assertEqual((7, 1), GUARD.validate_story_start("7.1", GUARD.ISOLATED_ENTRY_SCOPE))
+            for story, scope in (("7.1", GUARD.ISOLATED_ENTRY_SCOPE), ("7.2", "governed")):
+                with self.subTest(story=story, scope=scope), self.assertRaisesRegex(
+                    GUARD.GuardViolation, "only supported for the governed Story 7.1"
+                ):
+                    GUARD.validate_story_start(story, scope, source_checkout=self.workspace)
 
     def test_story_7_1_requires_exact_governed_source(self) -> None:
         checkout = self.workspace.resolve()
-        for label, sign_off in (
-            ("ea27e0ac merge", GUARD.STORY_7_1_G6_MERGE_SIGN_OFF),
-            ("d29c3433 preserved", GUARD.STORY_7_1_G6_SUCCESSOR_SIGN_OFF),
-            ("5a42aabc preserved", GUARD.STORY_7_1_G6_SIGN_OFF),
-        ):
-            with self.subTest(candidate=label):
-                path = PROJECT_ROOT / GUARD.P2_ARTIFACTS_DIR / sign_off["path"]
-                candidate = json.loads(path.read_bytes())["candidate"]
-                links = candidate["rootGitlinks"]
-                qualified = candidate["projectsRevision"]
-                revision_output = f"{checkout}\n{qualified}\n"
-                tree_output = "".join(f"160000 commit {commit}\t{name}\0" for name, commit in links.items())
-                submodule_output = "".join(f" {commit} {name} (tag)\n" for name, commit in links.items())
-                verified_checkouts = [revision_output, tree_output, submodule_output]
-                clean_indexes = [""] * (len(links) + 1)
-                with mock.patch.object(
-                    GUARD, "_checkout_git", side_effect=[*verified_checkouts, *clean_indexes, ""]
-                ) as git:
-                    self.assertEqual((7, 1), GUARD.validate_story_start("7.1", source_checkout=checkout))
-                    self.assertEqual(checkout, git.call_args_list[0].args[0])
+        with mock.patch.object(GUARD, "_load_v7_index", return_value=self.ready_7_1_index()):
+            for label, sign_off in (
+                ("ea27e0ac merge", GUARD.STORY_7_1_G6_MERGE_SIGN_OFF),
+                ("d29c3433 preserved", GUARD.STORY_7_1_G6_SUCCESSOR_SIGN_OFF),
+                ("5a42aabc preserved", GUARD.STORY_7_1_G6_SIGN_OFF),
+            ):
+                with self.subTest(candidate=label):
+                    path = PROJECT_ROOT / GUARD.P2_ARTIFACTS_DIR / sign_off["path"]
+                    candidate = json.loads(path.read_bytes())["candidate"]
+                    links = candidate["rootGitlinks"]
+                    qualified = candidate["projectsRevision"]
+                    revision_output = f"{checkout}\n{qualified}\n"
+                    tree_output = "".join(f"160000 commit {commit}\t{name}\0" for name, commit in links.items())
+                    submodule_output = "".join(f" {commit} {name} (tag)\n" for name, commit in links.items())
+                    verified_checkouts = [revision_output, tree_output, submodule_output]
+                    clean_indexes = [""] * (len(links) + 1)
+                    with mock.patch.object(
+                        GUARD, "_checkout_git", side_effect=[*verified_checkouts, *clean_indexes, ""]
+                    ) as git:
+                        self.assertEqual((7, 1), GUARD.validate_story_start("7.1", source_checkout=checkout))
+                        self.assertEqual(checkout, git.call_args_list[0].args[0])
 
-                cases = (
-                    ("checkout root", [f"{checkout.parent}\n{qualified}\n"]),
-                    ("qualified Projects revision", [f"{checkout}\n{'0' * 40}\n"]),
-                    ("committed root gitlinks", [revision_output, tree_output.replace(next(iter(links.values())), "0" * 40)]),
-                    ("committed root gitlinks", [revision_output, tree_output.split("\0", 1)[1]]),
-                    ("every root submodule", [revision_output, tree_output, submodule_output.split("\n", 1)[1]]),
-                    ("every root submodule", [revision_output, tree_output, "+" + submodule_output[1:]]),
-                    ("every root submodule", [revision_output, tree_output, "-" + submodule_output[1:]]),
-                    ("skip-worktree or assume-unchanged", [*verified_checkouts, "S source\0"]),
-                    ("skip-worktree or assume-unchanged", [*verified_checkouts, "", "h source\0"]),
-                    ("clean qualified Projects checkout", [*verified_checkouts, *clean_indexes, " M source\n"]),
-                    ("clean qualified Projects checkout", [*verified_checkouts, *clean_indexes, "?? local\n"]),
-                )
-                for error, outputs in cases:
-                    with self.subTest(error=error, outputs=len(outputs)), mock.patch.object(
-                        GUARD, "_checkout_git", side_effect=outputs
-                    ), self.assertRaisesRegex(GUARD.GuardViolation, error):
-                        GUARD.validate_story_start("7.1", source_checkout=checkout)
-        with mock.patch.object(
-            GUARD, "_checkout_git", return_value=f"{PROJECT_ROOT}\n{'0' * 40}\n"
-        ) as git, self.assertRaisesRegex(GUARD.GuardViolation, "qualified Projects revision"):
-            GUARD.validate_story_start("7.1")
-        git.assert_called_once_with(PROJECT_ROOT, "rev-parse", "--show-toplevel", "HEAD")
+                    cases = (
+                        ("checkout root", [f"{checkout.parent}\n{qualified}\n"]),
+                        ("qualified Projects revision", [f"{checkout}\n{'0' * 40}\n"]),
+                        ("committed root gitlinks", [revision_output, tree_output.replace(next(iter(links.values())), "0" * 40)]),
+                        ("committed root gitlinks", [revision_output, tree_output.split("\0", 1)[1]]),
+                        ("every root submodule", [revision_output, tree_output, submodule_output.split("\n", 1)[1]]),
+                        ("every root submodule", [revision_output, tree_output, "+" + submodule_output[1:]]),
+                        ("every root submodule", [revision_output, tree_output, "-" + submodule_output[1:]]),
+                        ("skip-worktree or assume-unchanged", [*verified_checkouts, "S source\0"]),
+                        ("skip-worktree or assume-unchanged", [*verified_checkouts, "", "h source\0"]),
+                        ("clean qualified Projects checkout", [*verified_checkouts, *clean_indexes, " M source\n"]),
+                        ("clean qualified Projects checkout", [*verified_checkouts, *clean_indexes, "?? local\n"]),
+                    )
+                    for error, outputs in cases:
+                        with self.subTest(error=error, outputs=len(outputs)), mock.patch.object(
+                            GUARD, "_checkout_git", side_effect=outputs
+                        ), self.assertRaisesRegex(GUARD.GuardViolation, error):
+                            GUARD.validate_story_start("7.1", source_checkout=checkout)
+            with mock.patch.object(
+                GUARD, "_checkout_git", return_value=f"{PROJECT_ROOT}\n{'0' * 40}\n"
+            ) as git, self.assertRaisesRegex(GUARD.GuardViolation, "qualified Projects revision"):
+                GUARD.validate_story_start("7.1")
+            git.assert_called_once_with(PROJECT_ROOT, "rev-parse", "--show-toplevel", "HEAD")
+
+    def test_story_7_1_source_closure_requires_exact_receipt_and_keeps_downstream_closed(self) -> None:
+        index = self.index()
+        self.assertEqual("done", index["development_status"][GUARD.STORY_7_1_KEY])
+        self.assertEqual("in-progress", index["development_status"]["epic-7"])
+        self.assertEqual("backlog", index["development_status"]["7-2-update-project-setup-idempotently"])
+        with mock.patch.object(GUARD, "_load_v7_index", return_value=index):
+            self.assertEqual((6, 7, 8), GUARD.validate_index())
+
+        for label, mutate, error in (
+            ("missing closure ledger", lambda i: i.pop("story_7_1_source_closure"), "Story 7.1 source closure"),
+            ("wrong scope", lambda i: i["story_7_1_source_closure"].__setitem__("scope", "full-release"), "differs from the approved"),
+            ("wrong sha256", lambda i: i["story_7_1_source_closure"].__setitem__("sha256", "0" * 64), "differs from the approved"),
+            ("epic 7 closed", lambda i: i["development_status"].__setitem__("epic-7", "done"), "Epic 7 status must remain"),
+            ("story 7.1 in-progress", lambda i: i["development_status"].__setitem__(GUARD.STORY_7_1_KEY, "in-progress"), "requires v7 Story 7.1 done"),
+            ("story 7.2 opened", lambda i: i["development_status"].__setitem__("7-2-update-project-setup-idempotently", "ready-for-dev"), "exceed the open boundary"),
+            ("ready-for-dev with closure ledger", lambda i: i["development_status"].__setitem__(GUARD.STORY_7_1_KEY, "ready-for-dev"), "requires v7 Story 7.1 done"),
+        ):
+            with self.subTest(case=label):
+                mutated = copy.deepcopy(index)
+                mutate(mutated)
+                with mock.patch.object(GUARD, "_load_v7_index", return_value=mutated), self.assertRaisesRegex(
+                    GUARD.GuardViolation, error
+                ):
+                    GUARD.validate_index()
+
+        receipt_rel = GUARD.P2_ARTIFACTS_DIR / GUARD.STORY_7_1_SOURCE_CLOSURE_RECEIPT["path"]
+        tampered_path = self.workspace / receipt_rel
+        tampered_path.parent.mkdir(parents=True, exist_ok=True)
+        tampered_path.write_bytes((PROJECT_ROOT / receipt_rel).read_bytes() + b"\n")
+        with self.assertRaisesRegex(GUARD.GuardViolation, "SHA-256 differs"):
+            GUARD._validate_story_7_1_source_closure(index, self.workspace)
 
     def test_story_7_1_governed_disallows_prerequisite_overrides(self) -> None:
         for override in ({"deferred_work_path": self.workspace / "deferred"},

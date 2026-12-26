@@ -151,6 +151,10 @@ STORY_7_1_G6_MERGE_P1R = {
     "path": "evidence/epic7/7.1-p1r-source-only-ea27e0ac.json",
     "sha256": "74cc944acf4f26cfc45154217304ed74db0ab8a6a47cc7d32289f744d85d1fb8",
 }
+STORY_7_1_SOURCE_CLOSURE_RECEIPT = {
+    "path": "evidence/epic7/7.1-source-closure-receipt.json",
+    "sha256": "470c98360fa718c23093347603f6fbae75abcd142e99538d28148caaeab2f64a",
+}
 STORY_7_1_G6_SUCCESSOR_P1R_ROLES = (
     "eventStoreOwner",
     "buildsOwner",
@@ -455,7 +459,16 @@ def _validate_scheduling(
         expected[key] = status
     if "story_7_1_entry" in sprint:
         _validate_story_7_1_entry(sprint, production, deferred_work, workspace_root)
-        expected[STORY_7_1_KEY] = "ready-for-dev"
+        if v7 and production.get(STORY_7_1_KEY) == "done":
+            _validate_story_7_1_source_closure(sprint, workspace_root)
+            if production.get("epic-7") not in ("backlog", "in-progress"):
+                raise GuardViolation("Epic 7 status must remain backlog or in-progress after Story 7.1 source closure")
+            expected[STORY_7_1_KEY] = "done"
+            expected["epic-7"] = production["epic-7"]
+        else:
+            if "story_7_1_source_closure" in sprint:
+                raise GuardViolation("story_7_1_source_closure requires v7 Story 7.1 done")
+            expected[STORY_7_1_KEY] = "ready-for-dev"
     audit_status = production.get(STORY_8_1_KEY)
     if audit_status not in STORY_8_1_EPIC_STATUSES:
         raise GuardViolation("Story 8.1 exceeds its early development scheduling boundary")
@@ -1267,6 +1280,39 @@ def _validate_story_7_1_entry(
                 raise GuardViolation(f"{context} overlay archive differs from the approved overlay")
 
 
+def _validate_story_7_1_source_closure(
+    sprint: dict[str, Any], workspace_root: Path
+) -> None:
+    """Verify bounded SDK-writer source closure for Story 7.1 without relaxing release gates."""
+
+    context = "Story 7.1 source closure"
+    metadata = _mapping(sprint.get("story_7_1_source_closure"), context)
+    expected_record = (P2_ARTIFACTS_DIR / STORY_7_1_SOURCE_CLOSURE_RECEIPT["path"]).as_posix()
+    if metadata != {
+        "scope": "bounded-sdk-writer-source-slice",
+        "status": "done",
+        "record": expected_record,
+        "sha256": STORY_7_1_SOURCE_CLOSURE_RECEIPT["sha256"],
+    }:
+        raise GuardViolation(f"{context} ledger differs from the approved source-closure receipt")
+    artifacts_root = workspace_root.resolve() / P2_ARTIFACTS_DIR
+    raw = _read_digest_bound_artifact(STORY_7_1_SOURCE_CLOSURE_RECEIPT, artifacts_root, context)
+    try:
+        receipt = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_json_object)
+    except (UnicodeError, json.JSONDecodeError, GuardViolation) as error:
+        raise GuardViolation(f"{context} receipt is malformed: {error}") from error
+    receipt = _mapping(receipt, f"{context} receipt")
+    decision = _mapping(receipt.get("decision"), f"{context} receipt decision")
+    if (
+        receipt.get("schema") != "hexalith.projects.7-1-source-closure.v1"
+        or receipt.get("story") != "7.1"
+        or receipt.get("scope") != "bounded-sdk-writer-source-slice"
+        or decision.get("status") != "accepted"
+        or decision.get("approver") != STORY_7_1_ENTRY_APPROVER
+    ):
+        raise GuardViolation(f"{context} receipt lacks approved bounded source-closure acceptance")
+
+
 def _validate_read_dependencies(sprint: dict[str, Any], deferred_work: str) -> None:
     """Keep the Web consumer behind accepted reads and its ordinary prerequisites."""
 
@@ -1637,7 +1683,7 @@ def _validated_index_entries(
     )
     candidate = _validate_story_7_1_governed(sprint, record, workspace_root, v7=sprint_status_path is None)
     _validate_optional_readiness_metadata(sprint, record, governed_g6_accepted=candidate is not None)
-    if governed_checkout is not None:
+    if governed_checkout is not None and sprint["development_status"].get(STORY_7_1_KEY) == "ready-for-dev":
         if candidate is None:
             raise GuardViolation("governed Story 7.1 is gated pending matching G-6; isolated SDK-writer entry only")
         _validate_story_7_1_checkout(governed_checkout, candidate)

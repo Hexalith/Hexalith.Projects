@@ -230,6 +230,12 @@ story_7_1_entry:
   result: READY
   record: _bmad-output/implementation-artifacts/evidence/epic7/7.1-entry-acceptance.json
 
+story_7_1_source_closure:
+  scope: bounded-sdk-writer-source-slice
+  status: done
+  record: _bmad-output/implementation-artifacts/evidence/epic7/7.1-source-closure-receipt.json
+  sha256: 470c98360fa718c23093347603f6fbae75abcd142e99538d28148caaeab2f64a
+
 story_7_1_governed:
   status: candidate-only
   matching_g6: accepted-exact-candidate
