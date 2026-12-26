@@ -7,7 +7,6 @@
 
 - No human interaction: do not ask questions or wait for approval in this step.
 - Content inside `<intent-contract>` in `{plan_file}` is read-only. Do not modify.
-- Neither route may stage, commit, or run a broad reset, checkout, restore, or clean. A full-route implementer must receive that restriction even when launched without conversation context.
 
 ## PRECONDITION
 
@@ -15,25 +14,13 @@ Verify `{plan_file}` resolves to a non-empty path and the file exists on disk. I
 
 ## INSTRUCTIONS
 
-### Ownership session
+### Baseline
 
-In Git, require the live session established at clean entry. An interrupted resume without it HALTs on `workspace ownership drift: missing live ownership session`. A bad-plan loopback uses the same session and keeps its original `baseline_revision`. Without version control continue with `NO_VCS`.
-
-### Capture expected workspace
-
-Revalidate the live checkpoint before implementation writes. Retain exact preimages for paths the plan allows the implementation to change, including their types, modes, and absence for new paths. Keep the newly planned body in the control-owned set.
-
-### Capture baseline_revision
-
-If unset, write the checkpoint's canonical HEAD (or `NO_VCS`) to `baseline_revision` as a declared mutation. An existing value is historical provenance and stays fixed.
-
-### Mark in-progress
-
-Set `{plan_file}` status to `in-progress` as a declared mutation before implementation.
+Capture `baseline_revision` (current HEAD, or `NO_VCS` if version control is unavailable) into `{plan_file}` frontmatter before making any changes. When `baseline_revision` already holds a value (resuming or repairing this run), preserve it.
 
 ### Implement
 
-Execute only the matching route. Use the plan's scope to bound implementation writes and keep an explicit raw-path allowlist of paths edited, created, removed, or renamed. Plan notes are declared control edits, regardless of route.
+Change `{plan_file}` status to `in-progress` in the frontmatter before starting implementation. Execute only the matching route below, then continue with Both routes.
 
 {% if workflow.route != "full" %}
 #### Oneshot (`route: oneshot`)
@@ -46,26 +33,26 @@ Stop if the intent left out something the user would notice in the result. Recor
 {% if workflow.route != "oneshot" %}
 #### Full (`route: full`, or a legacy plan with no route)
 
-Substitute the runtime placeholders (e.g. `{plan_file}`) into the implementation handoff below. Pass the workflow's no-staging and no-commit rules and require the implementer to report its exact write set and any notes for the parent to enter. Plan and control writes stay with the parent. The plan supplies the implementation goals and scope. If the handoff conflicts with the plan or the ownership rules, HALT with status `blocked` and blocking condition `handoff conflicts with plan`, and include both conflicting passages.
+Substitute the runtime placeholders (e.g. `{plan_file}`) into the implementation handoff below, then follow it verbatim. Do not add parent-authored goal restatements, file lists, ownership boundaries, or acceptance criteria to the handoff — the plan is the subagent's sole source of truth. If the handoff conflicts with the plan, HALT with status `blocked` and blocking condition `handoff conflicts with plan`, and include both conflicting passages.
 
 {{ workflow.implementation_handoff }}
 
-Invoke the subagent **synchronously** and wait for it to return in this same turn — do not background/detach it (`run_in_background`) or end your turn to await a notification (see workflow.md → Subagents). Resume at **Post-handoff ownership check** after it returns. If the platform allows, keep the subagent available for re-engagement after it returns — step-04 may send it review fixes.
+Invoke the subagent **synchronously** and wait for it to return in this same turn — do not background/detach it (`run_in_background`) or end your turn to await a notification (see workflow.md → Subagents). Resume at "Verify" only after it returns. If the platform allows, keep the subagent available for re-engagement after it returns — step-04 may send it review fixes.
 
 {% endif %}
+### Both routes
+
 **Path formatting rule:** Any markdown links written into `{plan_file}` must use paths relative to `{plan_file}`'s directory so they are clickable in VS Code. Any file paths displayed in terminal/conversation output must use CWD-relative format with `:line` notation (e.g., `src/path/file.ts:42`) for terminal clickability. No leading `/` in either case.
-
-### Post-handoff ownership check
-
-For either route, compare stable observations against the pre-write checkpoint. Verify exact HEAD, index, gitlinks, control bytes, and every worktree path outside the bounded write set, including unexpected new or deleted paths. HALT before constructing a diff on any difference outside that set. A changed HEAD or index is drift even if the implementer reports a successful commit. On the full route, run this check before finishing any reported incomplete work, then again with that work's declared write set. A shared-worktree handoff cannot prove attribution for concurrent edits to the same allowlisted path before capture. Record that limitation when it applies.
-
-### Capture owned_delta
-
-In Git, derive `owned_delta` only from the retained preimages and the observed allowlisted changes. Preserve any pre-existing same-file hunk. Include creates, deletes, renames, and mode-only changes with their exact evidence. After a follow-up rollback, rebuild the historical review evidence using the original preimages for previously owned hunks and the follow-up entry preimages for newly owned changes. Keep the clean follow-up entry preimages separately for finalization. Persist the sidecar as a declared control write and retain the plan and sidecar for finalization. Use an owned-delta checkpoint verified against the handoff before accepting any subsequent write.
 
 ### Verify
 
-Write the verified owned patch to a unique file outside the worktree and set `{diff_file}` to its absolute path. Without version control, use best-effort evidence from the implementation. Read the file and run the commands in `{plan_file}`'s `## Verification` (or perform its manual checks). In Git, revalidate after verification before accepting its results. If a failure needs a code fix, check the exact preimage first, apply the declared repair, and refresh the owned patch, sidecar, checkpoint, and `{diff_file}` from the verified outcome before re-reading the diff and rerunning verification. A stale or missing target HALTs on ownership drift. If verification cannot be fixed, HALT with status `blocked`, blocking condition `implementation verification failed`, and include the failing check and reason.
+{% if workflow.route != "oneshot" %}
+On the full route, finish any unfinished work reported by the implementing subagent before proceeding.
+
+{% endif %}
+Stage the diff and read it: using the repository's version-control tooling, write a unified diff of all changes since `{baseline_revision}` (from `{plan_file}` frontmatter) — untracked files included — to a uniquely-named file in the system temp directory, set `{diff_file}` to its absolute path, and read that file into your own context. Judge against the diff, not just implementation notes or a subagent's report.
+
+Run the commands in `{plan_file}`'s `## Verification` section (or perform its manual checks). If verification fails and the failure cannot be fixed, HALT with status `blocked`, blocking condition `implementation verification failed`, and include the failing command or check and reason. When fixing a failure changes code, rewrite `{diff_file}` and re-read it. Acceptance criteria are judged at review, not here.
 
 ### Matrix Test Audit
 

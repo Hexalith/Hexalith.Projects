@@ -3,7 +3,6 @@
 ## RULES
 
 - No human interaction: do not ask questions or wait for approval in this step.
-- In Git, require the live ownership checkpoint from step 01. Planning, plan repair, and ready-for-dev status are declared mutations of `{plan_file}`. Record its exact bytes as control-owned, including a plan created during this invocation.
 
 ## INSTRUCTIONS
 

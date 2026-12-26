@@ -11,21 +11,10 @@
 
 - No human interaction: do not ask questions or wait for approval in this step.
 - All review subagents must run at the same model capability as the current session.
-- Review lenses are read-only. In a shared worktree, stage only through the private-index finalization below. Do not use `git add -A`, `git add --all`, broad reset, checkout, restore, or `git clean`.
 
 ## INSTRUCTIONS
 
-### Ownership gate
-
-Before any review-status change or diff construction, revalidate exact HEAD, index, worktree, path inventory, gitlinks, control bytes, and owned hunks. In Git, an interrupted review without this invocation's `live_ownership_session` HALTs with `workspace ownership drift: missing live ownership session`.
-
-- **Live implementation or loopback:** use the verified `owned_delta` and current live checkpoint.
-- **Committed `built` or `done` follow-up:** require step 01's clean follow-up capture and retain its exact entry preimages, the original plan status, and `baseline_revision`. Load the sidecar, validate its patch digest, and require complete mode, rename, path/type, and preimage evidence. Missing, corrupt, or mismatching evidence is ownership drift. Never reconstruct ownership from a file list or a range of commits since the historical base. After validation, reset `review_loop_iteration` to `0` as a declared mutation.
-- **No version control:** use best-effort change evidence and skip Git staging, rollback, and commit.
-
-### Mark in-review
-
-Change `{plan_file}` status to `in-review` and apply the following frontmatter writes as a `declared_mutation`.
+Change `{plan_file}` status to `in-review` in the frontmatter before continuing.
 
 {% if workflow.review == "none" %}
 Write `review: none`, `review_source: pinned`, and `lenses_ran: []` to `{plan_file}` frontmatter.
@@ -40,9 +29,9 @@ Write `review` to `{plan_file}` frontmatter from its `route`: `quick` when `rout
 {% endif %}
 {% if review != "none" %}
 
-### Stage the owned diff
+### Stage the Diff
 
-In Git, revalidate the checkpoint and write `{diff_file}` from the persisted, digest-checked `owned_delta` with its path/type evidence. Use the existing temporary file or create a unique one outside the worktree. Without version control, use best-effort change evidence. Pass the file path to review lenses and keep the diff text out of their prompts.
+Read `{baseline_revision}` from `{plan_file}` frontmatter. If `{baseline_revision}` is missing or `NO_VCS`, use best effort to determine what changed. Otherwise use the repository's version-control tooling to rewrite `{diff_file}` — the temp file staged in step-03, or a uniquely-named file in the system temp directory when this run has none — with a unified diff of all changes since `{baseline_revision}`, untracked files included. The review lenses read that file; the diff text is never pasted into their prompts.
 
 Set `{claims_file}` = `{plan_file}`. The plan is the change's own account of itself. It goes to the edge-case lens as a path, read only after its own tracing, and to the Quick lens for its acceptance criteria; no other lens sees it.
 
@@ -72,7 +61,7 @@ The launch paragraph above applies to the set the mapping selects: read `route` 
 {{ workflow.thorough_lenses }}
 {% endif %}
 
-After the lenses finish, revalidate the checkpoint and write `lenses_ran` — the ids launched, in launch order — to `{plan_file}` frontmatter as a declared mutation.
+Write `lenses_ran` — the ids launched, in launch order — to `{plan_file}` frontmatter.
 
 ### Classify
 
@@ -107,23 +96,18 @@ After the lenses finish, revalidate the checkpoint and write `lenses_ran` — th
    - **patch** — caused by the change; its smallest fix is trivial, adds no public surface, and guards no state you did not demonstrate. Just part of the diff. A finding whose smallest fix fails any of those conditions routes to intent_gap when the plan does not settle that fix, otherwise to bad_plan.
    - **defer** — pre-existing issue not caused by this change; or an entry whose members are all `maybe-false` and the claim, if true, would be `medium` or `high` — record that severity marked unverified, plus what would settle it (if it would only be `low`, reject it with the same note); or any entry whose fix edits agent-context files (CLAUDE.md, AGENTS.md, rules, etc).
 
-### Restore or repair
-
-Prepare one row per finding in lens report order, including all members of grouped entries. Use this format:
+4. Append a new entry to the `## Review Triage Log` section in `{plan_file}`, in this format:
    ```markdown
    ### {date} — Review pass
    - verdicts: <total> findings — high <N>, medium <N>, low <N>, false <N>, maybe-false <N>
    - findings:
      - `[verdict]` `[intent_gap|bad_plan|patch|defer|reject]` <finding summary> — <evidence: the refutation for false, what would settle it for maybe-false, the action taken for patches, why a rejected low was not worth fixing>
    ```
-
-`<total>` must equal the number of findings reported. Append exactly one entry per pass as a declared mutation after the branch outcome is known (including deferral or non-convergence). On ownership drift, take the no-mutation HALT path without appending.
-
-Process `intent_gap` first, else `bad_plan`, else `patch` and `defer`. Revalidate before any restoration or repair. A failed reverse preflight must leave index and worktree unchanged.
-
-- **intent_gap** — Preflight restoration first. Save the verified owned patch beside `{plan_file}` (replace `.md` with `.patch`) as a declared control write and preserve it during restoration. Reverse only owned implementation changes, record the outcome and patch path in the triage log, then HALT with status `blocked`, blocking condition `intent gap`, and the unresolved questions. Without Git, preserve the available evidence and halt without rollback.
-- **bad_plan** — Preflight restoration first. Increment `review_loop_iteration` (missing means `0`) as a declared mutation. If it exceeds 5, log the outcome and HALT with status `blocked` and blocking condition `review repair loop exceeded 5 iterations (non-convergence)`. Otherwise, extract KEEP instructions and reverse only owned implementation changes. Respect prior entries in `## Plan Change Log` and amend only the root-cause sections outside `<intent-contract>`. Record the finding, amendment, state avoided, and KEEP instructions as declared plan changes. Log the outcome, then follow `{{ rendered("step-03-implement.md") }}` with the live checkpoint and original baseline. Without Git, halt with the findings if safe re-derivation requires rollback.
-- **patch** — Check the owned target's exact preimage and declare the paths and permitted hunks before writing or re-engaging an implementer. HALT with `workspace ownership drift: stale repair preimage` if a target is missing or stale, with no write and no checkpoint refresh. Apply the same no-staging and no-commit constraints as step 03.
+   One row per finding from every lens, in the order the lenses reported them; `<total>` must equal the number of findings the lenses reported — a finding missing from the log is a triage failure. Members of a grouped entry keep their own rows and share the route.
+5. Process entries in cascading order. If intent_gap exists, lower entries are moot; follow the intent_gap branch below. If bad_plan exists, lower entries are moot since code will be re-derived. If neither exists, process patch and defer normally. Before each bad_plan loopback, read `{plan_file}` frontmatter `review_loop_iteration` (missing means `0`), increment it by 1, and write it back. If it exceeds 5, append the triage-log entry for this pass, then HALT with status `blocked` and blocking condition `review repair loop exceeded 5 iterations (non-convergence)`.
+   - **intent_gap** — Root cause is inside `<intent-contract>`. Save the attempted change as a patch file beside `{plan_file}`, named after it with `.patch` for `.md`, and reference it from the triage-log entry, then revert code changes. Append the triage-log entry for this pass, then HALT with status `blocked`, blocking condition `intent gap`, and include the unresolved questions and the saved patch path.
+   - **bad_plan** — Root cause is outside `<intent-contract>`. Do not modify content inside `<intent-contract>`. Before reverting code: extract KEEP instructions for positive preservation (what worked well and must survive re-derivation). Revert code changes. Read the `## Plan Change Log` in `{plan_file}` and strictly respect all logged constraints when amending the sections outside `<intent-contract>` that contain the root cause. Append a new change-log entry recording: the triggering finding, what was amended, the known-bad state avoided, and the KEEP instructions. Append the triage-log entry for this pass, recording in each bad_plan row the amendment it triggered. Read fully and follow `{{ rendered("step-03-implement.md") }}` to re-derive the code, then this step will run again.
+   - **patch** — Auto-fix. These are the only findings that survive loopbacks.
 {% if workflow.route == "oneshot" %}
      Apply the patches yourself.
 {% else %}
@@ -147,8 +131,8 @@ Process `intent_gap` first, else `bad_plan`, else `patch` and `defer`. Revalidat
      On oneshot, or if the full-route subagent cannot be continued, apply the patches yourself.
   {% endif %}
 {% endif %}
-     Verify that the repair changed only its declared hunks. Refresh the owned patch, sidecar, checkpoint, and `{diff_file}` from that verified repair. Rerun the plan's verification and revalidate the workspace. If verification fails and cannot be fixed, record the outcome and HALT with status `blocked` and blocking condition `patch verification failed`. Record the applied fix on each patched row.
-- **defer** — Update the single `deferred` list in `{plan_file}` frontmatter as a declared mutation. If the field is absent (including on plans created before this field existed), add it once as an empty list. If it is `deferred: []`, replace that empty value when adding the first item; otherwise append to the existing list. Preserve every existing item, do not look for duplicates, and never add a second `deferred:` key. Serialize free-form values as YAML block scalars so characters such as `:`, `#`, quotes, and line breaks remain data. Each item uses this shape:
+     Then re-run the commands in `{plan_file}`'s `## Verification` section (or perform its manual checks); if verification fails and the failure cannot be fixed, HALT with status `blocked` and blocking condition `patch verification failed`. Rewrite `{diff_file}` so it reflects the patched tree. Append the triage-log entry for this pass, recording in each patched row the fix applied.
+   - **defer** — Update the single `deferred` list in `{plan_file}` frontmatter. If the field is absent (including on plans created before this field existed), add it once as an empty list. If it is `deferred: []`, replace that empty value when adding the first item; otherwise append to the existing list. Preserve every existing item, do not look for duplicates, and never add a second `deferred:` key. Serialize free-form values as YAML block scalars so characters such as `:`, `#`, quotes, and line breaks remain data. Each item uses this shape:
      ```yaml
      deferred:
        - summary: >-
@@ -160,17 +144,11 @@ Process `intent_gap` first, else `bad_plan`, else `patch` and `defer`. Revalidat
          severity: medium # optional — high | medium | low; for a maybe-false entry, its if-true grade plus " (unverified)"
      ```
      After all appends, parse the complete frontmatter as YAML and verify that `deferred` is one list containing every prior item plus the new items with their intended text. Repair serialization errors before continuing.
-
-**Restoration rules**
-
-1. Revalidate exact current identities and reverse-check the verified patch before applying it. On overlap, identity mismatch, or any failed check, HALT with `workspace ownership drift: reverse preflight`. Treat a reversal as one checked operation. If applying it fails, restore its precise pre-operation bytes.
-2. In a shared worktree, reverse only implementation-owned hunks, creates, and deletes. An owned untracked path may be removed only when its type and bytes still match. Preserve the plan, sidecar, patch, ledger, index, and all unrelated bytes.
-3. Use a whole-worktree restore only in an exclusive isolated worktree under a continuously held OS lease (`flock` on a lock file that names the exact worktree). A worktree listing proves no lease. Keep control evidence outside the restored state and snapshot the index and worktree before mutation so they can be reinstated byte for byte on failure. If the lease, preflight, or exact rollback cannot be proved, HALT on ownership drift. After a successful restore, verify only the declared reversal took effect before replacing the checkpoint.
 {% endif %}
 
-### Finalize
+## Finalize
 
-Revalidate ownership even when review was skipped. The final status is `built`, or `done` if this was a follow-up of a plan that entered as `done`. Write the final plan fields and result as declared mutations.
+The final status is `built`, or `done` on a follow-up pass of a plan that was `done`.
 
 If `{plan_file}` has `## Tasks & Acceptance`, tick `- [x]` every completed execution task (keep existing `[x]` ticks); leave only unfinished tasks `[ ]` and name them under residual risks.
 
@@ -199,8 +177,7 @@ If version control is unavailable, proceed to HALT.
 
 If version control is available:
 
-1. Revalidate the live checkpoint immediately before staging. Seed a private index from the checkpoint's current HEAD. Stage exactly the pending owned hunks using their captured modes and types plus the exact control-owned plan, sidecar, and any other declared control edits. Include the same-run plan even if untracked. On follow-up, the historical patch is review evidence. Derive the pending implementation patch against the retained clean follow-up entry preimages, including the net effect of any authorized historical-hunk reversal and re-derivation. That comparison retains a deletion or other change left by a loopback even when step 03 made no additional edit to that path. If an owned patch cannot be applied without taking unowned bytes, HALT on ownership drift.
-2. Check the private staged diff against the permitted commit contents. If it is empty, proceed to verification without a commit. Otherwise, commit once from that index with normal commit validation. Before updating the shared index, confirm the expected HEAD transition and that the shared index and unrelated workspace state stayed exact. Sync only the committed owned paths to the new HEAD, removing deleted paths from the shared index and retaining unrelated staged entries. Do not push.
-3. Verify that every pending owned hunk and exact control-owned artifact was committed, that no owned changes remain uncommitted, and that unrelated staged entries and worktree bytes survived. On mismatch use the ownership-drift HALT path.
+1. Commit any reviewed-diff files that remain uncommitted, including `{plan_file}` when it is tracked in that working copy. Keep commits already created during this run. Verify every reviewed-diff file appears in the change set after `{baseline_revision}` and none remains uncommitted. Do not push.
+2. Verify the version-controlled working copy is clean. Otherwise HALT with status `blocked` and blocking condition `finalization left repository dirty`.
 
 HALT with the final status.
