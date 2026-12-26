@@ -2073,8 +2073,8 @@ archived: 2026-12-03
 ## Deferred from: Story 7.2 isolated SDK review
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`
-  summary: Qualify the governed Setup task against owner-supported atomic admission, append fencing and current delegated authority.
-  evidence: The isolated batch guards task generation and Project version after rechecks, but task admission and independent Folder/Conversations authority cannot share a cross-owner CAS here. Require published bounded append participants and accepted G-1/G-2 proof before deployment. Review L1-BH-2, L1-BH-3, L1-EC-3, L1-EC-7 and L1-EC-8.
+  summary: Qualify the governed Setup task against EventStore's three AD-12 Durable Task primitives and task-backed sibling authorization.
+  evidence: The isolated batch guards task generation and Project version after rechecks using test-only `ProjectSetupTaskStore` and `ProjectSetupCommitFence`/`ProjectSetupCommitEffect` read-model stream rewrites. Reconciled on 2026-12-26 by `docs/adr/durable-task-commit-boundary.md` (commit `8181f13c`): cross-service 2PC / cross-owner CAS is explicitly rejected per AD-12. Projects' `completionRead` seam landed in `3fce28a9` (`spec-setup-completion-read.md`) and active `"Open"` Conversations lifecycle enforcement landed in `8181f13c`. Remaining governed qualification requires EventStore's three minimal primitives (bounded private intent on `DurableTaskAdmissionState` CAS, `ExpiresAt > now` lease-expiry enforcement, bounded O(1) `{taskId}/step/{number}` expected-version submit + `Committed | Absent | Rejected | Unresolved` lookup), task-backed original-actor `Allowed | Denied | Unavailable` pre-commit checks at Folders and Conversations, and Platform/Builds `durable-story-7-2` runner enrollment with matching G-6 proof before deployment. Review L1-BH-2, L1-BH-3, L1-EC-3, L1-EC-7 and L1-EC-8 (reconciled to AD-12 in `docs/adr/durable-task-commit-boundary.md` and `evidence/epic7/7.2-governed-qualification-preflight.md`).
   status: open
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md`

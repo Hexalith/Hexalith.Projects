@@ -48,6 +48,7 @@ slug = "epic-users-complete-durable-project-decisions-and-recover-them"
 title = "Users Complete Durable Project Decisions and Recover Them"
 description = "Run Projects-owned writes as platform Durable Tasks with explicit confirmation, restart recovery, owner receipts and a single fenced writer cutover."
 covers = ["R1", "R3", "R4", "R6", "R7", "R8", "R9", "R10", "R11", "R14", "R15", "R19", "R23", "R25", "R26", "R27", "R30", "R34", "R36"]
+after = [{ epic = 6, needs = "accepted supported-read cutover baseline (Story 6.7)" }]
 
 [[epic]]
 id = 8
@@ -55,3 +56,7 @@ slug = "epic-operators-run-projects-safely-and-release-owners-decide-from-eviden
 title = "Operators Run Projects Safely and Release Owners Decide from Evidence"
 description = "Establish bounded operator diagnostics and current surface behavior. Then qualify packages, authenticated isolation, accessibility, performance, resilience, deployment, rollback and stakeholder acceptance."
 covers = ["R21", "R22", "R24", "R26", "R27", "R28", "R29", "R30", "R31", "R32", "R33", "R34", "R35", "R36", "R37"]
+after = [
+  { epic = 6, needs = "split UI contracts boundary (Story 6.8)" },
+  { epic = 7, needs = "legacy and interrupted workflow reconciliation (Story 7.15)" },
+]
