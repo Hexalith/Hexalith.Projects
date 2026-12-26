@@ -16,10 +16,19 @@ using Microsoft.AspNetCore.Http;
 public sealed class ProjectConversationMembershipDirectory(IConversationClient? direct,
     Func<DelegatedOwnerQueryClient> delegated, IHttpContextAccessor accessor) : IProjectConversationMembershipDirectory
 {
+    private const string ActiveLifecycleState = "Open";
+
     /// <inheritdoc/>
     public async Task<bool> IsCurrentMemberAsync(string tenantId, string projectId, string conversationId,
         string originalActorId, string correlationId, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(tenantId) || string.IsNullOrWhiteSpace(projectId)
+            || string.IsNullOrWhiteSpace(conversationId) || string.IsNullOrWhiteSpace(originalActorId))
+        {
+            return false;
+        }
+
         try
         {
             ConversationDetailResult? detail;
@@ -45,6 +54,7 @@ public sealed class ProjectConversationMembershipDirectory(IConversationClient? 
             return detail is { FreshnessState: var state, Details: { } value }
                 && detail.ReadPurpose == GetConversationQuery.NativeMembershipPurpose
                 && state == ProjectionTrustState.Current && value.Freshness.FreshnessState == ProjectionTrustState.Current
+                && string.Equals(value.LifecycleState, ActiveLifecycleState, StringComparison.Ordinal)
                 && value.TenantId.Value == tenantId && value.ConversationId.Value == conversationId
                 && value.ProjectId?.Value == projectId;
         }
