@@ -24,6 +24,9 @@ public sealed class ProjectsAuthenticationOptions
     /// <summary>Gets the audience required in validated access tokens.</summary>
     public string? Audience { get; init; }
 
+    /// <summary>Gets the optional narrower asymmetric OIDC signing algorithm allowlist.</summary>
+    public string[]? AllowedAlgorithms { get; init; }
+
     /// <summary>Gets a value indicating whether OIDC metadata may be fetched without HTTPS.</summary>
     public bool RequireHttpsMetadata { get; init; } = true;
 

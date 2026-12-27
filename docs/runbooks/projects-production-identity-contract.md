@@ -11,8 +11,11 @@ Authentication__JwtBearer__RequireHttpsMetadata=true
 ```
 
 The SDK-hosted Projects executable requires authenticated callers in every
-environment and rejects the anonymous Development setting. Production requires
-asymmetric signing and deployment-managed credentials.
+environment and rejects the anonymous Development setting. Use deployment-managed
+credentials in Production. Projects registers the EventStore human bearer profile.
+The shared JWT inventory checks the effective scheme at startup and again on
+readiness probes. Projects checks the validated identity before EventStore
+normalizes the claims.
 
 The Projects host validates the exact configured issuer, audience, token lifetime,
 signature, and HTTPS metadata before serving protected routes. Discovery metadata
@@ -20,12 +23,15 @@ cannot add another accepted issuer, and audience comparison is case-sensitive an
 preserves trailing slashes. Every bearer token must have one nonblank string `sub`;
 a supplied name-identifier alias must equal that subject. Malformed array-shaped
 tenant or permission claims grant no evidence, including null or nonstring array
-members and unsupported object values. Outside Development, tokens must be signed
+members and unsupported object values. In every environment, OIDC tokens must be signed
 with RSA (`RS256`, `RS384`, `RS512`), RSA-PSS (`PS256`, `PS384`, `PS512`), or
 ECDSA (`ES256`, `ES384`, `ES512`); HMAC and unsigned tokens are rejected even
-when discovery metadata contains a matching key. Authentication challenges omit
-token-validation details outside Development. Existing authorization gates
-continue to enforce the `projects:*` action claims and safe-denial behavior.
+when discovery metadata contains a matching key. You can restrict this set with
+`Authentication:JwtBearer:AllowedAlgorithms`. Use a single exact `Audience` and
+omit surrounding whitespace from authority, issuer and audience values.
+Authentication challenges omit token-validation details outside Development.
+Existing authorization gates continue to enforce the `projects:*` action claims
+and safe-denial behavior.
 HTTP-derived Projects tenant, actor and permission evidence comes only from the
 primary authenticated identity, matching the claims transformer. The callback
 envelope binding derives workload, delegation, scopes and audience from that same
@@ -42,10 +48,13 @@ platform helper or bearer authentication fails. Absent or blank optional
 `act` remains unknown and does not independently deny the request. Projects
 uses the platform helper without recreating its parser or synthesizing claims.
 
-The JWT parser uses the final member when a raw payload repeats a claim name,
-as permitted by [RFC 7519 section 4](https://www.rfc-editor.org/rfc/rfc7519#section-4).
-Projects and EventStore consume that same decoded identity; Projects does not
-introduce a different raw-member or delegation mapping policy.
+Use unique JWT claim names. Send permissions in one `permissions` or
+`eventstore:permission` member, with a string array for multiple permissions.
+Projects rejects mixed or repeated permission members before normalization can
+combine them. Use canonical lowercase tenant IDs. Conflicting tenant evidence
+cannot become a valid selection through normalization. If you emit
+`global_admin`, encode it as a JSON boolean. The shared human profile rejects a
+string value.
 
 Projects forwards the original bearer token unchanged to EventStore. Deployment
 owners must ensure that token satisfies both hosts' exact audience contracts,

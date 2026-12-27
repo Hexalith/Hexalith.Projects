@@ -71,6 +71,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
     private const string Audience = "configured-read-audience";
     /// <summary>The fresh host channel for native runs and the existing local channel for read tests.</summary>
     internal static readonly string Channel = Environment.GetEnvironmentVariable("DW48_CHANNEL") ?? "story61-owned-local-channel";
+    private static readonly RsaSecurityKey HumanSigningKey = new(RSA.Create(2048));
     private static readonly string SigningKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
     /// <summary>Uses the SDK's actual named query client while preserving fixture discovery and workload signing.</summary>
@@ -455,11 +456,21 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["APP_API_TOKEN"] = Channel, ["Authentication:JwtBearer:Issuer"] = Issuer,
-            ["Authentication:JwtBearer:Audience"] = Audience, ["Authentication:JwtBearer:SigningKey"] = SigningKey,
-            ["Authentication:JwtBearer:AllowedAlgorithms:0"] = "HS256", ["Authentication:JwtBearer:RequireHttpsMetadata"] = "false",
+            ["Authentication:JwtBearer:Audience"] = Audience, ["Authentication:JwtBearer:Authority"] = Issuer,
+            ["Authentication:JwtBearer:AllowedAlgorithms:0"] = "RS256",
+            ["Authentication:WorkloadJwtBearer:Issuer"] = Issuer, ["Authentication:WorkloadJwtBearer:Audience"] = workload,
+            ["Authentication:WorkloadJwtBearer:SigningKey"] = SigningKey,
+            ["Authentication:WorkloadJwtBearer:AllowedAlgorithms:0"] = "HS256",
+            ["Authentication:WorkloadJwtBearer:RequireHttpsMetadata"] = "false",
             ["Authentication:WorkloadIssuer:Workload"] = workload,
         });
         builder.Logging.ClearProviders();
+        builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+        {
+            var configuration = new Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration { Issuer = Issuer };
+            configuration.SigningKeys.Add(new RsaSecurityKey(HumanSigningKey.Rsa.ExportParameters(false)));
+            options.ConfigurationManager = new Microsoft.IdentityModel.Protocols.StaticConfigurationManager<Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration>(configuration);
+        });
         if (!routes.NativeOwner) builder.Logging.AddConsole().SetMinimumLevel(LogLevel.Error);
         builder.ConfigureOpenTelemetry();
         if (routes.NativeOwner) builder.Logging.ClearProviders();
@@ -479,13 +490,6 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
     {
         var builder = Builder("projects", http, grpc, routes, observer);
         builder.Configuration["Authentication:BoundStreamRead:PrivateKey"] = Convert.ToBase64String(key.ExportPkcs8PrivateKey());
-        builder.Configuration["Authentication:JwtBearer:Authority"] = Issuer;
-        builder.Configuration["Authentication:JwtBearer:SigningKey"] = null;
-        builder.Configuration["Authentication:WorkloadJwtBearer:Issuer"] = Issuer;
-        builder.Configuration["Authentication:WorkloadJwtBearer:Audience"] = "projects";
-        builder.Configuration["Authentication:WorkloadJwtBearer:SigningKey"] = SigningKey;
-        builder.Configuration["Authentication:WorkloadJwtBearer:AllowedAlgorithms:0"] = "HS256";
-        builder.Configuration["Authentication:WorkloadJwtBearer:RequireHttpsMetadata"] = "false";
         builder.AddProjectsDomainService();
         if (routes.NativeOwner)
         {
@@ -497,12 +501,6 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         else
             ProjectHostAuthorizationFixture.Add(builder.Services, authorizedTenants, ProjectAuthorizationGate.ReadProjectAction,
                 ProjectAuthorizationGate.ListProjectsAction);
-        builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
-        {
-            var configuration = new Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration { Issuer = Issuer };
-            configuration.SigningKeys.Add(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)));
-            options.ConfigurationManager = new Microsoft.IdentityModel.Protocols.StaticConfigurationManager<Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration>(configuration);
-        });
         GatewayFixtureCatalogComposition.AddProjectsReceiver(builder, catalogTenant, includeAdvisoryQueries: true,
             () => new GatewayFixtureLoopbackHandler(routes), nativeOwner: routes.NativeOwner);
         GatewayFixtureOwnerHttpClients.Configure(builder.Services, () => new GatewayFixtureLoopbackHandler(routes));
@@ -569,7 +567,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         builder.Services.AddConversationQueries(_ => { });
         builder.Services.AddScoped<IDomainQueryHandler, GetConversationDomainQueryHandler>();
         builder.Services.AddSingleton<IDomainQueryHandler, GetConversationAdvisoryMetadataDomainQueryHandler>();
-        AddCutoverHumanAuthentication(builder);
+        builder.Services.AddEventStoreHumanBearer();
         builder.Services.AddAuthentication().AddEventStoreWorkloadScheme(EventStoreWorkloadAuthenticationDefaults.WorkloadScheme, "Authentication:Workload",
             (options, _) => { options.Audience = "conversations"; options.AllowedCallers.Add("eventstore"); });
         builder.Services.AddEventStoreWorkloadPolicies(EventStoreWorkloadAuthenticationDefaults.WorkloadScheme,
@@ -610,12 +608,8 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:8"] = GetProjectTaskStatusQuery.QueryType;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:9"] = ListProjectsV2Query.QueryType;
         if (routes.NativeOwner) return await StartNativeGatewayAsync(builder, routes).ConfigureAwait(false);
-        builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
-        {
-            options.MapInboundClaims = false;
-            options.TokenValidationParameters = new() { ValidateIssuer = true, ValidIssuer = Issuer, ValidateAudience = true, ValidAudience = Audience,
-                ValidateLifetime = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)) };
-        }).AddEventStoreWorkloadScheme(DaprInternalAuthenticationOptions.SchemeName, "Authentication:DaprInternal",
+        builder.Services.AddEventStoreHumanBearer();
+        builder.Services.AddAuthentication().AddEventStoreWorkloadScheme(DaprInternalAuthenticationOptions.SchemeName, "Authentication:DaprInternal",
             (options, _) => { options.Audience = "eventstore"; options.AllowedCallers.Add("projects"); });
         builder.Services.AddEventStoreWorkloadPolicies(DaprInternalAuthenticationOptions.SchemeName, [EventStoreWorkloadOperations.GatewayOwnerAuthorityQuery]);
         builder.Services.Configure<Microsoft.AspNetCore.Authorization.AuthorizationOptions>(options =>
@@ -674,7 +668,7 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         var handler = new JwtSecurityTokenHandler(); handler.OutboundClaimTypeMap.Clear();
         return handler.CreateEncodedJwt(new SecurityTokenDescriptor { Issuer = Issuer, Audience = Audience,
             NotBefore = DateTime.UtcNow.AddSeconds(-1), Expires = DateTime.UtcNow.AddMinutes(5), Subject = new ClaimsIdentity(claims),
-            SigningCredentials = new(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)), SecurityAlgorithms.HmacSha256) });
+            SigningCredentials = new(HumanSigningKey, SecurityAlgorithms.RsaSha256) });
     }
 
     private static async Task<T> ReadAsync<T>(HttpClient client, SubmitQueryRequest query)

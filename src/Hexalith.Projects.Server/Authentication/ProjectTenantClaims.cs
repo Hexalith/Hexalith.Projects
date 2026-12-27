@@ -33,6 +33,14 @@ internal static class ProjectTenantClaims
     /// <summary>Retains malformed Tenant evidence that JWT claim materialization can omit.</summary>
     internal static void PreserveMalformedJwtClaims(ClaimsIdentity identity, JsonElement payload)
     {
+        // A union of normalized memberships must never repair an ambiguous or conflicting selection.
+        string? selected = Resolve(identity);
+        if (selected is null || selected != selected.ToLowerInvariant())
+        {
+            identity.AddClaim(new Claim(MalformedTenantClaimType, string.Empty));
+            return;
+        }
+
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
         foreach (JsonProperty property in payload.EnumerateObject())
         {

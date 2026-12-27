@@ -151,7 +151,7 @@ internal sealed class ProjectReadAuthorityFixture : IAsyncDisposable
             new("eventstore:permission", "read_metadata"), new("eventstore:permission", ProjectAuthorizationGate.ReadProjectAction),
             new("eventstore:permission", ProjectAuthorizationGate.ListProjectsAction)];
         if (inspection) claims.Add(new("eventstore:permission", ProjectReadQueryExecutor.InspectionPermission));
-        if (globalAdminClaim) claims.Add(new("global_admin", "true"));
+        if (globalAdminClaim) claims.Add(new("global_admin", "true", ClaimValueTypes.Boolean));
         var handler = new JwtSecurityTokenHandler(); handler.OutboundClaimTypeMap.Clear();
         return handler.CreateEncodedJwt(new SecurityTokenDescriptor { Issuer = UserIssuer, Audience = UserAudience,
             NotBefore = DateTime.UtcNow.AddSeconds(-1), Expires = DateTime.UtcNow.AddMinutes(5), Subject = new(claims),
@@ -216,7 +216,7 @@ internal sealed class ProjectReadAuthorityFixture : IAsyncDisposable
         bool dependency = expected == HttpStatusCode.InternalServerError;
         problem.GetProperty("type").GetString().ShouldBe(dependency ? ProblemTypeUris.InternalServerError : ProblemTypeUris.NotFound);
         problem.GetProperty("title").GetString().ShouldBe(dependency ? "Query Failed" : "Not Found");
-        problem.GetProperty("detail").GetString().ShouldBe(dependency ? "actor-exception" : "The requested resource was not found.");
+        problem.GetProperty("detail").GetString().ShouldBe(dependency ? "Projection query execution failed." : "The requested resource was not found.");
         problem.GetProperty("reasonCode").GetString().ShouldBe(dependency ? QueryProblemReasonCodes.InternalError : QueryProblemReasonCodes.ProjectionMissing);
         if (dependency)
         {
@@ -508,7 +508,7 @@ internal sealed class ProjectReadAuthorityFixture : IAsyncDisposable
         var builder = Builder("eventstore");
         if (_failCleanup) builder.Services.AddSingleton<IHostedService, ProjectAuthorityCleanupFailure>();
         builder.Configuration["Authentication:BoundStreamRead:PublicKeys:projects"] = Convert.ToBase64String(_ownerKey.ExportSubjectPublicKeyInfo());
-        builder.Configuration["Authentication:BoundOwnerQuery:AllowedQueries:projects"] = FolderOwnerReadQuery.QueryType;
+        builder.Configuration["Authentication:BoundOwnerQuery:AllowedQueries:projects"] = "folders:" + FolderOwnerReadQuery.QueryType;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:0"] = ListProjectsQuery.QueryType;
         builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:1"] = GetProjectQuery.QueryType;
         if (_includeAdvisoryQueries)
@@ -516,12 +516,8 @@ internal sealed class ProjectReadAuthorityFixture : IAsyncDisposable
             builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:2"] = ResolveProjectFromConversationQuery.QueryType;
             builder.Configuration["Authentication:QueryAuthority:RequiredQueries:projects:3"] = ResolveProjectFromAttachmentsQuery.QueryType;
         }
-        builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
-        {
-            options.MapInboundClaims = false;
-            options.TokenValidationParameters = new() { ValidateIssuer = true, ValidIssuer = UserIssuer, ValidateAudience = true, ValidAudience = UserAudience,
-                ValidateLifetime = true, ValidateIssuerSigningKey = true, RequireSignedTokens = true, ValidAlgorithms = ["RS256"] };
-        }).AddEventStoreWorkloadScheme(DaprInternalAuthenticationOptions.SchemeName, "Authentication:DaprInternal",
+        builder.Services.AddEventStoreHumanBearer();
+        builder.Services.AddAuthentication().AddEventStoreWorkloadScheme(DaprInternalAuthenticationOptions.SchemeName, "Authentication:DaprInternal",
             (options, _) => { options.Audience = "eventstore"; options.AllowedCallers.Add("projects"); });
         builder.Services.AddEventStoreWorkloadPolicies(DaprInternalAuthenticationOptions.SchemeName, [EventStoreWorkloadOperations.GatewayOwnerAuthorityQuery]);
         builder.Services.Configure<Microsoft.AspNetCore.Authorization.AuthorizationOptions>(options =>

@@ -38,6 +38,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -178,7 +179,10 @@ public sealed class ProjectsAuthenticationContractTests
     [InlineData(nameof(ProjectsAuthenticationOptions.Issuer), "/realms/hexalith")]
     [InlineData(nameof(ProjectsAuthenticationOptions.Authority), "ftp://identity.example/realms/hexalith")]
     [InlineData(nameof(ProjectsAuthenticationOptions.Issuer), "ftp://identity.example/realms/hexalith")]
-    public async Task HostStartup_InvalidAuthorityOrIssuerUri_FailsBeforeServing(string setting, string value)
+    [InlineData(nameof(ProjectsAuthenticationOptions.Authority), " " + TestIssuer)]
+    [InlineData(nameof(ProjectsAuthenticationOptions.Issuer), TestIssuer + " ")]
+    [InlineData(nameof(ProjectsAuthenticationOptions.Audience), TestAudience + " ")]
+    public async Task HostStartup_InvalidTrustCoordinates_FailBeforeServing(string setting, string value)
     {
         Dictionary<string, string?> values = ValidProductionConfiguration();
         values[$"{ProjectsAuthenticationOptions.SectionName}:{setting}"] = value;
@@ -272,6 +276,74 @@ public sealed class ProjectsAuthenticationContractTests
         result.Succeeded.ShouldBeTrue();
     }
 
+    /// <summary>Exercises the SDK inventory against the final named Projects options.</summary>
+    [Fact]
+    public async Task HostStartup_SharedBearerInventoryIsHealthyAndDetectsDrift()
+    {
+        await using WebApplication app = BuildAuthenticationHost(Environments.Production, ValidProductionConfiguration());
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token).ConfigureAwait(true);
+        try
+        {
+            JwtHostInventory inventory = app.Services.GetRequiredService<JwtHostInventory>();
+            inventory.Report.Keys.ShouldBe(["Bearer/human-bearer"]);
+            HealthCheckContext context = new();
+            (await inventory.CheckHealthAsync(context, token).ConfigureAwait(true)).Status.ShouldBe(HealthStatus.Healthy);
+
+            JwtBearerOptions bearer = app.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
+                .Get(JwtBearerDefaults.AuthenticationScheme);
+            bearer.Events.OnTokenValidated = static _ => Task.CompletedTask;
+            (await inventory.CheckHealthAsync(context, token).ConfigureAwait(true)).Status.ShouldBe(HealthStatus.Unhealthy);
+        }
+        finally
+        {
+            await app.StopAsync(token).ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Neither the Projects checks nor the shared validation can be replaced at startup.</summary>
+    [Theory]
+    [InlineData("handler")]
+    [InlineData("normalizer")]
+    [InlineData("lifetime")]
+    public async Task HostStartup_RejectsBearerDrift(string change)
+    {
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(
+            new WebApplicationOptions { EnvironmentName = Environments.Production });
+        builder.Configuration["urls"] = "http://127.0.0.1:0";
+        builder.Configuration.AddInMemoryCollection(ValidProductionConfiguration());
+        builder.Services.AddProjectsAuthentication(builder.Configuration, builder.Environment);
+        builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+        {
+            switch (change)
+            {
+                case "handler":
+                    options.TokenHandlers.Add(new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler());
+                    break;
+                case "normalizer":
+                    options.Events.OnTokenValidated = static _ => Task.CompletedTask;
+                    break;
+                case "lifetime":
+                    options.TokenValidationParameters.ValidateLifetime = false;
+                    break;
+            }
+        });
+
+        await using WebApplication app = builder.Build();
+        Task StartAsync() => app.StartAsync(TestContext.Current.CancellationToken);
+        if (change == "handler")
+        {
+            await Should.ThrowAsync<OptionsValidationException>(StartAsync);
+        }
+        else
+        {
+            InvalidOperationException error = await Should.ThrowAsync<InvalidOperationException>(StartAsync);
+            error.Message.ShouldBe("JWT scheme 'Bearer' does not match the shared validation contract.");
+        }
+
+        app.Urls.ShouldBeEmpty();
+    }
+
     [Fact]
     public void AddProjectsAuthentication_ValidProductionConfigurationEnablesStrictBearerValidation()
     {
@@ -282,6 +354,8 @@ public sealed class ProjectsAuthenticationContractTests
                 ["Authentication:JwtBearer:Authority"] = "https://identity.example/realms/hexalith",
                 ["Authentication:JwtBearer:Issuer"] = "https://identity.example/realms/hexalith",
                 ["Authentication:JwtBearer:Audience"] = "hexalith-projects",
+                ["Authentication:JwtBearer:ValidAudiences:0"] = "other",
+                ["Authentication:JwtBearer:AllowedAlgorithms:0"] = "RS256",
             });
 
         _ = services.AddProjectsAuthentication(configuration, CreateEnvironment(Environments.Production));
@@ -294,6 +368,8 @@ public sealed class ProjectsAuthenticationContractTests
         options.Authority.ShouldBe("https://identity.example/realms/hexalith");
         options.TokenValidationParameters.ValidateIssuer.ShouldBeTrue();
         options.TokenValidationParameters.ValidateAudience.ShouldBeTrue();
+        options.TokenValidationParameters.ValidAudiences.ShouldBe(["hexalith-projects"]);
+        options.TokenValidationParameters.ValidAlgorithms.ShouldBe(["RS256"]);
         options.TokenValidationParameters.ValidateLifetime.ShouldBeTrue();
         options.TokenValidationParameters.RequireSignedTokens.ShouldBeTrue();
         options.MapInboundClaims.ShouldBeFalse();
@@ -410,7 +486,8 @@ public sealed class ProjectsAuthenticationContractTests
                 await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true));
             document.RootElement.GetProperty("actor").GetString().ShouldBe("actor-a");
             document.RootElement.GetProperty("tenant").GetString().ShouldBe("tenant-a");
-            document.RootElement.GetProperty("permissions")[0].GetString().ShouldBe("projects:read");
+            document.RootElement.GetProperty("permissions").EnumerateArray().Select(static item => item.GetString())
+                .ShouldBe([Hexalith.Projects.Server.Queries.ProjectReadQueryExecutor.InspectionPermission, "projects:read"]);
             await AssertAccessibleProjectAsync(app, token).ConfigureAwait(true);
         }
         finally
@@ -421,13 +498,11 @@ public sealed class ProjectsAuthenticationContractTests
 
     [Theory]
     [InlineData(SecurityAlgorithms.RsaSha256)]
-    [InlineData(SecurityAlgorithms.HmacSha256)]
+    [InlineData(SecurityAlgorithms.RsaSha512)]
     public async Task JwtMiddleware_DevelopmentOidc_RequiresAndAcceptsSignedTokensWithoutAnonymousBypass(string algorithm)
     {
-        SecurityKey signingKey = algorithm == SecurityAlgorithms.HmacSha256
-            ? new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(64)) { KeyId = "development-fixture" }
-            : CreateSigningKey();
-        SecurityKey validationKey = signingKey is SymmetricSecurityKey ? signingKey : CreateValidationKey();
+        SecurityKey signingKey = CreateSigningKey();
+        SecurityKey validationKey = CreateValidationKey();
         WebApplication app = await StartAuthenticatedProjectsHostAsync(validationKey, environmentName: "Development")
             .ConfigureAwait(true);
         try
@@ -507,7 +582,7 @@ public sealed class ProjectsAuthenticationContractTests
             [
                 new Claim("sub", "actor-a"),
                 new Claim("tenant_id", "tenant-a"),
-                new Claim("permissions", "[\"projects:read\"]"),
+                new Claim("permissions", "projects:read"),
             ];
             if (actorClaim is not null)
             {
@@ -562,7 +637,7 @@ public sealed class ProjectsAuthenticationContractTests
             [
                 new Claim("sub", "actor-a"),
                 new Claim("tenant_id", "tenant-a"),
-                new Claim("permissions", "[\"projects:read\"]"),
+                new Claim("permissions", "projects:read"),
                 new Claim("act", actorClaim),
             ];
             ClaimsPrincipal directPrincipal = new(new ClaimsIdentity(claims, "validated-fixture"));
@@ -605,7 +680,7 @@ public sealed class ProjectsAuthenticationContractTests
             [
                 new Claim("sub", "actor-a"),
                 new Claim("tenant_id", "tenant-a"),
-                new Claim("permissions", "[\"projects:read\"]"),
+                new Claim("permissions", "projects:read"),
                 new Claim("azp", "projects-gateway"),
                 new Claim(scopeClaimType, "projects.read projects.list"),
             ];
@@ -626,7 +701,8 @@ public sealed class ProjectsAuthenticationContractTests
                 await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true));
             document.RootElement.GetProperty("actor").GetString().ShouldBe("actor-a");
             document.RootElement.GetProperty("tenant").GetString().ShouldBe("tenant-a");
-            document.RootElement.GetProperty("permissions")[0].GetString().ShouldBe("projects:read");
+            document.RootElement.GetProperty("permissions").EnumerateArray().Select(static item => item.GetString())
+                .ShouldBe([Hexalith.Projects.Server.Queries.ProjectReadQueryExecutor.InspectionPermission, "projects:read"]);
             document.RootElement.GetProperty(scopeClaimType == "scope" ? "scopes" : "alternateScopes")[0]
                 .GetString().ShouldBe("projects.read projects.list");
             document.RootElement.GetProperty("originalActor").GetString().ShouldBe("actor-a");
@@ -743,7 +819,7 @@ public sealed class ProjectsAuthenticationContractTests
             List<Claim> claims =
             [
                 new Claim("tenant_id", "tenant-a"),
-                new Claim("permissions", "[\"projects:read\"]"),
+                new Claim("permissions", "projects:read"),
             ];
             if (includeAlias)
             {
@@ -815,7 +891,7 @@ public sealed class ProjectsAuthenticationContractTests
                     new Claim("sub", "actor-a"),
                     new Claim(ClaimTypes.NameIdentifier, "actor-a"),
                     new Claim("tenant_id", "tenant-a"),
-                    new Claim("permissions", "[\"projects:read\"]"),
+                    new Claim("permissions", "projects:read"),
                 ]);
             await AssertAccessibleProjectAsync(app, token).ConfigureAwait(true);
         }
@@ -891,6 +967,36 @@ public sealed class ProjectsAuthenticationContractTests
         }
     }
 
+    /// <summary>Normalization must not combine permissions from separate signed members.</summary>
+    [Theory]
+    [InlineData("permissions", "eventstore:permission")]
+    [InlineData("permissions", "permissions")]
+    [InlineData("eventstore:permission", "eventstore:permission")]
+    public async Task ProtectedRead_ConflictingPermissionSourcesCannotExpandGrants(string first, string second)
+    {
+        WebApplication app = await StartAuthenticatedProjectsHostAsync().ConfigureAwait(true);
+        try
+        {
+            await AssertAccessibleProjectAsync(app).ConfigureAwait(true);
+            string token = CreateToken(CreateSigningKey(), TestIssuer, TestAudience, DateTime.UtcNow.AddMinutes(5),
+                permissionClaimType: first);
+            token = AppendSignedPayloadProperties(token, $"""
+                "{second}":"projects:list"
+                """);
+            using HttpClient client = CreateClient(app, token);
+            using HttpResponseMessage authentication = await client
+                .GetAsync("/authentication-contract", TestContext.Current.CancellationToken).ConfigureAwait(true);
+            authentication.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+            using HttpResponseMessage response = await client
+                .GetAsync($"/api/v1/projects/{TestProjectId}", TestContext.Current.CancellationToken).ConfigureAwait(true);
+            await AssertSafeDenialAsync(response).ConfigureAwait(true);
+        }
+        finally
+        {
+            await StopAsync(app).ConfigureAwait(true);
+        }
+    }
+
     /// <summary>Verifies string-valued JWT permission arrays retain their valid authorization evidence.</summary>
     /// <param name="environmentName">The host environment using strict bearer authentication.</param>
     [Theory]
@@ -918,13 +1024,14 @@ public sealed class ProjectsAuthenticationContractTests
     }
 
     [Theory]
+    [InlineData("Development", SecurityAlgorithms.HmacSha256)]
     [InlineData("Production", SecurityAlgorithms.HmacSha256)]
     [InlineData("Production", SecurityAlgorithms.HmacSha384)]
     [InlineData("Production", SecurityAlgorithms.HmacSha512)]
     [InlineData("Staging", SecurityAlgorithms.HmacSha256)]
     [InlineData("Staging", SecurityAlgorithms.HmacSha384)]
     [InlineData("Staging", SecurityAlgorithms.HmacSha512)]
-    public async Task JwtMiddleware_NonDevelopmentRejectsSymmetricSigningEvenWhenMetadataContainsTheKey(
+    public async Task JwtMiddleware_OidcRejectsSymmetricSigningEvenWhenMetadataContainsTheKey(
         string environmentName,
         string algorithm)
     {
@@ -942,7 +1049,7 @@ public sealed class ProjectsAuthenticationContractTests
                 [
                     new Claim("sub", "actor-a"),
                     new Claim("tenant_id", "tenant-a"),
-                    new Claim("permissions", "[\"projects:read\"]"),
+                    new Claim("permissions", "projects:read"),
                 ],
                 algorithm);
             using HttpClient client = CreateClient(app, token);
@@ -952,7 +1059,11 @@ public sealed class ProjectsAuthenticationContractTests
                 .ConfigureAwait(true);
 
             response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-            response.Headers.WwwAuthenticate.Select(static challenge => challenge.ToString()).ShouldBe(["Bearer"]);
+            if (environmentName != Environments.Development)
+            {
+                response.Headers.WwwAuthenticate.Select(static challenge => challenge.ToString()).ShouldBe(["Bearer"]);
+            }
+
             (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(true))
                 .ShouldBeEmpty();
 
@@ -1030,7 +1141,7 @@ public sealed class ProjectsAuthenticationContractTests
                 [
                     new Claim("sub", "actor-a"),
                     new Claim("tenant_id", "tenant-a"),
-                    new Claim("permissions", "[\"projects:read\"]"),
+                    new Claim("permissions", "projects:read"),
                 ]);
             using HttpClient client = CreateClient(app, token);
             using HttpRequestMessage request = new(HttpMethod.Get, $"/api/v1/projects/{TestProjectId}");
@@ -1068,7 +1179,7 @@ public sealed class ProjectsAuthenticationContractTests
                 [
                     new Claim("sub", "actor-b"),
                     new Claim("tenant_id", "tenant-b"),
-                    new Claim("permissions", "[\"projects:read\"]"),
+                    new Claim("permissions", "projects:read"),
                 ]);
             await AssertAccessibleProjectAsync(app, token, tenantBProjectId, tenantBProjectName).ConfigureAwait(true);
             using HttpClient client = CreateClient(app, token);
@@ -1107,15 +1218,18 @@ public sealed class ProjectsAuthenticationContractTests
     }
 
     [Theory]
+    [InlineData(""" "eventstore:tenant":"TENANT-A" """, false)]
+    [InlineData(""" "eventstore:tenant":"tenant-b","tenant_id":"tenant-a","eventstore:current-tenant":"tenant-a" """, false)]
+    [InlineData(""" "tenant_id":"tenant-b","tenants":["tenant-a"],"eventstore:current-tenant":"tenant-a" """, false)]
     [InlineData(""" "eventstore:tenant":["tenant-a","tenant-b"] """, false)]
     [InlineData(""" "eventstore:tenant":["tenant-b","tenant-a"],"eventstore:current-tenant":"tenant-a" """, true)]
     [InlineData(""" "eventstore:tenant":[],"eventstore:current-tenant":"tenant-a" """, false)]
     [InlineData(""" "eventstore:current-tenant":[],"eventstore:tenant":"tenant-a" """, false)]
     [InlineData(""" "tenants":[],"eventstore:current-tenant":"tenant-a" """, false)]
-    [InlineData(""" "tenants":["tenant-a",null] """, false)]
+    [InlineData(""" "tenants":["tenant-a",null] """, false, false)]
     [InlineData(""" "eventstore:tenant":"tenant-b","eventstore:tenant":"tenant-a" """, false)]
     [InlineData(""" "eventstore:current-tenant":"tenant-b","eventstore:current-tenant":"tenant-a","eventstore:tenant":"tenant-a" """, false)]
-    public async Task ProtectedRead_SignedTenantClaimsRequireAnUnambiguousBinding(string tenantClaims, bool allowed)
+    public async Task ProtectedRead_SignedTenantClaimsRequireAnUnambiguousBinding(string tenantClaims, bool allowed, bool authenticates = true)
     {
         WebApplication app = await StartAuthenticatedProjectsHostAsync().ConfigureAwait(true);
         try
@@ -1128,7 +1242,7 @@ public sealed class ProjectsAuthenticationContractTests
             using HttpClient client = CreateClient(app, token);
             CancellationToken cancellationToken = TestContext.Current.CancellationToken;
             using HttpResponseMessage authenticated = await client.GetAsync("/authentication-contract", cancellationToken).ConfigureAwait(true);
-            authenticated.StatusCode.ShouldBe(HttpStatusCode.OK);
+            authenticated.StatusCode.ShouldBe(authenticates ? HttpStatusCode.OK : HttpStatusCode.Unauthorized);
 
             if (allowed)
             {
@@ -1216,7 +1330,8 @@ public sealed class ProjectsAuthenticationContractTests
                 [
                     new Claim("sub", actor),
                     new Claim("tenant_id", "tenant-a"),
-                    new Claim("permissions", "[\"projects:read\",\"query:read\"]"),
+                    new Claim("permissions", "projects:read"),
+                    new Claim("permissions", "query:read"),
                     new Claim("azp", workload),
                     new Claim(scopeClaimType, "projects.read projects.list"),
                     // The signed surface claim EventStore requires before dispatching a UI-only operation.
@@ -1558,20 +1673,21 @@ public sealed class ProjectsAuthenticationContractTests
         DateTime? expires,
         IEnumerable<Claim>? claims = null,
         string algorithm = SecurityAlgorithms.RsaSha256,
-        IDictionary<string, object>? additionalClaims = null)
+        IDictionary<string, object>? additionalClaims = null,
+        string permissionClaimType = "permissions")
     {
         IEnumerable<Claim> subjectClaims = claims ??
         [
             new Claim("sub", "actor-a"),
             new Claim("tenant_id", "tenant-a"),
-            new Claim("permissions", "[\"projects:read\"]"),
+            new Claim(permissionClaimType, "projects:read"),
         ];
         JwtSecurityTokenHandler handler = new() { SetDefaultTimesOnTokenCreation = expires is not null };
         handler.OutboundClaimTypeMap.Clear();
         return handler.CreateEncodedJwt(
             new SecurityTokenDescriptor
             {
-                Subject = new ClaimsIdentity(subjectClaims.Append(new Claim("permissions", Hexalith.Projects.Server.Queries.ProjectReadQueryExecutor.InspectionPermission))),
+                Subject = new ClaimsIdentity(subjectClaims.Append(new Claim(permissionClaimType, Hexalith.Projects.Server.Queries.ProjectReadQueryExecutor.InspectionPermission))),
                 Claims = additionalClaims,
                 Issuer = issuer,
                 Audience = audience,

@@ -59,6 +59,13 @@ public sealed class ValidateProjectsAuthenticationOptions(IHostEnvironment envir
             return ValidateOptionsResult.Fail("Authentication:JwtBearer:Audience must be configured.");
         }
 
+        // The shared profile trims these values. Never silently change the configured trust boundary.
+        if (options.Issuer != options.Issuer.Trim() || options.Audience != options.Audience.Trim()
+            || options.Authority != options.Authority.Trim())
+        {
+            return ValidateOptionsResult.Fail("Authentication:JwtBearer Authority, Issuer and Audience must not have surrounding whitespace.");
+        }
+
         if (options.RequireHttpsMetadata
             && !string.Equals(authority!.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {

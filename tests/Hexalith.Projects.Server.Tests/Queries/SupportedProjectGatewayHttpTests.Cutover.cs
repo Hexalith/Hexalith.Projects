@@ -1,7 +1,6 @@
 #if HEXALITH_SOURCE_FIXTURE
 namespace Hexalith.Projects.Server.Tests.Queries;
 
-using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -32,24 +31,13 @@ using Hexalith.Projects.Server.Projections.ConversationStartSetup;
 using Hexalith.Projects.Projections.ProjectReads;
 using Hexalith.Tenants.Client.Projections;
 using Hexalith.Tenants.Contracts.Enums;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.IdentityModel.Tokens;
 using Shouldly;
 using Xunit;
 
 public sealed partial class SupportedProjectGatewayHttpTests
 {
-    private static void AddCutoverHumanAuthentication(WebApplicationBuilder builder)
-        => builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
-        {
-            options.MapInboundClaims = false;
-            options.TokenValidationParameters = new() { ValidateIssuer = true, ValidIssuer = Issuer, ValidateAudience = true,
-                ValidAudience = Audience, ValidateLifetime = true,
-                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)) };
-        });
-
     [Fact]
     public async Task NativeConversationMembershipUsesTheRealGatewayOwnerAndPersistedNativeSource()
     {
