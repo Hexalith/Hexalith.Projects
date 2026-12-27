@@ -11,8 +11,9 @@
       "commands": ["hexalith-evidence"]
     },
     "hexalith.builds.module.cli": {
-      "version": "6.23.2",
-      "commands": ["hexalith-module"]
+      "version": "6.25.0",
+      "commands": ["hexalith-module"],
+      "rollForward": false
     }
   }
 }
