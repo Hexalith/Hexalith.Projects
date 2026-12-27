@@ -134,13 +134,12 @@ public sealed class SupportedProjectAuthorityHttpTests(ITestOutputHelper output)
             "audience" => query with { Audience = ["other-audience"] },
             _ => throw new InvalidOperationException(),
         };
-        // Each finite receiver catalog refuses an unenrolled tenant before the envelope dispatcher. The Gateway reports
-        // its direct Projects receiver's refusal as the bounded catalog 503; Projects maps the Folder refusal to safe 404.
-        // The public refusal, signed digest mismatch and unchanged persisted state remain required.
-        HttpStatusCode refusal = target == "projects" && fault == "tenant" ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.NotFound;
-        await fixture.RefusedAsync(fixture.Open(), refusal); await fixture.RefusedAsync(fixture.Open(), refusal);
+        // A tenant binding mismatch is forbidden before catalog lookup. The gateway maps both
+        // forbidden and missing receiver results to the same public safe denial.
+        await fixture.RefusedAsync(fixture.Open(), HttpStatusCode.NotFound);
+        await fixture.RefusedAsync(fixture.Open(), HttpStatusCode.NotFound);
         var rejected = fixture.Routes.Hops.Last(hop => hop.Target == target);
-        rejected.Status.ShouldBe(fault == "tenant" ? 503 : 404);
+        rejected.Status.ShouldBe(fault == "tenant" ? 403 : 404);
         await fixture.VerifyHopAsync(rejected, exact: false);
         var token = new JsonWebToken(rejected.Assertion);
         token.GetClaim(QueryCallerAuthorityBinding.DigestClaim).Value.ShouldNotBe(QueryCallerAuthorityBinding.Bind(rejected.Query)[QueryCallerAuthorityBinding.DigestClaim]);
@@ -350,7 +349,11 @@ public sealed class SupportedProjectAuthorityHttpTests(ITestOutputHelper output)
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var hop = fixture.Routes.Hops.ShouldHaveSingleItem();
         hop.Target.ShouldBe("projects"); hop.Status.ShouldBe(400); hop.Query.IsGlobalAdmin.ShouldBeTrue();
-        (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).ShouldContain(QueryAdapterFailureReason.InvalidEnvelope);
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        body.ShouldNotContain(QueryAdapterFailureReason.InvalidEnvelope);
+        using JsonDocument problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("reasonCode").GetString().ShouldBe(QueryProblemReasonCodes.MalformedRequest);
+        problem.RootElement.GetProperty("detail").GetString().ShouldBe("The supplied query request is invalid.");
         fixture.Routes.Invocations.ShouldAllBe(attempt => attempt.Target == "projects");
         fixture.Audit.Keys.ShouldBeEmpty();
         await fixture.AssertUnchangedAsync(before);

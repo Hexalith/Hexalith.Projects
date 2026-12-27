@@ -9,7 +9,7 @@ using Hexalith.EventStore.ServiceDefaults.Authentication;
 using Microsoft.IdentityModel.JsonWebTokens;
 
 /// <summary>Routes to real owned hosts and observes actual attempts before forwarding, without enforcing authority itself.</summary>
-internal sealed class ProjectAuthorityLoopbackHandler(ProjectAuthorityRoutes routes, string channel) : DelegatingHandler(new HttpClientHandler())
+internal sealed class ProjectAuthorityLoopbackHandler(ProjectAuthorityRoutes routes, string channel) : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false })
 {
     /// <inheritdoc />
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
