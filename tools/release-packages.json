@@ -24,7 +24,7 @@
       "assembly": "Hexalith.Projects.Contracts",
       "frameworkReferences": [],
       "dependencies": {
-        "Hexalith.EventStore.Contracts": "7.6.0",
+        "Hexalith.EventStore.Contracts": "8.0.0",
         "ByteAether.Ulid": "1.4.3",
         "Hexalith.Commons.UniqueIds": "3.0.10",
         "Hexalith.McpCli.Abstractions": "6.0.4"
@@ -51,7 +51,7 @@
         "Microsoft.Extensions.Options.ConfigurationExtensions": "11.0.1",
         "ByteAether.Ulid": "1.4.3",
         "Hexalith.Commons.UniqueIds": "3.0.10",
-        "Hexalith.EventStore.Contracts": "7.6.0",
+        "Hexalith.EventStore.Contracts": "8.0.0",
         "Microsoft.Extensions.Configuration": "11.0.1",
         "Microsoft.Extensions.Configuration.Binder": "11.0.1",
         "Hexalith.McpCli.Abstractions": "6.0.4"
@@ -68,11 +68,11 @@
       "dependencies": {
         "Hexalith.Projects.Contracts": "{version}",
         "Dapr.Client": "1.19.1",
-        "Hexalith.EventStore.Client": "7.6.0",
+        "Hexalith.EventStore.Client": "8.0.0",
         "Newtonsoft.Json": "13.0.4",
         "ByteAether.Ulid": "1.4.3",
         "Hexalith.Commons.UniqueIds": "3.0.10",
-        "Hexalith.EventStore.Contracts": "7.6.0",
+        "Hexalith.EventStore.Contracts": "8.0.0",
         "Hexalith.McpCli.Abstractions": "6.0.4"
       },
       "probe": "using Hexalith.Projects.Client;\nConsole.WriteLine(ProjectsClientOptions.DefaultConfigurationSectionName);\n"
@@ -87,7 +87,7 @@
         "Hexalith.Projects": "{version}",
         "ByteAether.Ulid": "1.4.3",
         "Hexalith.Commons.UniqueIds": "3.0.10",
-        "Hexalith.EventStore.Contracts": "7.6.0",
+        "Hexalith.EventStore.Contracts": "8.0.0",
         "Microsoft.Extensions.Configuration": "11.0.1",
         "Microsoft.Extensions.Configuration.Binder": "11.0.1",
         "Microsoft.Extensions.Options.ConfigurationExtensions": "11.0.1",

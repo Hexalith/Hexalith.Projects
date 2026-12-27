@@ -23,6 +23,7 @@ using Hexalith.EventStore.Queries;
 using Hexalith.EventStore.Server.Commands;
 using Hexalith.EventStore.Server.DomainServices;
 using Hexalith.EventStore.Server.Pipeline;
+using Hexalith.EventStore.Server.Pipeline.Queries;
 using Hexalith.EventStore.Server.Queries;
 using Hexalith.EventStore.ServiceDefaults.Authentication;
 using Hexalith.EventStore.ServiceDefaults.Routing;
@@ -528,8 +529,8 @@ internal sealed class ProjectReadAuthorityFixture : IAsyncDisposable
         builder.Services.AddAuthorizationBuilder().AddPolicy(
             EventStoreHttpHostSecurityExtensions.HumanPolicy, EventStoreHttpHostSecurityExtensions.CreateHumanPolicy());
         builder.Services.AddControllers().AddApplicationPart(typeof(QueriesController).Assembly);
-        builder.Services.AddMediatR(options => options.RegisterServicesFromAssembly(typeof(QueryEnvelope).Assembly));
-        builder.Services.AddTransient<MediatR.IRequestHandler<Hexalith.EventStore.Server.Pipeline.Queries.SubmitQuery, Hexalith.EventStore.Server.Pipeline.Queries.SubmitQueryResult>, SubmitQueryHandler>();
+        builder.Services.AddEventStoreRequestPipeline(pipeline =>
+            pipeline.AddRequestHandler<SubmitQuery, SubmitQueryResult, SubmitQueryHandler>());
         builder.Services.AddSingleton<ITenantValidator, ClaimsTenantValidator>(); builder.Services.AddSingleton<IRbacValidator, ClaimsRbacValidator>();
         builder.Services.AddSingleton<IETagService, GatewayFixtureNoProjectionETag>();
         builder.Services.AddSingleton<IDomainServiceResolver, GatewayFixtureRoutesResolver>();

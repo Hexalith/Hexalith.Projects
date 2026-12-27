@@ -17,6 +17,8 @@ using Hexalith.EventStore.Authorization;
 using Hexalith.EventStore.Client.Gateway;
 using Hexalith.EventStore.Contracts.Queries;
 using Hexalith.EventStore.Controllers;
+using Hexalith.EventStore.Server.Pipeline;
+using Hexalith.EventStore.Server.Pipeline.Queries;
 using Hexalith.EventStore.Server.Queries;
 using Hexalith.EventStore.ServiceDefaults.Authentication;
 using Hexalith.EventStore.ServiceDefaults.Routing;
@@ -1317,7 +1319,8 @@ public sealed class ProjectsAuthenticationContractTests
 
         if (includeQueryGateway)
         {
-            builder.Services.AddMediatR(configuration => configuration.RegisterServicesFromAssemblyContaining<QueryIdentityCaptureHandler>());
+            builder.Services.AddEventStoreRequestPipeline(pipeline =>
+                pipeline.AddRequestHandler<SubmitQuery, SubmitQueryResult, QueryIdentityCaptureHandler>());
             builder.Services.AddSingleton<ITenantValidator, ClaimsTenantValidator>();
             builder.Services.AddSingleton<IRbacValidator, ClaimsRbacValidator>();
             builder.Services.AddSingleton<IETagService>(new DaprETagService(new ActorProxyFactory(), NullLogger<DaprETagService>.Instance));

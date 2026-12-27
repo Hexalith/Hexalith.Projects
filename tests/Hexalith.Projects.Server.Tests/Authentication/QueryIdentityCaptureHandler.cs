@@ -8,9 +8,8 @@ namespace Hexalith.Projects.Server.Tests.Authentication;
 using System.Text.Json;
 
 using Hexalith.EventStore.Contracts.Queries;
+using Hexalith.EventStore.Server.Pipeline;
 using Hexalith.EventStore.Server.Pipeline.Queries;
-
-using MediatR;
 
 /// <summary>Captures identity supplied by the real query controller without invoking persistence.</summary>
 internal sealed class QueryIdentityCaptureHandler : IRequestHandler<SubmitQuery, SubmitQueryResult>

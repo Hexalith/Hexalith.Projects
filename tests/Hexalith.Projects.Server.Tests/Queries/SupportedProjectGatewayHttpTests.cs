@@ -34,6 +34,7 @@ using Hexalith.EventStore.Queries;
 using Hexalith.EventStore.Server.Commands;
 using Hexalith.EventStore.Server.DomainServices;
 using Hexalith.EventStore.Server.Pipeline;
+using Hexalith.EventStore.Server.Pipeline.Queries;
 using Hexalith.EventStore.Server.Queries;
 using Hexalith.EventStore.ServiceDefaults.Authentication;
 using Hexalith.EventStore.ServiceDefaults;
@@ -529,8 +530,6 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
     {
         var builder = Builder("folders", http, grpc, routes, observer);
         builder.Services.AddFoldersProductionAuthentication(builder.Configuration, builder.Environment);
-        builder.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
-            options.TokenValidationParameters.IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)));
         builder.Services.AddFoldersServer(); builder.Services.AddEventStoreReadModelStore();
         builder.Services.AddSingleton<ProjectMcpCliReadStore>(sp => new(sp.GetRequiredService<DaprReadModelStore>()));
         builder.Services.RemoveAll<IReadModelStore>();
@@ -624,8 +623,8 @@ public sealed partial class SupportedProjectGatewayHttpTests(ITestOutputHelper o
         builder.Services.AddAuthorizationBuilder().AddPolicy(
             EventStoreHttpHostSecurityExtensions.HumanPolicy, EventStoreHttpHostSecurityExtensions.CreateHumanPolicy());
         builder.Services.AddControllers().AddApplicationPart(typeof(QueriesController).Assembly);
-        builder.Services.AddMediatR(options => options.RegisterServicesFromAssembly(typeof(QueryEnvelope).Assembly));
-        builder.Services.AddTransient<MediatR.IRequestHandler<Hexalith.EventStore.Server.Pipeline.Queries.SubmitQuery, Hexalith.EventStore.Server.Pipeline.Queries.SubmitQueryResult>, SubmitQueryHandler>();
+        builder.Services.AddEventStoreRequestPipeline(pipeline =>
+            pipeline.AddRequestHandler<SubmitQuery, SubmitQueryResult, SubmitQueryHandler>());
         builder.Services.AddSingleton<ITenantValidator, ClaimsTenantValidator>(); builder.Services.AddSingleton<IRbacValidator, ClaimsRbacValidator>();
         builder.Services.AddSingleton<IETagService, GatewayFixtureNoProjectionETag>();
         builder.Services.AddSingleton<IDomainServiceResolver, GatewayFixtureRoutesResolver>();
