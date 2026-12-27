@@ -173,7 +173,7 @@ internal sealed partial class PackageReadFixture : IDisposable
         if (foreignTransportGrant && canonical != canonicalForeign) claims.Add(new("eventstore:tenant", foreignTenant));
         if (administrator)
         {
-            claims.Add(new("global_admin", "true"));
+            claims.Add(new("global_admin", "true", ClaimValueTypes.Boolean));
             foreach (string permission in new[] { "tenants:create", "tenants:add-user", "tenants:read", "global-administrators:read", ProjectionDeliveryMaintenanceScopeCatalog.Permission })
                 claims.Add(new("eventstore:permission", permission));
         }
