@@ -128,6 +128,9 @@ public sealed class PackageCredentialMatrixTests
                     token.Claims.Single(claim => claim.Type == "eventstore:surface").Value.ShouldBe("ui");
                     token.Claims.Single(claim => claim.Type == "projects:role").Value.ShouldBe("TenantProjectAdministrator");
                     token.Claims.Any(claim => claim.Type == "global_admin" && claim.Value == "true").ShouldBe(administrator);
+                    using JsonDocument payload = JsonDocument.Parse(Base64UrlEncoder.DecodeBytes(token.RawPayload));
+                    payload.RootElement.TryGetProperty("global_admin", out JsonElement grant).ShouldBe(administrator);
+                    if (administrator) grant.ValueKind.ShouldBe(JsonValueKind.True);
                     foreach (string permission in new[] { "command:submit", "query:read", "projects:read", "projects:list", "tenants:refresh-access" })
                         token.Claims.ShouldContain(claim => claim.Type == "eventstore:permission" && claim.Value == permission);
                     token.Claims.ShouldNotContain(claim => claim.Value == "system");
@@ -214,6 +217,8 @@ public sealed class PackageCredentialMatrixTests
             }
 
             var variables = environment.EnvironmentVariables;
+            variables["Authentication__BoundOwnerQuery__AllowedQueries__projects"].ShouldBeOfType<string>()
+                .ShouldBe("folders:Hexalith.Folders.Queries.AuthorizeFolderRead.v1");
             var foldersOwner = variables.Where(variable => variable.Key.StartsWith(owners, StringComparison.Ordinal)
                     && variable.Value is string path && Path.GetFileName(path) == "Hexalith.Folders.Contracts.dll")
                 .ShouldHaveSingleItem();
@@ -310,6 +315,7 @@ public sealed class PackageCredentialMatrixTests
         claims.ShouldNotContain(claim => claim.Value == "system" || claim.Value == "foreign-actor");
         List<Claim> administrator = PackageReadFixture.HumanClaims("primary", "foreign", chatbot: false, administrator: true);
         administrator.ShouldContain(claim => claim.Type == "global_admin" && claim.Value == "true");
+        administrator.Single(claim => claim.Type == "global_admin").ValueType.ShouldBe(ClaimValueTypes.Boolean);
         administrator.ShouldContain(claim => claim.Type == "eventstore:permission" && claim.Value == "tenants:create");
         administrator.Where(claim => claim.Type == "eventstore:tenant").Select(claim => claim.Value).ShouldBe(["primary"]);
     }

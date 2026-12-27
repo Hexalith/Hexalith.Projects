@@ -229,7 +229,7 @@ public static class SupportedProjectReadFixtureProfile
             .WithEnvironment("EventStore__Testing__NativeSourceReadDiagnostics__Enabled", "true")
             .WithEnvironment("Authentication__BoundStreamRead__PublicKeys__projects", Required(configuration, Prefix + "OwnerPublicKey"))
             .WithEnvironment("Authentication__BoundStreamRead__AllowedDomains__projects", "projects")
-            .WithEnvironment("Authentication__BoundOwnerQuery__AllowedQueries__projects", "Hexalith.Folders.Queries.AuthorizeFolderRead.v1")
+            .WithEnvironment("Authentication__BoundOwnerQuery__AllowedQueries__projects", "folders:Hexalith.Folders.Queries.AuthorizeFolderRead.v1")
             .WithEnvironment("Authentication__QueryAuthority__RequiredQueries__projects__0", "Hexalith.Projects.Queries.ListProjects.v1")
             .WithEnvironment("Authentication__QueryAuthority__RequiredQueries__projects__1", "Hexalith.Projects.Queries.GetProject.v1")
             .WithEnvironment("Authentication__QueryAuthority__RequiredQueries__projects__2", "Hexalith.Projects.Queries.GetProjectContext.v1")

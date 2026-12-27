@@ -45,7 +45,7 @@ internal sealed class PackageUserAuthority(WebApplication application, RSA key, 
                 new("projects:role", "TenantProjectAdministrator")];
             foreach (string permission in permissions) claims.Add(new("eventstore:permission", permission));
             foreach (string domain in new[] { "projects", "folders", "tenants", "global-administrators" }) claims.Add(new("eventstore:domain", domain));
-            if (client == "supported-read-bootstrap") claims.Add(new("global_admin", "true"));
+            if (client == "supported-read-bootstrap") claims.Add(new("global_admin", "true", ClaimValueTypes.Boolean));
             string token = new JwtSecurityTokenHandler().CreateEncodedJwt(new SecurityTokenDescriptor
             {
                 Issuer = issuer, Audience = "supported-read-users", Subject = new ClaimsIdentity(claims),
