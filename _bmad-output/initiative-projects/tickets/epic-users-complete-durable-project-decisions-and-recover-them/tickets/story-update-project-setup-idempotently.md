@@ -8,6 +8,7 @@ invariants: [C1, C2, C3, C4]
 context:
   - docs/adr/durable-task-commit-boundary.md
   - _bmad-output/planning-artifacts/architecture/architecture-projects-2026-07-15/ARCHITECTURE-SPINE.md
+  - _bmad-output/initiative-projects/durable-task-primitives-7-2-7-13-result.md
   - _bmad-output/implementation-artifacts/evidence/epic7/7.2-governed-qualification-preflight.md
   - _bmad-output/implementation-artifacts/evidence/epic7/7.2-isolated-owner-decision.md
   - _bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md
@@ -28,7 +29,7 @@ An authorized Project User (holding Folder manage authority) or a scoped Service
 
 **Commit boundary (AD-12):** Setup runs as a two-part forward-recovery saga with no cross-service two-phase commit: single-owner atomic admission and task-fenced expected-version commit inside `Hexalith.EventStore`, paired with fresh original-actor `Allowed | Denied | Unavailable` checks at `Hexalith.Folders` (incumbent Folder manage) and `Hexalith.Conversations` (active `Open` native membership for each named Conversation) at admission and immediately before commit.
 
-**Current delivery state:** The isolated SDK-writer slice (`bf0b53bd`), the internal completion-read contract (`3fce28a9`), and active `Open` Conversations membership enforcement (`8181f13c`) are already landed in Projects. Governed qualification awaits `Hexalith.EventStore`'s three minimal Durable Task primitives, task-backed sibling delegation in Folders and Conversations, and Platform/Builds runner enrollment (`durable-story-7-2`) with matching G-6 closure.
+**Delivery as of 2026-12-27.** Projects `b314c9b4` uses all three EventStore primitives in the isolated writer. The [build result](../../../durable-task-primitives-7-2-7-13-result.md) records 18/18 Setup policy and 33/33 two-replica cases with an EventStore source override. The [qualification handoff](../../../../implementation-artifacts/evidence/epic7/7.2-governed-qualification-preflight.md#current-qualification-handoff) tracks the missing dependency pins, owner grants and runner evidence.
 
 ## Requirements
 
@@ -76,14 +77,14 @@ An authorized Project User (holding Folder manage authority) or a scoped Service
 | R2-15, R2-16 | Completion read lagging, denied, wrong scope, value/policy/metadata mismatch, or `expectedProjectVersion + 2` with identical values | Step-2 receipt withheld and `Succeeded` withheld; committed event remains intact; `Succeeded` only on exact `expectedProjectVersion + 1` match | Completion-read unit + two-replica persisted confirmation tests |
 | R2-17, R2-18 | New Setup policy committed after an active Conversation-start/context snapshot was admitted | Admitted snapshot unchanged; next authorized start or refresh applies updated policy with safe reason code and suppresses unverified optional IDs | Context assembly + Conversation-start unit/integration tests |
 
-Verify: Run the non-shipped `durable-story-7-2` G-4 qualification suite (once EventStore's three primitives, Folders/Conversations task-backed checks, and Platform/Builds enrollment land) — and in the interim verify the isolated Setup test lanes (`Story72SetupPolicyTests`, `ProjectConversationMembershipDirectoryTests`, and `Story72SetupTwoReplicaTests`) against two Dapr/Redis replicas with zero skipped cases and zero leaked containers.
+Rerun `Story72SetupPolicyTests`, `ProjectConversationMembershipDirectoryTests` and `Story72SetupTwoReplicaTests` on a reviewed source containing the primitives. Require zero skips and no leaked containers. Once authorized and enrolled, run the non-shipped `durable-story-7-2` G-4 suite with two independently authenticated workers. Retain the native `evidence/epic7/7.2-setup-update.trx`, persisted recovery observations and cleanup proof with zero skipped cases. Confirm active and terminal retention on the selected provider.
 
 ## References
 
 - parent — _bmad-output/initiative-projects/tickets/epic-users-complete-durable-project-decisions-and-recover-them/epic-users-complete-durable-project-decisions-and-recover-them.md, section Requirements
 - architecture — docs/adr/durable-task-commit-boundary.md, sections 1–4
 - architecture — _bmad-output/planning-artifacts/architecture/architecture-projects-2026-07-15/ARCHITECTURE-SPINE.md, AD-4, AD-5, AD-9, AD-12, AD-14, AD-15, AD-16, AD-19, AD-20, AD-26, AD-31, AD-32, AD-33
-- handoff — _bmad-output/implementation-artifacts/evidence/epic7/7.2-governed-qualification-preflight.md, section Reconciled Story 7.2 owner-handoff plan (2026-12-26)
+- handoff — _bmad-output/implementation-artifacts/evidence/epic7/7.2-governed-qualification-preflight.md, section Current qualification handoff
 - evidence — _bmad-output/implementation-artifacts/evidence/epic7/7.2-isolated-owner-decision.md
 - evidence — _bmad-output/implementation-artifacts/spec-setup-completion-read.md
 - evidence — _bmad-output/implementation-artifacts/spec-7-2-update-project-setup-idempotently.md
@@ -96,7 +97,7 @@ Verify: Run the non-shipped `durable-story-7-2` G-4 qualification suite (once Ev
 - Risk (`high`): Setup updates mutate cross-Conversation context policy and rely on original-actor Folder/Conversations authorization plus exact-version read confirmation; a defect risks unauthorized policy writes, stale-worker double appends, or premature `Succeeded` status.
 - Extra high-risk check beyond criteria: Independently inspect the persisted Project event stream, task admission/receipt records, audit timeline, and completion-read output after restart and takeover to confirm zero private Setup text, `MetadataClassification`, credentials, or foreign payloads appear in any receipt, log, or conflict response.
 - Landed Projects deliverables: Isolated SDK writer signed off at `bf0b53bd`; internal completion read (`ProjectReadQueryExecutor.GetSetupConfirmationAsync` and `src/Hexalith.Projects/SetupCompletion/`) landed at `3fce28a9`; active ordinal `"Open"` Conversations lifecycle enforcement (`ProjectConversationMembershipDirectory.IsCurrentMemberAsync`) landed at `8181f13c`.
-- Remaining Projects replacement scope once upstream seams land: Replace fixture-only `tests/Hexalith.Projects.SdkWriter/Workflow/ProjectSetupTaskStore.cs`, `ProjectSetupCommitFence.cs`, and `ProjectSetupCommitEffect.cs` with `Hexalith.EventStore`'s three minimal Durable Task primitives, and add the non-shipped `tests/Hexalith.Projects.Story72.Qualification.Tests` suite for Platform's `durable-story-7-2` enrollment.
-- Upstream governed prerequisites (tracked in the reconciled owner-handoff plan): (1) `Hexalith.EventStore` three minimal Durable Task primitives (critical path for Stories 7.2–7.15); (2) `Hexalith.Folders` task-backed original-actor `manage_folder_access` check on incumbent Folder; (3) `Hexalith.Conversations` task-backed original-actor delegation for `NativeMembershipOnly` active `"Open"` read; (4) `Hexalith.Platform` + `Hexalith.Builds` two-worker Setup composition, provider/deadline/size limits, and matching exact-source G-6 closure.
+- Projects removed `ProjectSetupTaskStore` and `ProjectSetupCommitFence` and rewired `ProjectSetupCommitEffect` to `IDurableTaskStepCommitStore` at `b314c9b4`. The remaining Projects work is the non-shipped `tests/Hexalith.Projects.Story72.Qualification.Tests` suite and its enrollment.
+- Governed prerequisites include an accepted EventStore source, fresh task-backed Folders and Conversations checks for the original actor, Platform/Builds enrollment and matching G-6 evidence. Reuse the internal read and the fenced writer. The earlier 7.1 qualification does not cover Setup.
 - Governance boundary: Story 7.2 remains in `backlog` under `tools/planning/validate_production_authority.py` until upstream seams land and an explicit owner scheduling decision authorizes entry (`--start-story 7.2`).
 - Deferred follow-ups retained outside Story 7.2: Authorized advanced-head reconciliation (`BH-8`) routes to Story 7.15; governed task/denial/audit-history query qualification (`BH-10`, `BH-11`, `L1-BH-12`) routes to Story 8.1.
