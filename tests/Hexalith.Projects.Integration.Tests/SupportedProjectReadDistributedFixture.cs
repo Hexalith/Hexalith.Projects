@@ -116,7 +116,7 @@ internal sealed partial class SupportedProjectReadDistributedFixture : IDisposab
             || !TenantCanonicalizer.TryCanonicalize(foreignTenant, out string canonicalForeign) || canonicalForeign != foreignTenant)
             throw new ArgumentException("Synthetic credentials require canonical public Tenant identities.");
         List<Claim> claims = [new("sub", tenant == foreignTenant ? "foreign-actor" : "actor-1"), new("tenant_id", tenant), new("eventstore:tenant", tenant),
-            new("azp", chatbot ? "chatbot" : "operator-web"), new("eventstore:surface", chatbot ? "agent" : "ui"), new("client_id", "synthetic-client"), new("act", "{\"sub\":\"delegation-1\"}"),
+            new("azp", chatbot ? "chatbot" : "operator-web"), new("eventstore:surface", chatbot ? "agent" : "ui"), new("client_id", "issuing-client"), new("act", "{\"sub\":\"delegation-1\"}"),
             new("scope", "projects.read projects.list"), new("projects:role", projectAdministrator ? "TenantProjectAdministrator" : chatbot ? "ProjectUser" : "TenantOperator")];
         foreach (string permission in new[] { "command:submit", "query:read", "replay:read", "read_metadata", "projects:read", "projects:list",
             "create_folder", "manage_folder_access", "manage_organization_acl" }) claims.Add(new("eventstore:permission", permission));
@@ -730,7 +730,7 @@ internal sealed partial class SupportedProjectReadDistributedFixture : IDisposab
     }
 
     private IEnumerable<string> ProtectedValues() => new[] { Tenant, ForeignTenant, PrimaryActor, ForeignActor, "project-a", "project-b", "folder-project",
-        "legacy-a", "legacy-b", "Legacy project", "Restricted legacy description", "Restricted legacy setup reference", "Synthetic", "Foreign synthetic name", "Owned folder label", "delegation-1", "synthetic-client", "operator-web", "chatbot", "projects.read",
+        "legacy-a", "legacy-b", "Legacy project", "Restricted legacy description", "Restricted legacy setup reference", "Synthetic", "Foreign synthetic name", "Owned folder label", "delegation-1", "synthetic-client", "issuing-client", "operator-web", "chatbot", "projects.read",
         Setting("UserIssuer"), Setting("UserKeyPath"), Setting("CertificatePassword"), Setting("EventStoreSecret"), Setting("ProjectsSecret"),
         Setting("ChannelToken"), Setting("ReceiptKey"), Setting("OwnerPrivateKey"), Setting("OwnerPublicKey"), HumanToken(Tenant) }
         .Concat(_browserReadToken is { } readToken ? new[] { readToken } : []);

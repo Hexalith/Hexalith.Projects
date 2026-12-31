@@ -79,6 +79,7 @@ public sealed class SupportedProjectAdvisoryReadinessTests
     [InlineData("expired")]
     [InlineData("short")]
     [InlineData("bootstrap")]
+    [InlineData("string-bootstrap")]
     [InlineData("actor")]
     [InlineData("tenant")]
     [InlineData("issuer")]
@@ -87,7 +88,8 @@ public sealed class SupportedProjectAdvisoryReadinessTests
         DateTime now = DateTime.UtcNow;
         List<Claim> claims = [new("sub", mutation == "actor" ? "other" : "actor"), new("eventstore:current-tenant", mutation == "tenant" ? "other" : "tenant"),
             new("projects:role", "TenantProjectAdministrator"), new("scope", "projects.read projects.list"), new("aud", "hexalith-eventstore")];
-        if (mutation == "bootstrap") claims.Add(new("global_admin", "true"));
+        if (mutation == "bootstrap") claims.Add(new("global_admin", "true", ClaimValueTypes.Boolean));
+        if (mutation == "string-bootstrap") claims.Add(new("global_admin", "true"));
         JwtSecurityToken token = new(mutation == "issuer" ? "other" : "issuer", "supported-read-users", claims,
             expires: mutation == "expired" ? now.AddSeconds(-1) : mutation == "short" ? now.AddSeconds(89) : now.AddMinutes(5));
         Assert.False(SupportedProjectAdvisoryReadiness.HasFreshAuthority(token, "actor", "tenant", "issuer", now));

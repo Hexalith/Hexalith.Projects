@@ -407,12 +407,17 @@ class PrivateBoundaryTests(unittest.TestCase):
                 "python3", "-B", str(LAUNCHER.ROOT / "tools/qualification/run_live_project_fixtures.py"),
                 "--timeout", "90", "--evidence", evidence,
             ])
-            for selector in ({"CI": "true"}, {"E2E_SHARED_APPHOST": "1"}):
-                with self.subTest(selector=selector):
-                    selected = subprocess.run(["bash", str(script)], env=dict(env, **selector), capture_output=True, text=True, timeout=10)
-                    self.assertNotEqual(selected.returncode, 0)
-                    self.assertIn("KEYCLOAK_CLIENT_ID", selected.stderr)
-                    self.assertEqual("", selected.stdout)
+            scheduled = subprocess.run(["bash", str(script)], cwd=root, env=dict(env, CI="true"),
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(scheduled.returncode, 0, scheduled.stderr)
+            self.assertEqual(scheduled.stdout.splitlines(), [
+                str(root), "-B", str(LAUNCHER.ROOT / "tools/qualification/run_scheduled_package_e2e.py"),
+            ])
+            shared = subprocess.run(["bash", str(script)], env=dict(env, E2E_SHARED_APPHOST="1"),
+                capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(shared.returncode, 0)
+            self.assertIn("KEYCLOAK_CLIENT_ID", shared.stderr)
+            self.assertEqual("", shared.stdout)
             supported = subprocess.run(["bash", str(script)], env=dict(env, E2E_SUPPORTED_READS_ONLY="1"),
                 capture_output=True, text=True, timeout=10)
             self.assertEqual(0, supported.returncode, supported.stderr)

@@ -1,0 +1,108 @@
+{
+  "scope": "Ordinary Projects Debug only",
+  "date": "2026-12-27",
+  "governedExecution": false,
+  "baseline": {
+    "launcherResult": "failed",
+    "runReportSha256": "9dd9e4faf3b956508f88b82fdee8f2e87e4220fe4e103571ae62ce9b22c71b11",
+    "sourceManifestSha256": "fbe8c7ee401d19f888ff7e0f873cfff52d0195894f0c48f54fd1a296795ad93d",
+    "enrollmentSourcesSha256": {
+      "run_owned.py": "c01a98f097a42250205d7107c407d32a13836e2640f365469c9d6e41f68cb978",
+      "adopt_run_owned.py": "1d77641607260433ca05d3beb7b05212ff0e2c329243f13450a161faa05d4956"
+    },
+    "providerSha256": "405614DB4924116AB2851743A24855120A6EB2D0F3204E04A76688324D1D4594",
+    "freshVerifiedProbes": 15,
+    "emptyRedis": true,
+    "cleanup": {
+      "absenceChecksPassed": 9,
+      "ownedProcesses": 9,
+      "appHostContainers": 4,
+      "privateMaterialRemoved": true,
+      "preexistingResourcesPreserved": true
+    },
+    "receiptObservation": {
+      "Phase": "response-received",
+      "HttpStatus": 500,
+      "rootMatch": true,
+      "attemptMatch": true
+    },
+    "bootstrapTrace": {
+      "tokenHttp400": 5,
+      "tenantsProcessHttp401": 5,
+      "gatewayHttp500": 5,
+      "dapr": "ERR_DIRECT_INVOKE"
+    }
+  },
+  "candidate": {
+    "launcherResult": "passed",
+    "runReportSha256": "470ca894b879ad5d989d98ae5775aa1545ace8ef5c342e40854c582da75eccb6",
+    "sourceManifestSha256": "fbe8c7ee401d19f888ff7e0f873cfff52d0195894f0c48f54fd1a296795ad93d",
+    "enrollmentSourcesSha256": {
+      "run_owned.py": "15418bd5e4c71ef64e0c13f5dee1644115408b4f94935c66c7ea5175d685d81a",
+      "adopt_run_owned.py": "1d77641607260433ca05d3beb7b05212ff0e2c329243f13450a161faa05d4956"
+    },
+    "providerSha256": "405614DB4924116AB2851743A24855120A6EB2D0F3204E04A76688324D1D4594",
+    "freshVerifiedProbes": 18,
+    "emptyRedis": true,
+    "cleanup": {
+      "absenceChecksPassed": 9,
+      "ownedProcesses": 9,
+      "appHostContainers": 4,
+      "privateMaterialRemoved": true,
+      "preexistingResourcesPreserved": true
+    },
+    "receiptObservation": {
+      "Phase": "accepted",
+      "HttpStatus": 202,
+      "rootMatch": true,
+      "attemptMatch": true
+    },
+    "baseRevisions": {
+      "projects": "16f07307fe64ba6f1ac37169c188a3d108575aa9",
+      "platform": "5981ffabbddeb4089d75c62f424548659121492c",
+      "eventstore": "2ecaf16cdea445be8310d0a1666528f8ddfd50a5",
+      "tenants": "52301216d3b93d6a1c955762870d571cb27e1309"
+    },
+    "appHostSha256": "f479b127d3b4843667af27e4da380ca883c0c38a2141d91d50e5ecf42dd9aed7",
+    "nativeMethod": "Hexalith.Projects.Integration.Tests.OrdinaryRunModeLiveTests.QualifiesOwnedCatalogAndDelivery",
+    "nativeResult": "Pass",
+    "nativeXmlSha256": "ca65fd161e94ea5921d86c81bdf195075790d7003021564319e7127e795082ad",
+    "nativeReceiptSha256": "21f447a9fa00c71ee89beeb5e9a0bd7261dab035b78f3d86c9f8db1c43ec6b27",
+    "nativeReceipt": {
+      "catalog": {
+        "epoch": 1,
+        "generation": 1,
+        "rootDigest": "55c92397320fe014254684eb16b76dc40cec532e6feb94b8d768aa51ec5fdf54",
+        "activationBindingDigest": "c4628a8e93dabc0647373ae805c0cfdda8194c7660fd44bdd5cee9a79de6d75c",
+        "servingReceivers": [
+          "eventstore",
+          "projects",
+          "tenants"
+        ]
+      },
+      "persisted": {
+        "bootstrap": true,
+        "tenantMembership": true,
+        "projectHistory": true,
+        "projectProjection": true,
+        "queryMatchedProjection": true,
+        "refusalsUnchanged": true
+      },
+      "source": {
+        "bootstrapEvents": 1,
+        "membershipEvents": 2,
+        "projectEvents": 2,
+        "projectHead": 2,
+        "projectGlobalPosition": 5,
+        "projectionDelivery": "named-sdk-callback"
+      },
+      "credentials": {
+        "human": "allowed",
+        "missingWorkload": "refused",
+        "wrongWorkload": "refused",
+        "missingHuman": "refused",
+        "wrongHuman": "refused"
+      }
+    }
+  }
+}

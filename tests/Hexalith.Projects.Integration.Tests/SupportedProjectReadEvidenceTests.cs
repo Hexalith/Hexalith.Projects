@@ -1,6 +1,7 @@
 #if SUPPORTED_PROJECT_READ_DISTRIBUTED
 namespace Hexalith.Projects.Integration.Tests;
 
+using System.IdentityModel.Tokens.Jwt;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Security.Claims;
@@ -62,6 +63,8 @@ public sealed class SupportedProjectReadEvidenceTests
     public void PublicFixtureAdministratorGrantsExcludeHistoricalStorage()
     {
         List<Claim> claims = SupportedProjectReadDistributedFixture.HumanClaims("primary", "foreign", chatbot: false, administrator: true);
+        Assert.True(Assert.IsType<bool>(new JwtPayload(claims)["global_admin"]));
+        Assert.Equal("issuing-client", claims.Single(claim => claim.Type == "client_id").Value);
         Assert.Equal(["primary"], claims.Where(claim => claim.Type == "eventstore:tenant").Select(claim => claim.Value));
         Assert.DoesNotContain(claims, claim => claim.Value == "system");
         Assert.Equal(new[] { "command:submit", "query:read", "replay:read", "read_metadata", "projects:read", "projects:list",

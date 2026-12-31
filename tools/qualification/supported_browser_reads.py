@@ -222,7 +222,7 @@ def prepare_oidc(root, private, isolation, owned, run, free_port, password, *, e
             raise RuntimeError('The real OIDC credential omitted its stable subject.')
         permissions = claims.get('eventstore:permission', [])
         if (not isinstance(permissions, list) or not {'projects:read', 'projects:list', 'global-administrators:bootstrap'}.issubset(set(permissions))
-                or str(claims.get('global_admin', '')).lower() != 'true'
+                or claims.get('global_admin') is not True
                 or claims.get('projects:role') != 'TenantProjectAdministrator'
                 or claims.get('eventstore:surface') != 'ui'):
             raise RuntimeError('The real OIDC fixture credential omitted required bootstrap/read authority.')

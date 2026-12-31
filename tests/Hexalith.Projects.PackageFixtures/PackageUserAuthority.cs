@@ -41,7 +41,7 @@ internal sealed class PackageUserAuthority(WebApplication application, RSA key, 
             if (form["grant_type"] != "password" || form["password"] != password || !tenants.TryGetValue(username, out string? tenant)
                 || client is not ("supported-read-bootstrap" or "supported-read-reader")) return Results.Unauthorized();
             List<Claim> claims = [new("sub", username), new("tenant_id", tenant), new("eventstore:tenant", tenant),
-                new("azp", "operator-web"), new("eventstore:surface", "ui"), new("client_id", "synthetic-client"),
+                new("azp", "operator-web"), new("eventstore:surface", "ui"), new("client_id", client),
                 new("projects:role", "TenantProjectAdministrator")];
             foreach (string permission in permissions) claims.Add(new("eventstore:permission", permission));
             foreach (string domain in new[] { "projects", "folders", "tenants", "global-administrators" }) claims.Add(new("eventstore:domain", domain));

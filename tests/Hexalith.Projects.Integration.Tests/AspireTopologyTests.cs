@@ -13,6 +13,7 @@ using global::Aspire.Hosting.Dotnet;
 
 using CommunityToolkit.Aspire.Hosting.Dapr;
 
+using Hexalith.EventStore.Contracts.Identity;
 using Hexalith.Projects.AppHost;
 using Hexalith.Projects.Aspire;
 
@@ -305,6 +306,9 @@ public sealed class AspireTopologyTests
                     candidate.GetProperty("username").GetString(),
                     username,
                     StringComparison.Ordinal));
+            JsonElement grants = user.GetProperty("attributes").GetProperty("tenants");
+            TenantCanonicalizer.TryCanonicalizeGrants(
+                grants.EnumerateArray().Select(static item => item.GetString()), out _).ShouldBeTrue();
             string[] permissions = user
                 .GetProperty("attributes")
                 .GetProperty("permissions")

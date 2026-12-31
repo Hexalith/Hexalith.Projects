@@ -1892,7 +1892,7 @@ class SupportedReadDelegatedIssuerTests(unittest.TestCase):
             self.assertNotIn("tenant_id", claims)
             self.assertNotIn("eventstore:tenant", claims)
             self.assertEqual(claims["exp"] - claims["iat"], 120)
-            self.assertEqual(claims["global_admin"], "true")
+            self.assertIs(claims["global_admin"], True)
             self.assertEqual(claims["eventstore:permission"], ["global-administrators:bootstrap"])
             (private / "signature").write_bytes(decode(signature))
             (private / "unsigned").write_text(header + "." + payload)
@@ -3053,6 +3053,19 @@ class BrowserReviewCorrectionsTests(unittest.TestCase):
         self.assertEqual(document.text, "[redacted]")
         clean = '<?xml version="1.0"?>\n<failure message="safe"><![CDATA[unchanged]]></failure>'
         self.assertEqual(self.browser.sanitize_output(clean, []), clean)
+
+    def test_human_clients_map_one_boolean_global_admin_access_claim(self):
+        realm = json.loads((ROOT / "src/Hexalith.Projects.AppHost/KeycloakRealms/hexalith-realm.json").read_text())
+        clients = {client["clientId"]: client for client in realm["clients"]}
+        for name in ("hexalith-eventstore", "hexalith-projects-ui"):
+            with self.subTest(client=name):
+                configs = [mapper["config"] for mapper in clients[name]["protocolMappers"]
+                           if mapper["config"].get("claim.name") == "global_admin"]
+                self.assertEqual(len(configs), 1)
+                self.assertEqual(configs[0]["user.attribute"], "global_admin")
+                self.assertEqual(configs[0]["jsonType.label"], "boolean")
+                self.assertEqual(configs[0]["multivalued"], "false")
+                self.assertEqual(configs[0]["access.token.claim"], "true")
 
     def test_standard_keycloak_scopes_keep_real_identity_and_role_mappers(self):
         realm = json.loads((ROOT / "src/Hexalith.Projects.AppHost/KeycloakRealms/hexalith-realm.json").read_text())

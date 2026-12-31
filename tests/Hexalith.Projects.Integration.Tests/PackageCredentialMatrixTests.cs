@@ -127,6 +127,7 @@ public sealed class PackageCredentialMatrixTests
                     token.Claims.Single(claim => claim.Type == "azp").Value.ShouldBe("operator-web");
                     token.Claims.Single(claim => claim.Type == "eventstore:surface").Value.ShouldBe("ui");
                     token.Claims.Single(claim => claim.Type == "projects:role").Value.ShouldBe("TenantProjectAdministrator");
+                    token.Payload["client_id"].ShouldBe(administrator ? "supported-read-bootstrap" : "supported-read-reader");
                     token.Claims.Any(claim => claim.Type == "global_admin" && claim.Value == "true").ShouldBe(administrator);
                     using JsonDocument payload = JsonDocument.Parse(Base64UrlEncoder.DecodeBytes(token.RawPayload));
                     payload.RootElement.TryGetProperty("global_admin", out JsonElement grant).ShouldBe(administrator);
@@ -298,6 +299,7 @@ public sealed class PackageCredentialMatrixTests
         claims.Single(claim => claim.Type == "sub").Value.ShouldBe("actor-1");
         claims.Single(claim => claim.Type == "eventstore:surface").Value.ShouldBe(surface);
         claims.Single(claim => claim.Type == "azp").Value.ShouldBe(chatbot ? "chatbot" : "operator-web");
+        claims.Single(claim => claim.Type == "client_id").Value.ShouldBe("issuing-client");
         claims.Single(claim => claim.Type == "projects:role").Value.ShouldBe(role);
         claims.Any(claim => claim.Type == "eventstore:permission" && claim.Value == "projects:inspect_descriptive_metadata").ShouldBe(inspect);
         claims.ShouldNotContain(claim => claim.Type == "global_admin" || claim.Type == "is_global_admin");
@@ -316,6 +318,7 @@ public sealed class PackageCredentialMatrixTests
         List<Claim> administrator = PackageReadFixture.HumanClaims("primary", "foreign", chatbot: false, administrator: true);
         administrator.ShouldContain(claim => claim.Type == "global_admin" && claim.Value == "true");
         administrator.Single(claim => claim.Type == "global_admin").ValueType.ShouldBe(ClaimValueTypes.Boolean);
+        new JwtPayload(administrator)["global_admin"].ShouldBe(true);
         administrator.ShouldContain(claim => claim.Type == "eventstore:permission" && claim.Value == "tenants:create");
         administrator.Where(claim => claim.Type == "eventstore:tenant").Select(claim => claim.Value).ShouldBe(["primary"]);
     }
