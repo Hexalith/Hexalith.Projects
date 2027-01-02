@@ -34,8 +34,23 @@ public static class ProjectsInfrastructureServiceCollectionExtensions
         services.TryAddSingleton<IProjectProjectionStore, DaprProjectProjectionStore>();
         services.TryAddSingleton<ProjectEventProjectionProcessor>();
 
+        // Let the EventStore domain SDK own the outbound dapr-sidecar probe when present (EventStore 8.2+).
+        // Older SDKs and standalone worker compositions still retain the fallback registration.
+        HealthCheckRegistration daprSidecarFallback = new(
+            "dapr-sidecar",
+            static _ => new ProjectsDaprSidecarFallbackHealthCheck(),
+            failureStatus: HealthStatus.Unhealthy,
+            tags: ["ready", "dapr"]);
+        _ = services.PostConfigure<HealthCheckServiceOptions>(options =>
+        {
+            if (!options.Registrations.Any(static check =>
+                string.Equals(check.Name, "dapr-sidecar", StringComparison.OrdinalIgnoreCase)))
+            {
+                options.Registrations.Add(daprSidecarFallback);
+            }
+        });
+
         _ = services.AddHealthChecks()
-            .AddCheck("dapr-sidecar", () => HealthCheckResult.Healthy("Dapr sidecar configured by Aspire."), tags: ["ready", "dapr"])
             .AddCheck("dapr-state-store", () => HealthCheckResult.Healthy("Dapr state-store component configured."), tags: ["ready", "dapr", "state"])
             .AddCheck("dapr-pubsub", () => HealthCheckResult.Healthy("Dapr pub/sub component configured."), tags: ["ready", "dapr", "pubsub"])
             .AddCheck("eventstore-gateway", () => HealthCheckResult.Healthy("EventStore gateway dependency configured."), tags: ["ready", "eventstore"])
