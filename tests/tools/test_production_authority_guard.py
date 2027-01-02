@@ -25,6 +25,16 @@ if SPEC is None or SPEC.loader is None:
     raise RuntimeError(f"Cannot load scheduling guard from {GUARD_PATH}")
 GUARD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(GUARD)
+_FAST_YAML_LOADER = getattr(GUARD.yaml, "CSafeLoader", GUARD.yaml.SafeLoader)
+_FAST_YAML_DUMPER = getattr(GUARD.yaml, "CSafeDumper", GUARD.yaml.SafeDumper)
+
+
+def _load_yaml_fast(text: str) -> Any:
+    return GUARD.yaml.load(text, Loader=_FAST_YAML_LOADER)
+
+
+def _dump_yaml_fast(data: Any) -> str:
+    return GUARD.yaml.dump(data, Dumper=_FAST_YAML_DUMPER, sort_keys=False)
 
 
 class ProductionAuthorityGuardTests(unittest.TestCase):
@@ -420,7 +430,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                         parent[field_path[-1]] = value
                         with self.assertRaisesRegex(GUARD.GuardViolation, field_path[-1]):
                             self.validate_boundary(
-                                sprint=GUARD.yaml.safe_dump(index, sort_keys=False),
+                                sprint=_dump_yaml_fast(index),
                                 deferred=self.accepted_deferred() if accepted else None,
                                 p0=self.accepted_p0() if accepted else None,
                                 record=self.acceptance_record() if accepted else None,
@@ -441,7 +451,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                         metadata[field]["EventStore Owner"] = "accept; unrelated owner"
                     with self.assertRaisesRegex(GUARD.GuardViolation, field):
                         self.validate_boundary(
-                            sprint=GUARD.yaml.safe_dump(index, sort_keys=False),
+                            sprint=_dump_yaml_fast(index),
                             deferred=self.accepted_deferred(), p0=self.accepted_p0(),
                             record=self.acceptance_record(),
                         )
@@ -458,7 +468,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                 metadata["candidate"]["eventstore_version"] = "9.0.0"
                 with self.assertRaisesRegex(GUARD.GuardViolation, "revalidation.status"):
                     self.validate_boundary(
-                        sprint=GUARD.yaml.safe_dump(index, sort_keys=False),
+                        sprint=_dump_yaml_fast(index),
                         deferred=self.accepted_deferred(), p0=self.accepted_p0(),
                         record=self.acceptance_record(),
                     )
@@ -473,7 +483,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                 index = GUARD._load_yaml_text(self.sprint, "fixture")
                 index["p1r_current_revalidation"]["candidate"] = candidate
                 with self.assertRaisesRegex(GUARD.GuardViolation, "revalidation.candidate"):
-                    self.validate_boundary(sprint=GUARD.yaml.safe_dump(index, sort_keys=False))
+                    self.validate_boundary(sprint=_dump_yaml_fast(index))
 
     def test_pending_candidate_cannot_fabricate_historical_acceptance_summaries(self) -> None:
         for accepted in (False, True):
@@ -491,7 +501,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                         GUARD.GuardViolation, field if accepted else "fixed acceptance record"
                     ):
                         self.validate_boundary(
-                            sprint=GUARD.yaml.safe_dump(index, sort_keys=False),
+                            sprint=_dump_yaml_fast(index),
                             deferred=self.accepted_deferred() if accepted else None,
                             p0=self.accepted_p0() if accepted else None,
                             record=self.acceptance_record() if accepted else None,
@@ -510,7 +520,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                 self.assertEqual(
                     GUARD.EXPECTED_PRODUCTION_EPICS,
                     self.validate_boundary(
-                        sprint=GUARD.yaml.safe_dump(index, sort_keys=False),
+                        sprint=_dump_yaml_fast(index),
                         deferred=self.accepted_deferred() if accepted else None,
                         p0=self.accepted_p0() if accepted else None,
                         record=self.acceptance_record() if accepted else None,
@@ -521,7 +531,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
         index = GUARD._load_yaml_text(self.sprint, "fixture")
         index["p1r_current_revalidation"]["status"] = "accepted"
         with self.assertRaisesRegex(GUARD.GuardViolation, "accepted P1R revalidation"):
-            self.validate_boundary(sprint=GUARD.yaml.safe_dump(index, sort_keys=False))
+            self.validate_boundary(sprint=_dump_yaml_fast(index))
 
     def test_optional_readiness_metadata_can_be_absent(self) -> None:
         index = GUARD._load_yaml_text(self.accepted_sprint(), "fixture")
@@ -532,7 +542,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
         self.assertEqual(
             GUARD.EXPECTED_PRODUCTION_EPICS,
             self.validate_boundary(
-                sprint=GUARD.yaml.safe_dump(index, sort_keys=False),
+                sprint=_dump_yaml_fast(index),
                 deferred=self.accepted_deferred(), p0=self.accepted_p0(),
                 record=self.acceptance_record(),
             ),
@@ -698,7 +708,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                 index["story_7_1_governed"][field] = value
                 self.validate_boundary(**{
                     **self.feature_snapshot(True),
-                    "sprint": GUARD.yaml.safe_dump(index, sort_keys=False),
+                    "sprint": _dump_yaml_fast(index),
                 })
         for field in ("status", "current_checkout_status"):
             with self.subTest(field=field), self.assertRaisesRegex(GUARD.GuardViolation, "matching G-6 pending"):
@@ -706,7 +716,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                 index["qualification_gates"]["G-6"][field] = "accepted"
                 self.validate_boundary(**{
                     **self.feature_snapshot(True),
-                    "sprint": GUARD.yaml.safe_dump(index, sort_keys=False),
+                    "sprint": _dump_yaml_fast(index),
                 })
 
     def test_p0_stage_1_and_dw_closures_require_the_selected_manifest(self) -> None:
@@ -845,7 +855,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                     )
 
     def test_approved_advisory_story_can_progress_without_opening_other_gates(self) -> None:
-        sprint = GUARD.yaml.safe_load(self.sprint)
+        sprint = _load_yaml_fast(self.sprint)
         for status in ("blocked", "backlog", "ready-for-dev", "in-progress", "review", "done"):
             with self.subTest(status=status):
                 sprint["development_status"][GUARD.STORY_6_4_KEY] = status
@@ -856,14 +866,14 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
     def test_advisory_exception_rejects_missing_invalid_or_renamed_story(self) -> None:
         for value in (None, "released", "ready", "accepted"):
             with self.subTest(value=value):
-                sprint = GUARD.yaml.safe_load(self.sprint)
+                sprint = _load_yaml_fast(self.sprint)
                 if value is None:
                     sprint["development_status"].pop(GUARD.STORY_6_4_KEY)
                 else:
                     sprint["development_status"][GUARD.STORY_6_4_KEY] = value
                 with self.assertRaisesRegex(GUARD.GuardViolation, "6.4 advisory status"):
                     GUARD._validate_scheduling(sprint)
-        sprint = GUARD.yaml.safe_load(self.sprint)
+        sprint = _load_yaml_fast(self.sprint)
         sprint["development_status"]["6-4-advisory-renamed"] = sprint["development_status"].pop(GUARD.STORY_6_4_KEY)
         with self.assertRaisesRegex(GUARD.GuardViolation, "6.4 advisory status"):
             GUARD._validate_scheduling(sprint)
@@ -1060,7 +1070,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                         snapshot = self.feature_snapshot(accepted)
                         index = GUARD._load_yaml_text(snapshot["sprint"], "fixture")
                         GUARD._action_map(index)[action][field] = value
-                        snapshot["sprint"] = GUARD.yaml.safe_dump(index, sort_keys=False)
+                        snapshot["sprint"] = _dump_yaml_fast(index)
                         with self.assertRaisesRegex(GUARD.GuardViolation, action):
                             self.validate_boundary(**snapshot)
 
@@ -1078,7 +1088,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
                     snapshot = self.feature_snapshot(accepted)
                     candidate = GUARD._load_yaml_text(snapshot["sprint"], "fixture")
                     GUARD._action_map(candidate)["7.1-P1"]["status"] = status
-                    snapshot["sprint"] = GUARD.yaml.safe_dump(candidate, sort_keys=False)
+                    snapshot["sprint"] = _dump_yaml_fast(candidate)
                     with self.assertRaisesRegex(GUARD.GuardViolation, "7.1-P1"):
                         self.validate_boundary(**snapshot)
             with self.subTest(accepted=accepted, story="7.1"):
@@ -1095,7 +1105,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
         action["status"] = status
         if link is not None:
             action["projects_evidence_pin"] = link
-        return GUARD.yaml.safe_dump(candidate, sort_keys=False)
+        return _dump_yaml_fast(candidate)
 
     def p2_fixture(
         self, *, durable_task_rollback_revisions: dict[str, str] | None = None
@@ -1270,7 +1280,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
         _, approved, _ = self.story_7_1_entry_fixture()
         with mock.patch.object(GUARD, "STORY_7_1_ENTRY_CANDIDATE", approved["candidate"]):
             return self.validate_boundary(
-                sprint=GUARD.yaml.safe_dump(sprint, sort_keys=False),
+                sprint=_dump_yaml_fast(sprint),
                 deferred=self.story_7_1_entry_deferred() if deferred is None else deferred,
                 p2_artifacts=selected,
             )
@@ -1533,7 +1543,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
         )
         for story, epic in cases:
             with self.subTest(story=story, epic=epic):
-                index = GUARD.yaml.safe_load(self.sprint)
+                index = _load_yaml_fast(self.sprint)
                 status = index["development_status"]
                 status.update({GUARD.STORY_8_1_KEY: story, "epic-8": epic})
                 GUARD._validate_scheduling(index)
@@ -1546,7 +1556,7 @@ class ProductionAuthorityGuardTests(unittest.TestCase):
             ("7-1-activate-a-project-with-exactly-one-authorized-folder", "in-progress"),
         ):
             with self.subTest(key=key, value=value):
-                index = GUARD.yaml.safe_load(self.sprint)
+                index = _load_yaml_fast(self.sprint)
                 status = index["development_status"]
                 status.update({GUARD.STORY_8_1_KEY: "in-progress", "epic-8": "in-progress"})
                 if value is None:

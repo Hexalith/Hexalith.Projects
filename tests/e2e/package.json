@@ -16,7 +16,7 @@
     "test:smoke": "playwright test specs/framework-smoke.spec.ts --project=chromium",
     "test:live:managed": "./run-live-apphost.sh",
     "test:a11y": "playwright test specs/projects-accessibility.spec.ts --project=chromium",
-    "install:browsers": "playwright install --with-deps",
+    "install:browsers": "playwright install --with-deps chromium",
     "report": "playwright show-report",
     "typecheck": "tsc --noEmit",
     "test:package": "dotnet ../Hexalith.Projects.PackageFixtures/bin/Release/net11.0/Hexalith.Projects.PackageFixtures.dll --root ../.."

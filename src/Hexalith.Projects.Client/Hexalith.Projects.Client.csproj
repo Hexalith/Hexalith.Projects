@@ -58,7 +58,7 @@
           BeforeTargets="BeforeCompile"
           Inputs="$(HexalithProjectsContractSpine);$(MSBuildProjectDirectory)/nswag.json;$(HexalithProjectsHelperGeneratorProject);$(MSBuildProjectDirectory)/Generation/Program.cs"
           Outputs="$(HexalithProjectsGeneratedClient)"
-          Condition="'$(DesignTimeBuild)' != 'true'">
+          Condition="'$(DesignTimeBuild)' != 'true' and !('$(CI)' == 'true' and Exists('$(HexalithProjectsGeneratedClient)'))">
     <MakeDir Directories="$(MSBuildProjectDirectory)/Generated" />
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)"
           Command="$(NSwagExe_Net110) run nswag.json /variables:Configuration=$(Configuration)" />
@@ -69,7 +69,7 @@
           BeforeTargets="BeforeCompile"
           Inputs="$(HexalithProjectsContractSpine);$(MSBuildProjectDirectory)/nswag.json;$(HexalithProjectsHelperGeneratorProject);$(MSBuildProjectDirectory)/Generation/Program.cs;@(HexalithProjectsHelperGeneratorInput)"
           Outputs="$(HexalithProjectsGeneratedHelpers)"
-          Condition="'$(DesignTimeBuild)' != 'true'">
+          Condition="'$(DesignTimeBuild)' != 'true' and !('$(CI)' == 'true' and Exists('$(HexalithProjectsGeneratedHelpers)'))">
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)"
           Command="&quot;$(HexalithProjectsDotnetHostPath)&quot; run --project &quot;$(HexalithProjectsHelperGeneratorProject)&quot; $(HexalithProjectsHelperArtifactsArgument) -- --repository-root &quot;$(ProjectsRepositoryDirectory)&quot; --contract &quot;$(HexalithProjectsContractSpine)&quot; --configuration &quot;$(MSBuildProjectDirectory)/nswag.json&quot; --output &quot;$(HexalithProjectsGeneratedHelpers)&quot;" />
   </Target>

@@ -102,7 +102,12 @@ def main(arguments: list[str] | None = None) -> int:
         if options.phase == "prepare":
             if admission:
                 admission.write_inputs(output)
-            values = {"policy": policy_path.relative_to(ROOT).as_posix(), "mode": "governed" if admission else "legacy"}
+            required = True if admission else selection(options.event, options.base_sha, policy)[0]
+            values = {
+                "policy": policy_path.relative_to(ROOT).as_posix(),
+                "mode": "governed" if admission else "legacy",
+                "required": "true" if required else "false",
+            }
             github_output = os.environ.get("GITHUB_OUTPUT")
             if github_output:
                 with Path(github_output).open("a", encoding="utf-8") as stream:

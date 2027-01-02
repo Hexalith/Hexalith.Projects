@@ -130,6 +130,34 @@ class G6ChangeSelectionTests(unittest.TestCase):
 
 
 
+    def test_prepare_emits_required_verdict_from_change_selection(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, patch.object(GATE, "ROOT", Path(temporary)):
+            root = Path(temporary)
+            policy_path = root / "policy.json"
+            policy_path.write_text(json.dumps(POLICY), encoding="utf-8")
+            for label, event, base_sha, selected, expected_required in (
+                ("docs-only push", "push", BASE, (False, "not required by this change"), "false"),
+                ("material push", "push", BASE, (True, "material or submodule change: src/a.cs"), "true"),
+                ("missing base", "push", "", (True, "change base unavailable"), "true"),
+                ("scheduled", "schedule", "", (True, "scheduled qualification"), "true"),
+            ):
+                with self.subTest(label=label):
+                    outputs_file = root / f"{label.replace(' ', '_')}.out"
+                    output_dir = root / f"{label.replace(' ', '_')}.dir"
+                    with patch.object(GATE, "selection", return_value=selected), \
+                         patch.dict(os.environ, {"GITHUB_OUTPUT": str(outputs_file)}):
+                        rc = GATE.main([
+                            "--event", event, "--base-sha", base_sha,
+                            "--policy", "policy.json", "--output", str(output_dir),
+                            "--phase", "prepare",
+                        ])
+                    self.assertEqual(0, rc)
+                    outputs = dict(line.split("=", 1) for line in outputs_file.read_text().splitlines())
+                    self.assertEqual(
+                        {"policy": "policy.json", "mode": "legacy", "required": expected_required},
+                        outputs,
+                    )
+
     def test_unselected_live_1193_preserves_docs_only_but_refuses_required_proof(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(GATE, "ROOT", Path(temporary)):
             root = Path(temporary)
@@ -259,7 +287,7 @@ class GovernedCISelectionTests(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_OUTPUT": str(job_outputs)}):
             self.assertEqual(0, GATE.main([*self.options, "--phase", "prepare"]))
         outputs = dict(line.split("=", 1) for line in job_outputs.read_text().splitlines())
-        self.assertEqual({"policy": self.policy, "mode": "governed"}, outputs)
+        self.assertEqual({"policy": self.policy, "mode": "governed", "required": "true"}, outputs)
         policy = json.loads((f.root / outputs["policy"]).read_bytes())
         self.assertEqual(f.policy["resolvedProjects"], policy["resolvedProjects"])
         self.assertEqual(0, GATE.main([*self.options, "--phase", "catalog", "--policy", outputs["policy"]]))

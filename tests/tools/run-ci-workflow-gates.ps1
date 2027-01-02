@@ -274,9 +274,7 @@ else {
             '        env:'
             '          PYTHONDONTWRITEBYTECODE: ''1'''
             '        run: |'
-            '          python3 -m venv "${RUNNER_TEMP}/shared-renderer-tests"'
-            '          "${RUNNER_TEMP}/shared-renderer-tests/bin/python" -m pip install --disable-pip-version-check jinja2==3.1.6'
-            '          "${RUNNER_TEMP}/shared-renderer-tests/bin/python" -m unittest tests/tools/test_render_skill.py -v'
+            '          "${RUNNER_TEMP}/workflow-gate-venv/bin/python" -m unittest tests/tools/test_render_skill.py -v'
         ) -join "`n"
         if ($rendererStep -cne $expectedRendererStep) {
             $failures.Add('The shared skill renderer must be an exact blocking name/env/run step with bytecode disabled.')
@@ -671,13 +669,24 @@ $expectedWorkflowGatesJob = (@'
           fetch-depth: 1
           submodules: false
 
+      - name: Cache Python test wheels
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: pip-workflow-gates-pyyaml-6.0.3-jinja2-3.1.6
+
+      - name: Prepare Python test environment
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/workflow-gate-venv"
+          "${RUNNER_TEMP}/workflow-gate-venv/bin/python" -m pip install --disable-pip-version-check pyyaml==6.0.3 jinja2==3.1.6
+
       - name: Validate production-authority scheduling guard
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          python3 -m venv "${RUNNER_TEMP}/production-authority-tests"
-          "${RUNNER_TEMP}/production-authority-tests/bin/python" -m pip install --disable-pip-version-check pyyaml==6.0.3
-          "${RUNNER_TEMP}/production-authority-tests/bin/python" -m unittest tests/tools/test_production_authority_guard.py -v
+          "${RUNNER_TEMP}/workflow-gate-venv/bin/python" -m unittest tests/tools/test_production_authority_guard.py -v
 
       - name: Validate BMAD Loop hook relay
         env:
@@ -688,9 +697,7 @@ $expectedWorkflowGatesJob = (@'
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          python3 -m venv "${RUNNER_TEMP}/shared-renderer-tests"
-          "${RUNNER_TEMP}/shared-renderer-tests/bin/python" -m pip install --disable-pip-version-check jinja2==3.1.6
-          "${RUNNER_TEMP}/shared-renderer-tests/bin/python" -m unittest tests/tools/test_render_skill.py -v
+          "${RUNNER_TEMP}/workflow-gate-venv/bin/python" -m unittest tests/tools/test_render_skill.py -v
 
       - name: Validate Git whitespace policy
         env:
@@ -711,9 +718,7 @@ $expectedWorkflowGatesJob = (@'
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          python3 -m venv "${RUNNER_TEMP}/bmad-merge-tests"
-          "${RUNNER_TEMP}/bmad-merge-tests/bin/python" -m pip install --disable-pip-version-check pyyaml==6.0.3
-          "${RUNNER_TEMP}/bmad-merge-tests/bin/python" .agents/skills/bmad-module-builder/scripts/tests/test-merge-atomicity.py
+          "${RUNNER_TEMP}/workflow-gate-venv/bin/python" .agents/skills/bmad-module-builder/scripts/tests/test-merge-atomicity.py
 
       - name: Validate release package tool fixtures
         env:
@@ -738,7 +743,7 @@ $expectedWorkflowGatesJob = (@'
 
       - name: Initialize Builds for current G-6 policy fixtures
         shell: bash
-        run: git -c submodule.recurse=false submodule update --init -- references/Hexalith.Builds
+        run: git -c submodule.recurse=false submodule update --init --depth 1 -- references/Hexalith.Builds
 
       - name: Validate current G-6 change selection
         env:
@@ -766,8 +771,9 @@ $expectedP1rEvidenceJob = @(
     '          fetch-depth: 1'
     '          submodules: false'
     ''
-    '      - name: Initialize root-declared submodules'
-    $initializeBuildLine
+    '      - name: Initialize EventStore submodule'
+    '        shell: bash'
+    '        run: git -c submodule.recurse=false submodule update --init --depth 1 -- references/Hexalith.EventStore'
     ''
     '      - name: Fetch EventStore history and tags read by the P1R evidence replay'
     '        shell: bash'
@@ -793,8 +799,9 @@ $expectedP1rEvidenceJob = @(
 ) -join "`n"
 $expectedProjectGatesStepNames = @(
     'Checkout repository',
-    'Initialize root-declared submodules',
+    'Initialize required submodules',
     'Initialize .NET',
+    'Cache NuGet packages',
     'FrontComposer inspect gate',
     'OpenAPI fingerprint / compatibility gate'
 )
@@ -815,7 +822,7 @@ if (($projectGatesStepNames -join "`n") -cne ($expectedProjectGatesStepNames -jo
 Forbid-Match (Get-ActiveWorkflowText -Text $projectGatesJob) '(validate-runtime-toolchain-evidence|check_g6_packet_gitlinks|run_g6_candidate_gate|run_g6_ci_gate|run_g6_current|test_g6_packet_references)' 'project-gates must not run any G-6 check, so G-6 drift never skips the FrontComposer and OpenAPI gates.'
 Forbid-Match $projectGatesJob '^\s*continue-on-error:' 'project-gates must not tolerate failures with continue-on-error.'
 Forbid-Match $projectGatesJob '^    if:' 'project-gates must not be conditional.'
-Require-Match $projectGatesJob '(?m)^    needs: ci\r?$' 'Project gates must depend only on CI, independently of G-6 qualification.'
+Require-Match $projectGatesJob '(?m)^    needs: workflow-gates\r?$' 'Project gates must depend only on workflow-gates, running in parallel with CI and independently of G-6 qualification.'
 $projectSteps = @(Get-NamedStepBlocks -JobText $projectGatesJob)
 foreach ($gate in @(
     @{ Name = 'FrontComposer inspect gate'; Script = 'run-frontcomposer-inspect-gate.ps1' },
@@ -867,9 +874,21 @@ else {
         '      - name: Validate current G-6 preflight'
         '        shell: bash'
         '        run: |'
-        '          python3 -m unittest tests/tools/test_run_g6_current.py tests/tools/test_g6_qualification_runner.py -v'
-        '          python3 -m unittest tests/tools/test_g6_deferred_contracts.py -v'
-        '          python3 references/Hexalith.Builds/Tools/test_package_readme.py -v'
+        '          set -uo pipefail'
+        '          preflight_dir="${RUNNER_TEMP}/g6-preflight-logs"'
+        '          mkdir -p "$preflight_dir"'
+        '          python3 -m unittest tests/tools/test_run_g6_current.py tests/tools/test_g6_qualification_runner.py -v > "${preflight_dir}/runner.log" 2>&1 &'
+        '          pid_runner=$!'
+        '          python3 -m unittest tests/tools/test_g6_deferred_contracts.py -v > "${preflight_dir}/deferred.log" 2>&1 &'
+        '          pid_deferred=$!'
+        '          python3 references/Hexalith.Builds/Tools/test_package_readme.py -v > "${preflight_dir}/readme.log" 2>&1 &'
+        '          pid_readme=$!'
+        '          status=0'
+        '          wait "$pid_runner" || status=1'
+        '          wait "$pid_deferred" || status=1'
+        '          wait "$pid_readme" || status=1'
+        '          cat "${preflight_dir}/runner.log" "${preflight_dir}/deferred.log" "${preflight_dir}/readme.log"'
+        '          exit "$status"'
     ) -join "`n"
     if ($null -ne $g6PreflightStep -and (Get-TrimmedBlockText -Text $g6PreflightStep.Text) -cne $expectedG6PreflightStep) {
         $failures.Add('Current G-6 preflight must exercise deferred contract controls as a blocking command in the exact name/shell/run step.')

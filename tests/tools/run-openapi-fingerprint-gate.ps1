@@ -48,8 +48,7 @@ if (-not (Test-Path $clientTests)) {
 # supported when global.json selects Microsoft.Testing.Platform.
 Push-Location $repositoryRoot
 try {
-    # Serialize the focused build, matching the repository's fallback validation lane.
-    dotnet build $clientTests --configuration Release -m:1 -warnaserror
+    dotnet build $clientTests --configuration Release -warnaserror
     $exitCode = $LASTEXITCODE
     if ($exitCode -eq 0) {
         $testAssembly = (& dotnet msbuild $clientTests -nologo -p:Configuration=Release -getProperty:TargetPath | Out-String).Trim()

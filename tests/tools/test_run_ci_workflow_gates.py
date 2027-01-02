@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Callable
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,15 +20,66 @@ PACKAGE_IDS = (
     "Hexalith.Conversations.Client", "Hexalith.Conversations.Contracts",
     "Hexalith.Folders.Client", "Hexalith.Folders.Contracts",
 )
+_WARM_PWSH_HOST = r"""
+$ErrorActionPreference = 'Stop'
+$realOut = [Console]::Out
+$realErr = [Console]::Error
+$runspace = [runspacefactory]::CreateRunspace()
+$runspace.Open()
+try {
+    while ($null -ne ($line = [Console]::In.ReadLine())) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        $case = ConvertFrom-Json $line
+        $swOut = [System.IO.StringWriter]::new()
+        $swErr = [System.IO.StringWriter]::new()
+        $savedEnv = @{}
+        foreach ($p in $case.env.PSObject.Properties) {
+            $savedEnv[$p.Name] = [Environment]::GetEnvironmentVariable($p.Name)
+            [Environment]::SetEnvironmentVariable($p.Name, [string]$p.Value)
+        }
+        $code = 0
+        try {
+            [Console]::SetOut($swOut)
+            [Console]::SetError($swErr)
+            $shell = [powershell]::Create()
+            $shell.Runspace = $runspace
+            try {
+                $runspace.SessionStateProxy.Path.SetLocation($case.cwd)
+                $null = $shell.AddScript('& $args[0]; if ($null -eq $LASTEXITCODE) { 0 } else { [int]$LASTEXITCODE }').AddArgument($case.script)
+                $out = $shell.Invoke()
+                $code = if ($out.Count -gt 0 -and $out[-1] -is [int]) { [int]$out[-1] } elseif ($shell.HadErrors) { 1 } else { 0 }
+                foreach ($info in $shell.Streams.Information) { $swOut.WriteLine($info.ToString()) }
+                foreach ($err in $shell.Streams.Error) { $swErr.WriteLine($err.ToString()) }
+            } finally {
+                $shell.Dispose()
+            }
+        } catch {
+            $code = 1
+            $swErr.WriteLine($_.Exception.ToString())
+        } finally {
+            [Console]::SetOut($realOut)
+            [Console]::SetError($realErr)
+            foreach ($k in $savedEnv.Keys) {
+                [Environment]::SetEnvironmentVariable($k, $savedEnv[$k])
+            }
+        }
+        $realOut.WriteLine((ConvertTo-Json @{ returncode = $code; stdout = $swOut.ToString(); stderr = $swErr.ToString() } -Compress))
+        $realOut.Flush()
+    }
+} finally {
+    $runspace.Dispose()
+}
+"""
 
 
 class WorkflowGateTests(unittest.TestCase):
     """Require success on the checkout and rejection of each controlled drift."""
 
-    def setUp(self) -> None:
-        self.temporary = tempfile.TemporaryDirectory(prefix="projects-workflow-gate-")
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._template = tempfile.TemporaryDirectory(prefix="projects-workflow-gate-template-")
+        cls.addClassCleanup(cls._template.cleanup)
+        cls.template_root = Path(cls._template.name) / "repo"
         inputs = (
             GATE, Path("Hexalith.Projects.CI.slnx"), Path("release.config.cjs"),
             Path("Directory.Build.props"), Path("Directory.Packages.props"),
@@ -45,9 +97,45 @@ class WorkflowGateTests(unittest.TestCase):
         paths.extend((ROOT / ".github/workflows").glob("*.y*ml"))
         paths.extend(projects)
         for source in paths:
-            target = self.root / source.relative_to(ROOT)
+            target = cls.template_root / source.relative_to(ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
+
+        host_script = Path(cls._template.name) / "warm-gate-host.ps1"
+        host_script.write_text(_WARM_PWSH_HOST, encoding="utf-8")
+        clean_env = {
+            key: value for key, value in os.environ.items()
+            if key.casefold() not in {name.casefold() for name in VERSION_PROPERTIES}
+        }
+        cls._pwsh_host = subprocess.Popen(
+            ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(host_script)],
+            cwd=cls.template_root,
+            env=clean_env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        cls.addClassCleanup(cls._stop_pwsh_host)
+
+    @classmethod
+    def _stop_pwsh_host(cls) -> None:
+        proc = getattr(cls, "_pwsh_host", None)
+        if proc is None:
+            return
+        try:
+            if proc.stdin is not None and not proc.stdin.closed:
+                proc.stdin.close()
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+            proc.wait(timeout=5)
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="projects-workflow-gate-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name) / "repo"
+        shutil.copytree(self.template_root, self.root)
 
     def replace(self, path: str, before: str, after: str) -> None:
         target = self.root / path
@@ -55,13 +143,29 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertIn(before, text)
         target.write_text(text.replace(before, after), encoding="utf-8")
 
-    def run_gate(self, *, environment: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        clean_environment = {key: value for key, value in os.environ.items()
-                             if key.casefold() not in {name.casefold() for name in VERSION_PROPERTIES}}
-        clean_environment.update(environment or {})
-        return subprocess.run(
-            ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(self.root / GATE)],
-            cwd=self.root, env=clean_environment, capture_output=True, text=True, timeout=30,
+    def run_gate(
+        self,
+        *,
+        environment: dict[str, str] | None = None,
+        root: Path | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        workspace = root or self.root
+        script = str(workspace / GATE)
+        proc = self._pwsh_host
+        assert proc.stdin is not None and proc.stdout is not None
+        payload = json.dumps({"script": script, "cwd": str(workspace), "env": environment or {}})
+        proc.stdin.write(payload + "\n")
+        proc.stdin.flush()
+        response_line = proc.stdout.readline()
+        if not response_line:
+            stderr = proc.stderr.read() if proc.stderr is not None else ""
+            raise AssertionError(f"Warm PowerShell gate host exited unexpectedly: {stderr}")
+        data = json.loads(response_line)
+        return subprocess.CompletedProcess(
+            ["pwsh", "-File", script],
+            int(data["returncode"]),
+            str(data["stdout"]),
+            str(data["stderr"]),
         )
 
     def assert_rejected(self, diagnostic: str, **kwargs) -> None:
@@ -70,36 +174,58 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertIn(diagnostic, result.stderr)
         self.assertNotIn("PASSED", result.stdout)
 
+    def assert_rejected_cases(
+        self,
+        cases: list[tuple[str, Callable[[Path], None] | None, str, dict[str, str] | None]],
+        *,
+        base_root: Path | None = None,
+    ) -> None:
+        source_root = base_root or self.root
+        for label, mutate, diagnostic, env in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory(prefix="projects-workflow-gate-case-") as temp_dir:
+                    case_root = Path(temp_dir) / "repo"
+                    shutil.copytree(source_root, case_root)
+                    if mutate is not None:
+                        mutate(case_root)
+                    self.assert_rejected(diagnostic, environment=env, root=case_root)
+
     def test_reviewed_prerequisite_jobs_reject_any_changed_execution(self) -> None:
-        path = self.root / ".github/workflows/release.yml"
-        original = path.read_text()
+        original = (self.root / ".github/workflows/release.yml").read_text()
+        cases = []
         for before, after in (
             ("--profile projects --report prerequisite-qualification.json", "--profile eventstore --report prerequisite-qualification.json"),
             ("--profile projects --report prerequisite-publication.json", "--profile eventstore --report prerequisite-publication.json"),
         ):
-            with self.subTest(before=before):
-                self.assertIn(before, original)
-                path.write_text(original.replace(before, after))
-                self.assert_rejected("differs from the exact owner-qualified publisher")
-        path.write_text(original)
+            self.assertIn(before, original)
+            cases.append((
+                before,
+                lambda root, b=before, a=after: (root / ".github/workflows/release.yml").write_text(original.replace(b, a)),
+                "differs from the exact owner-qualified publisher",
+                None,
+            ))
+        self.assert_rejected_cases(cases)
 
     def test_unrelated_release_job_remains_forbidden(self) -> None:
         self.replace(".github/workflows/release.yml", "jobs:\n", "jobs:\n  unrelated-publisher:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo forbidden\n")
         self.assert_rejected("additional jobs are forbidden")
 
     def test_root_execution_context_and_dispatch_default_cannot_drift(self) -> None:
-        path = self.root / ".github/workflows/release.yml"
-        original = path.read_text()
+        original = (self.root / ".github/workflows/release.yml").read_text()
+        cases = []
         for before, after in (
             ("default: full", "default: contracts-prerequisite"),
             ("jobs:\n", "defaults:\n  run:\n    shell: python\njobs:\n"),
             ("jobs:\n", "defaults:\n  run:\n    working-directory: does-not-exist\njobs:\n"),
         ):
-            with self.subTest(after=after):
-                self.assertIn(before, original)
-                path.write_text(original.replace(before, after))
-                self.assert_rejected("root context differs from the approved publication profiles")
-        path.write_text(original)
+            self.assertIn(before, original)
+            cases.append((
+                after,
+                lambda root, b=before, a=after: (root / ".github/workflows/release.yml").write_text(original.replace(b, a)),
+                "root context differs from the approved publication profiles",
+                None,
+            ))
+        self.assert_rejected_cases(cases)
 
     def test_approved_release_workflow_accepts_crlf(self) -> None:
         path = self.root / ".github/workflows/release.yml"
@@ -116,15 +242,19 @@ class WorkflowGateTests(unittest.TestCase):
 
     def test_unpublished_apphost_helpers_require_the_exact_source_mode_condition(self) -> None:
         path = "src/Hexalith.Projects.AppHost/Hexalith.Projects.AppHost.csproj"
-        target = self.root / path
-        original = target.read_text()
+        original = (self.root / path).read_text()
         marker = "  <ItemGroup Condition=\"'$(UseHexalithProjectReferences)' == 'true'\">"
         self.assertEqual(1, original.count(marker))
-        for condition in ("", " Condition=\"'$(UseHexalithProjectReferences)' != 'true'\""):
-            with self.subTest(condition=condition):
-                target.write_text(original.replace(marker, "  <ItemGroup" + condition + ">", 1))
-                self.assert_rejected("unconditional sibling library ProjectReference")
-        target.write_text(original)
+        cases = [
+            (
+                condition or "unconditional",
+                lambda root, c=condition: (root / path).write_text(original.replace(marker, "  <ItemGroup" + c + ">", 1)),
+                "unconditional sibling library ProjectReference",
+                None,
+            )
+            for condition in ("", " Condition=\"'$(UseHexalithProjectReferences)' != 'true'\"")
+        ]
+        self.assert_rejected_cases(cases)
 
     def test_named_package_fixture_executable_edges_are_accepted(self) -> None:
         result = self.run_gate()
@@ -148,17 +278,22 @@ class WorkflowGateTests(unittest.TestCase):
         self.assert_rejected("tests/another-consumer/Hexalith.Projects.PackageFixtures.AppHost.csproj has an unconditional sibling library ProjectReference")
 
     def test_package_fixture_exception_requires_an_unconditional_executable_type(self) -> None:
-        target = self.root / "tests/Hexalith.Projects.PackageFixtures.AppHost/Hexalith.Projects.PackageFixtures.AppHost.csproj"
-        original = target.read_text()
-        for output in (
-            "<OutputType>Library</OutputType>",
-            '<OutputType Condition="false">Exe</OutputType>',
-            "<OutputType>Exe</OutputType><OutputType>Library</OutputType>",
-        ):
-            with self.subTest(output=output):
-                target.write_text(original.replace("<OutputType>Exe</OutputType>", output, 1))
-                self.assert_rejected("Hexalith.Projects.PackageFixtures.AppHost.csproj has an unconditional sibling library ProjectReference")
-        target.write_text(original)
+        relative = "tests/Hexalith.Projects.PackageFixtures.AppHost/Hexalith.Projects.PackageFixtures.AppHost.csproj"
+        original = (self.root / relative).read_text()
+        cases = [
+            (
+                output,
+                lambda root, o=output: (root / relative).write_text(original.replace("<OutputType>Exe</OutputType>", o, 1)),
+                "Hexalith.Projects.PackageFixtures.AppHost.csproj has an unconditional sibling library ProjectReference",
+                None,
+            )
+            for output in (
+                "<OutputType>Library</OutputType>",
+                '<OutputType Condition="false">Exe</OutputType>',
+                "<OutputType>Exe</OutputType><OutputType>Library</OutputType>",
+            )
+        ]
+        self.assert_rejected_cases(cases)
 
     def test_archived_project_copies_are_ignored_but_active_copies_remain_checked(self) -> None:
         archive = Path("_bmad-output/implementation-artifacts/evidence/story-6-1-transport-20261102/"
@@ -188,15 +323,18 @@ class WorkflowGateTests(unittest.TestCase):
 
 
     def test_catalog_package_versions_cannot_be_redeclared(self) -> None:
+        original = (self.root / "Directory.Packages.props").read_text()
+        cases = []
         for operation in ("Include", "Update", "Remove"):
             for package_id in PACKAGE_IDS:
-                with self.subTest(operation=operation, package_id=package_id):
-                    path = self.root / "Directory.Packages.props"
-                    original = path.read_text()
-                    entry = f'<ItemGroup><PackageVersion {operation}="{package_id}" Version="9.9.9" /></ItemGroup>'
-                    path.write_text(original.replace("</Project>", entry + "</Project>"))
-                    self.assert_rejected(f"{package_id} version must be owned")
-                    path.write_text(original)
+                entry = f'<ItemGroup><PackageVersion {operation}="{package_id}" Version="9.9.9" /></ItemGroup>'
+                cases.append((
+                    f"{operation}:{package_id}",
+                    lambda root, e=entry: (root / "Directory.Packages.props").write_text(original.replace("</Project>", e + "</Project>")),
+                    f"{package_id} version must be owned",
+                    None,
+                ))
+        self.assert_rejected_cases(cases)
 
 
 
@@ -215,8 +353,7 @@ class WorkflowGateTests(unittest.TestCase):
         self.assert_rejected("Hexalith.Folders.Client version must be owned")
 
     def test_catalog_import_must_be_present_unique_and_root_owned(self) -> None:
-        path = self.root / "Directory.Packages.props"
-        original = path.read_text()
+        original = (self.root / "Directory.Packages.props").read_text()
         import_line = next(line for line in original.splitlines()
                            if '<Import Project="$(Hexalith1BuildPackageProps)"' in line)
         mutations = (
@@ -225,10 +362,16 @@ class WorkflowGateTests(unittest.TestCase):
             original.replace("references/Hexalith.Builds/Props/", "elsewhere/"),
             original.replace("</Project>", "<PropertyGroup><Hexalith1BuildPackageProps>other</Hexalith1BuildPackageProps></PropertyGroup></Project>"),
         )
-        for index, text in enumerate(mutations):
-            with self.subTest(index=index):
-                path.write_text(text)
-                self.assert_rejected("must import the root-declared Hexalith.Builds package catalog")
+        cases = [
+            (
+                str(index),
+                lambda root, t=text: (root / "Directory.Packages.props").write_text(t),
+                "must import the root-declared Hexalith.Builds package catalog",
+                None,
+            )
+            for index, text in enumerate(mutations)
+        ]
+        self.assert_rejected_cases(cases)
 
     def test_harmless_comments_and_unrelated_properties_and_packages_pass(self) -> None:
         self.replace("Directory.Packages.props", "</Project>", """
@@ -242,16 +385,19 @@ class WorkflowGateTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_root_props_cannot_override_version_set_properties(self) -> None:
+        cases = []
         for filename in ("Directory.Build.props", "Directory.Packages.props"):
+            original = (self.root / filename).read_text()
             for property_name in VERSION_PROPERTIES:
-                with self.subTest(filename=filename, property_name=property_name):
-                    path = self.root / filename
-                    original = path.read_text()
-                    name = property_name.lower()
-                    entry = f'<Choose><When Condition="false"><PropertyGroup><{name}>9.9.9</{name}></PropertyGroup></When></Choose>'
-                    path.write_text(original.replace("</Project>", entry + "</Project>"))
-                    self.assert_rejected(f"{property_name} must remain owned by the Hexalith.Builds package catalog")
-                    path.write_text(original)
+                name = property_name.lower()
+                entry = f'<Choose><When Condition="false"><PropertyGroup><{name}>9.9.9</{name}></PropertyGroup></When></Choose>'
+                cases.append((
+                    f"{filename}:{property_name}",
+                    lambda root, f=filename, o=original, e=entry: (root / f).write_text(o.replace("</Project>", e + "</Project>")),
+                    f"{property_name} must remain owned by the Hexalith.Builds package catalog",
+                    None,
+                ))
+        self.assert_rejected_cases(cases)
 
 
     def test_nested_props_imports_cannot_override_catalog(self) -> None:
@@ -264,36 +410,46 @@ class WorkflowGateTests(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
-        for change, diagnostic in (
-            ('<PropertyGroup><hexalithfoldersversion>9.9.9</hexalithfoldersversion></PropertyGroup>',
-             'HexalithFoldersVersion must remain owned'),
-            ('<ItemGroup><PackageVersion Update="Hexalith.Conversations.Client" Version="9.9.9" /></ItemGroup>',
-             'Hexalith.Conversations.Client version must be owned'),
-            ('<PropertyGroup><Hexalith1BuildPackageProps>unreviewed.props</Hexalith1BuildPackageProps></PropertyGroup>',
-             'must not redirect the Builds catalog'),
-            ('<PropertyGroup><HexalithVersionsLoaded>true</HexalithVersionsLoaded></PropertyGroup>',
-             'must not suppress the Builds catalog'),
-            ('<ItemGroup><PackageVersion Update="Hexalith.Folders.*" Version="9.9.9" /></ItemGroup>',
-             'Cannot establish ownership of dynamic PackageVersion selector'),
-            ('<PropertyGroup><Other>Hexalith.Folders.Client</Other></PropertyGroup>'
-             '<ItemGroup><PackageVersion Update="$(Other)" Version="9.9.9" /></ItemGroup>',
-             'Cannot establish ownership of dynamic PackageVersion selector'),
-        ):
-            with self.subTest(change=change):
-                versions.write_text(f'<Project>{change}</Project>')
-                self.assert_rejected(diagnostic)
+        cases = [
+            (
+                change,
+                lambda root, c=change: (root / "build/versions.props").write_text(f'<Project>{c}</Project>'),
+                diagnostic,
+                None,
+            )
+            for change, diagnostic in (
+                ('<PropertyGroup><hexalithfoldersversion>9.9.9</hexalithfoldersversion></PropertyGroup>',
+                 'HexalithFoldersVersion must remain owned'),
+                ('<ItemGroup><PackageVersion Update="Hexalith.Conversations.Client" Version="9.9.9" /></ItemGroup>',
+                 'Hexalith.Conversations.Client version must be owned'),
+                ('<PropertyGroup><Hexalith1BuildPackageProps>unreviewed.props</Hexalith1BuildPackageProps></PropertyGroup>',
+                 'must not redirect the Builds catalog'),
+                ('<PropertyGroup><HexalithVersionsLoaded>true</HexalithVersionsLoaded></PropertyGroup>',
+                 'must not suppress the Builds catalog'),
+                ('<ItemGroup><PackageVersion Update="Hexalith.Folders.*" Version="9.9.9" /></ItemGroup>',
+                 'Cannot establish ownership of dynamic PackageVersion selector'),
+                ('<PropertyGroup><Other>Hexalith.Folders.Client</Other></PropertyGroup>'
+                 '<ItemGroup><PackageVersion Update="$(Other)" Version="9.9.9" /></ItemGroup>',
+                 'Cannot establish ownership of dynamic PackageVersion selector'),
+            )
+        ]
+        self.assert_rejected_cases(cases)
 
     def test_unevaluable_props_import_fails_closed(self) -> None:
         self.replace("Directory.Build.props", "</Project>", '<Import Project="$(LocalProps)" /></Project>')
         self.assert_rejected("Cannot resolve local MSBuild import in 'Directory.Build.props'")
 
     def test_inherited_version_set_overrides_are_rejected_case_insensitively(self) -> None:
-        for property_name in VERSION_PROPERTIES:
-            with self.subTest(property_name=property_name):
-                self.assert_rejected(
-                    f"{property_name} must remain owned by the Hexalith.Builds package catalog",
-                    environment={property_name.lower(): "9.9.9"},
-                )
+        cases = [
+            (
+                property_name,
+                None,
+                f"{property_name} must remain owned by the Hexalith.Builds package catalog",
+                {property_name.lower(): "9.9.9"},
+            )
+            for property_name in VERSION_PROPERTIES
+        ]
+        self.assert_rejected_cases(cases)
 
     def test_namespaced_msbuild_properties_cannot_override_catalog(self) -> None:
         self.replace("Directory.Build.props", "<Project>", '<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">')

@@ -302,7 +302,10 @@ class GuardViolation(ValueError):
     """Raised when a scheduling request or acceptance state fails closed."""
 
 
-class UniqueKeyLoader(yaml.SafeLoader):
+_BASE_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class UniqueKeyLoader(_BASE_YAML_LOADER):
     """PyYAML safe loader that rejects duplicate mapping keys."""
 
 

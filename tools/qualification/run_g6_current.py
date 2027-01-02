@@ -71,7 +71,7 @@ def conversations_source_mapping(run: historical.Qualification, scratch: Path) -
     prepared = scratch / "conversations-source-mapping.json"
     # Compile with Builds' SDK before executing in the consumer's global.json context.
     code = run.run("build Conversations source mapper",
-                   ["dotnet", "build", str(MODULE_CLI), "--configuration", "Release", "-m:1", "/nr:false"],
+                   ["dotnet", "build", str(MODULE_CLI), "--configuration", "Release", "/nr:false"],
                    BUILDS)
     if code != 0:
         raise RuntimeError(f"Conversations source mapper build failed (exit {code})")
@@ -472,14 +472,17 @@ def main(arguments: list[str] | None = None) -> int:
             HEXALITH_OQ8_EVIDENCE_DIRECTORY=str(scratch / "fixture-controls" if admission else capture),
             HEXALITH_OQ8_CLEANUP_PATH=str(scratch / ("fixture-controls-cleanup.json" if admission else "fixture-cleanup.json")),
             HEXALITH_OQ8_DIAGNOSTICS_PATH=str(scratch / "fixture-diagnostics.json"))
-        build = ["--configuration", "Debug", "--no-incremental", "-m:1",
+        build = ["--configuration", "Debug", "--no-incremental",
                  "-p:UseHexalithProjectReferences=true", "-v:minimal"]
+        incremental_build = ["--configuration", "Debug",
+                             "-p:UseHexalithProjectReferences=true", "-v:minimal"]
         live_project = "tests/Hexalith.EventStore.Server.LiveSidecar.Tests/Hexalith.EventStore.Server.LiveSidecar.Tests.csproj"
         support_project = "tests/Hexalith.EventStore.Server.Tests/Hexalith.EventStore.Server.Tests.csproj"
-        live_build = run.run("fresh EventStore qualifier build", ["dotnet", "build", live_project, *build], EVENTSTORE)
-        support_build = run.run("fresh EventStore support build", ["dotnet", "build", support_project, *build], EVENTSTORE)
         live_dll = EVENTSTORE / "tests/Hexalith.EventStore.Server.LiveSidecar.Tests/bin/Debug/net11.0/Hexalith.EventStore.Server.LiveSidecar.Tests.dll"
         support_dll = EVENTSTORE / "tests/Hexalith.EventStore.Server.Tests/bin/Debug/net11.0/Hexalith.EventStore.Server.Tests.dll"
+        live_build = run.run("fresh EventStore qualifier build", ["dotnet", "build", live_project, *build], EVENTSTORE)
+        support_dll.unlink(missing_ok=True)
+        support_build = run.run("fresh EventStore support build", ["dotnet", "build", support_project, *incremental_build], EVENTSTORE)
         historical.run_fixture_controls(run, live_build, live_dll)
         if live_build == 0:
             if admission:
@@ -548,7 +551,8 @@ def main(arguments: list[str] | None = None) -> int:
             if item["path"].startswith(CONVERSATIONS_PREFIX):
                 command = ["env", *conversations_mapping, "dotnet", "build", str(project), *build]
             else:
-                command = ["dotnet", "build", str(project), *build, "-p:HexalithConversationsFromSource=false"]
+                shutil.rmtree(project.parent / "bin/Debug", ignore_errors=True)
+                command = ["dotnet", "build", str(project), *incremental_build, "-p:HexalithConversationsFromSource=false"]
             code = run.run("AppHost build " + project.parent.name, command, project.parent)
             apphosts.append({"path": item["path"], "exitCode": code, "dependencyMode": "source"})
         if not admission:
@@ -556,7 +560,8 @@ def main(arguments: list[str] | None = None) -> int:
             apphosts.append({"path": successor.PLATFORM_HOST, "exitCode": code, "dependencyMode": "source"})
         mcp = ROOT / "references/Hexalith.McpCli/src/Hexalith.McpCli/Hexalith.McpCli.csproj"
         mcpcli_dotnet = ROOT / "tools/qualification/g6_mcpcli_dotnet.sh"
-        run.run("McpCli transitive Dapr consumer", ["bash", str(mcpcli_dotnet), "build", str(mcp), *build], mcp.parent)
+        shutil.rmtree(mcp.parent / "bin/Debug", ignore_errors=True)
+        run.run("McpCli transitive Dapr consumer", ["bash", str(mcpcli_dotnet), "build", str(mcp), *incremental_build], mcp.parent)
     except Exception as error:
         errors.append(run.sanitize(str(error)))
         print("G6-CURRENT-FAILED: " + errors[-1], file=sys.stderr, flush=True)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -77,7 +78,82 @@ def edit_artifact(workspace: Path, packet: dict, kind: str, edit) -> None:
     binding["sha256"] = API.sha256(path)
 
 
+def _nearest_build_props_digest(path: Path) -> str:
+    for directory in (path.parent, *path.parents[1:]):
+        candidate = directory / "Directory.Build.props"
+        if candidate.is_file():
+            return hashlib.sha256(candidate.read_bytes()).hexdigest()
+    return ""
+
+
+@contextmanager
+def memoized_catalog_evaluations():
+    """Cache self-contained MSBuild evaluations by exact file bytes within a test class."""
+    catalog_module = CURRENT._catalog_module
+    real_evaluate = catalog_module.evaluate_catalog
+    real_conditioned = catalog_module.conditioned_catalog_project_names
+    real_sdk = catalog_module.apphost_sdk_versions
+    evaluate_cache: dict[tuple, tuple[dict[str, str], dict[str, str]]] = {}
+    conditioned_cache: dict[tuple, set[str]] = {}
+    sdk_cache: dict[tuple, set[str]] = {}
+
+    def file_digest(path: Path) -> str | None:
+        resolved = Path(path).resolve()
+        try:
+            raw = resolved.read_bytes()
+        except OSError:
+            return None
+        if b"<Import" in raw:
+            return None
+        return hashlib.sha256(raw).hexdigest()
+
+    def cached_evaluate(
+        path: Path,
+        configuration: str = "Debug",
+        target_framework: str = "net11.0",
+        consumer_project_name: str | None = None,
+    ):
+        digest = file_digest(path)
+        if digest is None:
+            return real_evaluate(path, configuration, target_framework, consumer_project_name)
+        key = (digest, configuration, target_framework, consumer_project_name)
+        if key not in evaluate_cache:
+            evaluate_cache[key] = real_evaluate(path, configuration, target_framework, consumer_project_name)
+        props, versions = evaluate_cache[key]
+        return dict(props), dict(versions)
+
+    def cached_conditioned(path: Path):
+        digest = file_digest(path)
+        if digest is None:
+            return real_conditioned(path)
+        key = (digest,)
+        if key not in conditioned_cache:
+            conditioned_cache[key] = set(real_conditioned(path))
+        return set(conditioned_cache[key])
+
+    def cached_sdk(path: Path, properties: dict[str, str] | None = None):
+        resolved = Path(path).resolve()
+        digest = file_digest(resolved)
+        if digest is None:
+            return real_sdk(path, properties)
+        sdk_default = (properties or {}).get("HexalithAspireAppHostSdkVersion")
+        key = (digest, _nearest_build_props_digest(resolved), sdk_default)
+        if key not in sdk_cache:
+            sdk_cache[key] = set(real_sdk(path, properties))
+        return set(sdk_cache[key])
+
+    with patch.object(catalog_module, "evaluate_catalog", side_effect=cached_evaluate), \
+         patch.object(catalog_module, "conditioned_catalog_project_names", side_effect=cached_conditioned), \
+         patch.object(catalog_module, "apphost_sdk_versions", side_effect=cached_sdk):
+        yield
+
+
 class DeferredG6ContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        manager = memoized_catalog_evaluations()
+        manager.__enter__()
+        cls.addClassCleanup(manager.__exit__, None, None, None)
     def test_retained_fixture_writes_named_decisions_as_utf8_under_ascii_locale(self) -> None:
         helpers = Path(__file__).with_name("fixtures") / "g6"
         environment = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")

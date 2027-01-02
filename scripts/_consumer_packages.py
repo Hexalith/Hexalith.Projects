@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
 import sys
@@ -232,12 +233,27 @@ def main(arguments: argparse.Namespace | None = None) -> int:
             render_nuget_config(package_directory),
             encoding="utf-8",
         )
+        tasks: list[tuple[ManifestPackage, bool]] = []
         for package in manifest.packages:
             if package.package_id not in validated_ids:
                 raise ValueError(f"Candidate was not validated before consumption: {package.package_id}")
-            run_consumer(package, version, package_directory, workspace)
+            tasks.append((package, False))
             if package.package_id == EXTENSION_PACKAGE_ID:
-                run_consumer(package, version, package_directory, workspace, eventstore_host=True)
+                tasks.append((package, True))
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(tasks)))) as pool:
+            futures = [
+                pool.submit(
+                    run_consumer,
+                    package,
+                    version,
+                    package_directory,
+                    workspace,
+                    eventstore_host=eventstore_host,
+                )
+                for package, eventstore_host in tasks
+            ]
+            for future in futures:
+                future.result()
     print(f"Validated {len(manifest.packages)} isolated package consumers.")
     return 0
 
